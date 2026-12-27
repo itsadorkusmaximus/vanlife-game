@@ -52,14 +52,13 @@ These models come from free Unity Asset Store packs. They were downloaded into t
 |---|---|---|---|---|
 | `House01` | Building (brick market house) | Free House 01 - PBR | Unrealistic Arts | https://assetstore.unity.com/packages/slug/181353 |
 | `Hydrant` | hydrant_001 (LOD 0) | vrbn Studios Free Buildings URP Bundle 001 | vrbn studios | https://assetstore.unity.com/packages/slug/264015 |
-| `TerrainSample/Rocks/` | Rock_A_01, Rock_B_01, Rock_C_01 (meshes, URP Lit materials, albedo, normal and mask textures) | Unity URP Terrain \| Terrain Sample Project | Unity Technologies | https://assetstore.unity.com/packages/slug/213197 |
 
 Notes:
 
 - Only the used model files and their albedo and normal PNGs are kept. The game gives them a URP Lit material at runtime (`AssetLibrary.GetAssetStoreMaterial`) and places them with `VisualFactory.AS`.
 - The LOD 1 and LOD 2 meshes, prefabs, shaders and extra maps of the vrbn studio pack were removed after the import.
-- From the terrain sample pack, only three rock prefabs are used: they replace the models of the 12 stone formations in the world (`VisualFactory.PackPrefab`). The pack's grass, bushes, ferns, cliffs and terrain layers are not used. `Assets/Editor/VanlifeProjectSetup.cs` leaves the texture import settings of `Resources/AssetStore/TerrainSample/` unchanged.
 - The Conifers [BOTD] pack was removed from the project on request (2026-12-27). No file of that pack remains.
+- Rock formations use the original Poly Haven rocks (`rock_07`, `rock_09`). The trees are the original code-built trees.
 
 ## Original project work
 

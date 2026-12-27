@@ -287,10 +287,7 @@ namespace Vanlife
                 var root = new GameObject("Rock_" + i); root.transform.SetParent(resourcesRoot, false);
                 root.transform.position = new Vector3(x, h, z); root.transform.rotation = Quaternion.Euler(0, (float)rng.NextDouble() * 360f, 0); root.layer = Layers.Interact;
                 string key = rockKeys[i % 2]; float fit = 1.7f + (i % 3) * 0.55f;
-                // Free Asset Store pack "Unity URP Terrain | Terrain Sample Project": detailed URP Lit rock models.
-                // The Poly Haven rock stays as the fallback when the pack is missing.
-                Transform packRock = VisualFactory.PackPrefab(root.transform, VisualFactory.TerrainRocks[i % VisualFactory.TerrainRocks.Length], fit, new Vector3(0f, (float)rng.NextDouble() * 360f, 0f));
-                if (packRock == null) VisualFactory.PH(root.transform, key, fit, new Vector3(0, (float)rng.NextDouble() * 12f, 0));
+                VisualFactory.PH(root.transform, key, fit, new Vector3(0, (float)rng.NextDouble() * 12f, 0));
                 var bc = root.AddComponent<BoxCollider>(); bc.center = new Vector3(0, fit * 0.32f, 0); bc.size = new Vector3(fit * 0.85f, fit * 0.64f, fit * 0.75f);
                 var node = root.AddComponent<ResourceNode>(); node.DepletedScale = 0.62f;
                 node.Initialize("rock_" + i, ResourceKind.Stone, 10f + rng.Next(0, 4), "Rock formation");

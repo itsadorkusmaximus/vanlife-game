@@ -142,18 +142,6 @@ namespace Vanlife
             Check(gm.Started, "game started");
             Check(gm.Player != null && gm.Player.Cam != null, "player and camera exist");
             Check(gm.World.Nodes.FindAll(n => n != null && n.Kind == ResourceKind.Wood).Count >= 50, "world has 50+ trees");
-            int packRocks = 0, packRockLit = 0;
-            foreach (var node in gm.World.Nodes)
-            {
-                if (node == null || node.Kind != ResourceKind.Stone) continue;
-                Transform rk = node.transform.Find("Pack_Rock_A_01") ?? node.transform.Find("Pack_Rock_B_01") ?? node.transform.Find("Pack_Rock_C_01");
-                if (rk == null) continue;
-                packRocks++;
-                foreach (var rr in rk.GetComponentsInChildren<Renderer>(true))
-                    foreach (var rm in rr.sharedMaterials)
-                        if (rm != null && rm.shader != null && rm.shader.name == "Universal Render Pipeline/Lit") packRockLit++;
-            }
-            Check(packRocks >= 12 && packRockLit >= packRocks, "rock formations use the free Asset Store Terrain Sample rock models with URP Lit materials: " + packRocks + " rocks, " + packRockLit + " lit materials");
             Check(gm.World.Nodes.FindAll(n => n != null && n.Kind == ResourceKind.Stone).Count >= 8, "world has rock resource nodes");
             Check(gm.World.Nodes.FindAll(n => n != null && n.Kind == ResourceKind.Loot).Count >= 5, "world has loot containers");
             Check(gm.World.Vehicles.Count == 3, "starter camper and two abandoned wrecks exist: " + gm.World.Vehicles.Count);
@@ -312,20 +300,6 @@ namespace Vanlife
             }, "view Asset Store hydrant");
             yield return new WaitForSecondsRealtime(0.5f);
             yield return Shot("22b_hydrant.png");
-
-            // 23: free Asset Store terrain-sample rock formation in the open valley
-            Safe(() =>
-            {
-                Transform rock = null;
-                foreach (var n in gm.World.Nodes) if (n != null && n.name == "Rock_4") { rock = n.transform; break; }
-                if (rock == null) return;
-                Vector3 rp = rock.position;
-                Vector3 feet = new Vector3(rp.x, WorldBuilder.HeightAt(rp.x, rp.z - 6.5f) + 0.2f, rp.z - 6.5f);
-                Stand(feet, new Vector3(rp.x, feet.y + 1.0f, rp.z));
-                Log("ROCKSHOT rock=" + rp.ToString("0.0") + " feet=" + feet.ToString("0.0"));
-            }, "view Asset Store terrain rock");
-            yield return new WaitForSecondsRealtime(0.5f);
-            yield return Shot("23_terrain_rock.png");
 
             // 05/06: furnish the cabin, start the workstation, view the interior
             int failuresBeforeFurnishing = placeFailures.Count;

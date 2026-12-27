@@ -137,39 +137,6 @@ namespace Vanlife
             return bc;
         }
 
-        /// <summary>Rock prefabs from the free Asset Store pack "Unity URP Terrain | Terrain Sample Project".</summary>
-        public static readonly string[] TerrainRocks =
-        {
-            "AssetStore/TerrainSample/Rocks/Rock_A_01",
-            "AssetStore/TerrainSample/Rocks/Rock_B_01",
-            "AssetStore/TerrainSample/Rocks/Rock_C_01",
-        };
-
-        /// <summary>Loads a prefab from Resources, keeps its own materials, disables its colliders, scales its largest side to fitMax and puts the base at local y = 0. Returns null when the prefab is missing.</summary>
-        public static Transform PackPrefab(Transform parent, string resourcePath, float fitMax, Vector3 euler = default)
-        {
-            var src = Resources.Load<GameObject>(resourcePath);
-            if (src == null)
-            {
-                Debug.LogWarning("[Vanlife] Missing prefab: " + resourcePath);
-                return null;
-            }
-            var inst = Object.Instantiate(src, parent);
-            inst.name = "Pack_" + src.name;
-            inst.transform.localPosition = Vector3.zero;
-            inst.transform.localRotation = Quaternion.Euler(euler);
-            foreach (var c in inst.GetComponentsInChildren<Collider>(true)) { c.enabled = false; Object.Destroy(c); }
-            var rs = inst.GetComponentsInChildren<Renderer>(true);
-            if (rs.Length == 0) { Object.Destroy(inst); return null; }
-            Bounds b = GetLocalBounds(parent, rs);
-            float maxDim = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
-            if (maxDim < 0.0001f) maxDim = 1f;
-            inst.transform.localScale = inst.transform.localScale * (fitMax / maxDim);
-            b = GetLocalBounds(parent, rs);
-            inst.transform.localPosition = new Vector3(-b.center.x, -b.min.y, -b.center.z);
-            return inst.transform;
-        }
-
         static Bounds GetLocalBounds(Transform space, Renderer[] rends)
         {
             bool has = false; Bounds b = new Bounds();
