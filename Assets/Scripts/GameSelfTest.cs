@@ -671,6 +671,19 @@ namespace Vanlife
             yield return new WaitForSecondsRealtime(0.4f);
             yield return Shot("24b_camper_wheel.png");
 
+            // 25: the settler villager (third human look) in the hamlet.
+            Safe(() =>
+            {
+                var lena = gm.World.Npcs.Find(n => n != null && n.NpcId == "lena");
+                if (lena == null) return;
+                Vector3 lp = lena.transform.position;
+                Vector3 feetPos = lp + lena.transform.forward * 2.3f;
+                feetPos.y = WorldBuilder.HeightAt(feetPos.x, feetPos.z) + 0.12f;
+                Stand(feetPos, lp + Vector3.up * 1.35f);
+            }, "view settler Lena");
+            yield return new WaitForSecondsRealtime(0.8f);
+            yield return Shot("25_villager_settler.png");
+
             // The self-test uses its own save file; remove it so the next run starts clean and the title screen shows New Game.
             Safe(() => { if (File.Exists(GameManager.SavePath)) File.Delete(GameManager.SavePath); }, "remove self-test save");
 

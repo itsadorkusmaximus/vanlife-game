@@ -52,11 +52,13 @@ These models come from free Unity Asset Store packs. They were downloaded into t
 |---|---|---|---|---|
 | `House01` | Building (brick market house) | Free House 01 - PBR | Unrealistic Arts | https://assetstore.unity.com/packages/slug/181353 |
 | `Hydrant` | hydrant_001 (LOD 0) | vrbn Studios Free Buildings URP Bundle 001 | vrbn studios | https://assetstore.unity.com/packages/slug/264015 |
+| `Assets/Resources/Survivalist/` | Survivalist (1), (2), (3): rigged human characters (villagers) | Survivalist character | Slayver | https://assetstore.unity.com/packages/slug/181470 |
 
 Notes:
 
 - Only the used model files and their albedo and normal PNGs are kept. The game gives them a URP Lit material at runtime (`AssetLibrary.GetAssetStoreMaterial`) and places them with `VisualFactory.AS`.
 - The LOD 1 and LOD 2 meshes, prefabs, shaders and extra maps of the vrbn studio pack were removed after the import.
+- Survivalist: three of the four looks are imported with their prefabs, FBX, materials and textures. The first-person arm meshes are switched off. The pack ships with built-in Standard materials; the build step converts them in place to URP Lit (`VanlifeProjectSetup.ConvertSurvivalistMaterials`). Textures are capped at 1024 px by the asset postprocessor. The villagers play a code-driven skeleton animation (no animation clips come with the pack). The fourth look and the fourth-item FPS extras are not imported.
 - The Conifers [BOTD] pack was removed from the project on request (2026-12-27). No file of that pack remains.
 - Rock formations use the original Poly Haven rocks (`rock_07`, `rock_09`). The trees are the original code-built trees.
 

@@ -34,6 +34,7 @@ namespace Vanlife
         float downTimer, shoveTimer;
         Transform visual;
         NpcRig rig;
+        HumanRig human;
         float walkPhase, walkBlend, headYaw;
         Vector3 visualHome;
         Quaternion visualRot = Quaternion.identity;
@@ -54,6 +55,7 @@ namespace Vanlife
             cc.height = 1.78f; cc.radius = 0.3f; cc.center = new Vector3(0f, 0.89f, 0f); cc.stepOffset = 0.35f; cc.slopeLimit = 40f;
             visual = BuildVisual(transform, Style).transform;
             rig = visual.GetComponent<NpcRig>();
+            human = visual.GetComponent<HumanRig>();
             visualHome = visual.localPosition; visualRot = visual.localRotation;
             wanderTarget = pos; wanderTimer = Random.Range(3f, 7f);
         }
@@ -129,6 +131,7 @@ namespace Vanlife
         /// <summary>Walk cycle, idle breathing and head turn toward the player.</summary>
         void Animate(float dt, bool walking, Vector3 toPlayer, float dist)
         {
+            if (human != null) { AnimateHuman(dt, walking, toPlayer, dist); return; }
             if (rig == null || dt <= 0f) return;
             walkBlend = Mathf.MoveTowards(walkBlend, walking ? 1f : 0f, dt * 5f);
             if (walking || walkBlend > 0.01f) walkPhase += dt * 7.6f;
@@ -211,6 +214,15 @@ namespace Vanlife
             if (visual == null) return;
             visual.localRotation = down ? visualRot * Quaternion.Euler(-82f, 0f, 0f) : visualRot;
             visual.localPosition = down ? visualHome + new Vector3(0f, 0.14f, -0.1f) : visualHome;
+            // Put a downed human's limbs back to the rest pose so the arms do not stay raised while lying down.
+            if (down && human != null)
+            {
+                human.Pose(HumanRig.ThighL, 0f); human.Pose(HumanRig.ThighR, 0f);
+                human.Pose(HumanRig.CalfL, 0f); human.Pose(HumanRig.CalfR, 0f);
+                human.Pose(HumanRig.FootL, 0f); human.Pose(HumanRig.FootR, 0f);
+                human.Pose(HumanRig.ArmL, 0f, 0f, 38f); human.Pose(HumanRig.ArmR, 0f, 0f, -38f);
+                human.Pose(HumanRig.ForeL, -10f); human.Pose(HumanRig.ForeR, -10f);
+            }
         }
 
         /// <summary>Takes one item from a knocked-out villager's stock. Returns false and says why when it fails.</summary>
@@ -316,10 +328,160 @@ namespace Vanlife
             return s;
         }
 
+        /// <summary>Drives the skeleton of a realistic human model: walk cycle, breathing, arm lift and head turn.</summary>
+        void AnimateHuman(float dt, bool walking, Vector3 toPlayer, float dist)
+        {
+            if (dt <= 0f) return;
+            walkBlend = Mathf.MoveTowards(walkBlend, walking ? 1f : 0f, dt * 5f);
+            if (walking || walkBlend > 0.01f) walkPhase += dt * 7.8f;
+            float t = Time.time + seed;
+            float th = Mathf.Sin(walkPhase);
+            // Legs: thighs swing, calves bend on the lift, feet roll.
+            human.Pose(HumanRig.ThighL, -th * 34f * walkBlend);
+            human.Pose(HumanRig.ThighR, th * 34f * walkBlend);
+            human.Pose(HumanRig.CalfL, Mathf.Max(0f, Mathf.Sin(walkPhase + 1.0f)) * 48f * walkBlend + 3f * walkBlend);
+            human.Pose(HumanRig.CalfR, Mathf.Max(0f, Mathf.Sin(walkPhase + Mathf.PI + 1.0f)) * 48f * walkBlend + 3f * walkBlend);
+            human.Pose(HumanRig.FootL, Mathf.Sin(walkPhase + 1.5f) * 10f * walkBlend);
+            human.Pose(HumanRig.FootR, Mathf.Sin(walkPhase + Mathf.PI + 1.5f) * 10f * walkBlend);
+            // Torso: breathing when idle, hip sway and a small forward lean when walking.
+            float breathe = Mathf.Sin(t * 1.7f) * 1.8f * (1f - walkBlend);
+            human.Pose(HumanRig.Pelvis, 0f, Mathf.Sin(walkPhase) * 5f * walkBlend, Mathf.Sin(t * 0.55f) * 1.2f * (1f - walkBlend));
+            human.Pose(HumanRig.Spine1, 2.5f * walkBlend + breathe * 0.4f, -Mathf.Sin(walkPhase) * 4f * walkBlend);
+            human.Pose(HumanRig.Spine2, 2.5f * walkBlend + breathe);
+            // Arms: rest down along the body, swing opposite the legs, lift when angry.
+            float armSwing = th * 26f * walkBlend;
+            float idleArm = Mathf.Sin(t * 1.25f) * 2.5f * (1f - walkBlend);
+            float raise = Angry && dist < 2.2f ? 0.6f + Mathf.Sin(t * 9f) * 0.15f : 0f;
+            human.Pose(HumanRig.ArmL, armSwing + idleArm - raise * 85f, 0f, 38f);
+            human.Pose(HumanRig.ArmR, -armSwing - idleArm - raise * 85f, 0f, -38f);
+            human.Pose(HumanRig.ForeL, -(12f + 18f * walkBlend + Mathf.Max(0f, -th) * 14f * walkBlend + raise * 35f));
+            human.Pose(HumanRig.ForeR, -(12f + 18f * walkBlend + Mathf.Max(0f, th) * 14f * walkBlend + raise * 35f));
+            // Head: look toward the player when close, small idle nod otherwise.
+            float targetYaw = 0f;
+            if (dist < 5.5f && dist > 0.01f)
+            {
+                float a = Mathf.Atan2(toPlayer.x, toPlayer.z) * Mathf.Rad2Deg;
+                targetYaw = Mathf.Clamp(Mathf.DeltaAngle(yaw, a), -48f, 48f);
+            }
+            float idleYaw = Mathf.Sin(t * 0.33f) * 8f * (dist >= 5.5f ? 1f : 0.25f);
+            headYaw = Mathf.LerpAngle(headYaw, targetYaw + idleYaw, dt * 5f);
+            float headPitch = Mathf.Sin(t * 0.8f) * 2.5f + (dist < 4.2f ? 4f : 0f);
+            human.Pose(HumanRig.Head, headPitch, headYaw);
+        }
+
         // ------------------------------------------------------------------------------------
-        // Visual: a jointed humanoid, about 1.78 m tall, with a face, hair and clothing details
+        // Visual: a realistic human from the free Survivalist Asset Store pack (see TryBuildHuman).
+        // The old rounded figure stays as a fallback when the model is missing.
         // ------------------------------------------------------------------------------------
         static GameObject BuildVisual(Transform parent, string style)
+        {
+            var human = TryBuildHuman(parent, style);
+            if (human != null) return human;
+            return BuildBlockVisual(parent, style);
+        }
+
+        static GameObject TryBuildHuman(Transform parent, string style)
+        {
+            int variant = style == "trader" ? 2 : style == "mechanic" ? 3 : 1;
+            var src = Resources.Load<GameObject>("Survivalist/Prefab/Survivalist (" + variant + ")");
+            if (src == null) return null;
+            var model = Object.Instantiate(src);   // detached at the origin, so the bind-pose renderer bounds are in world space
+            model.name = "HumanModel";
+            foreach (var smr in model.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                if (smr.name.Contains("FPS")) { smr.gameObject.SetActive(false); continue; }   // first-person arms are not used by villagers
+                smr.updateWhenOffscreen = true;
+            }
+            foreach (var a in model.GetComponentsInChildren<Animator>(true)) a.enabled = false;
+
+            var root = new GameObject("Visual_" + style); root.transform.SetParent(parent, false);
+            root.layer = Layers.Interact;
+
+            // Normalise the height and put the feet on the visual root origin.
+            Bounds b = new Bounds(); bool first = true;
+            foreach (var r in model.GetComponentsInChildren<Renderer>())
+            {
+                if (r is SkinnedMeshRenderer s && !s.gameObject.activeInHierarchy) continue;
+                if (first) { b = r.bounds; first = false; } else b.Encapsulate(r.bounds);
+            }
+            float targetH = style == "settler" ? 1.7f : style == "mechanic" ? 1.8f : 1.76f;
+            float scale = (!first && b.size.y > 0.05f) ? targetH / b.size.y : 1f;
+            model.transform.SetParent(root.transform, false);
+            model.transform.localRotation = Quaternion.identity;
+            model.transform.localScale = Vector3.one * scale;
+            model.transform.localPosition = first ? Vector3.zero : new Vector3(-b.center.x, -b.min.y, -b.center.z) * scale;
+
+            // Safety net: if a material is still on the built-in Standard shader, rebuild it as URP Lit at runtime.
+            foreach (var smr in model.GetComponentsInChildren<SkinnedMeshRenderer>()) EnsureUrpMaterial(smr);
+
+            // Find the skeleton and store the rest pose plus the character axes in each bone's local space.
+            var rig = root.AddComponent<HumanRig>();
+            rig.Bones = new Transform[HumanRig.Count]; rig.Rest = new Quaternion[HumanRig.Count];
+            rig.Right = new Vector3[HumanRig.Count]; rig.Up = new Vector3[HumanRig.Count]; rig.Fwd = new Vector3[HumanRig.Count];
+            Vector3 rightW = model.transform.right, upW = model.transform.up, fwdW = model.transform.forward;
+            for (int i = 0; i < HumanRig.Count; i++)
+            {
+                Transform bone = FindBone(model.transform, HumanRig.BoneNames[i]);
+                rig.Bones[i] = bone;
+                if (bone == null) continue;
+                rig.Rest[i] = bone.localRotation;
+                rig.Right[i] = bone.InverseTransformDirection(rightW);
+                rig.Up[i] = bone.InverseTransformDirection(upW);
+                rig.Fwd[i] = bone.InverseTransformDirection(fwdW);
+            }
+            rig.Height = targetH;
+            LogHumanRig(style, rig);
+            return root;
+        }
+
+        static void LogHumanRig(string style, HumanRig rig)
+        {
+            int found = 0; var missing = new System.Text.StringBuilder();
+            for (int i = 0; i < rig.Bones.Length; i++)
+            {
+                if (rig.Bones[i] != null) found++;
+                else { if (missing.Length > 0) missing.Append(','); missing.Append(HumanRig.BoneNames[i]); }
+            }
+            Debug.Log("[Vanlife] Human villager '" + style + "' bones " + found + "/" + rig.Bones.Length + (missing.Length > 0 ? " missing: " + missing : ""));
+        }
+
+        static Transform FindBone(Transform t, string name)
+        {
+            if (t.name == name) return t;
+            for (int i = 0; i < t.childCount; i++) { var r = FindBone(t.GetChild(i), name); if (r != null) return r; }
+            return null;
+        }
+
+        static void EnsureUrpMaterial(SkinnedMeshRenderer smr)
+        {
+            var mats = smr.sharedMaterials;
+            bool changed = false;
+            for (int i = 0; i < mats.Length; i++)
+            {
+                var m = mats[i];
+                if (m == null || (m.shader != null && m.shader.name.StartsWith("Universal Render Pipeline/"))) continue;
+                var lit = Shader.Find("Universal Render Pipeline/Lit");
+                if (lit == null) continue;
+                var nm = new Material(lit) { name = m.name };
+                Texture main = m.HasProperty("_MainTex") ? m.GetTexture("_MainTex") : null;
+                Texture bump = m.HasProperty("_BumpMap") ? m.GetTexture("_BumpMap") : null;
+                Texture metal = m.HasProperty("_MetallicGlossMap") ? m.GetTexture("_MetallicGlossMap") : null;
+                Texture occ = m.HasProperty("_OcclusionMap") ? m.GetTexture("_OcclusionMap") : null;
+                nm.SetColor("_BaseColor", m.HasProperty("_Color") ? m.GetColor("_Color") : Color.white);
+                if (main != null) nm.SetTexture("_BaseMap", main);
+                if (bump != null) { nm.SetTexture("_BumpMap", bump); nm.SetFloat("_BumpScale", 1f); nm.EnableKeyword("_NORMALMAP"); }
+                if (metal != null) { nm.SetTexture("_MetallicGlossMap", metal); nm.SetFloat("_Metallic", 1f); nm.SetFloat("_Smoothness", 1f); nm.EnableKeyword("_METALLICSPECGLOSSMAP"); }
+                else { nm.SetFloat("_Metallic", m.HasProperty("_Metallic") ? m.GetFloat("_Metallic") : 0f); nm.SetFloat("_Smoothness", m.HasProperty("_Glossiness") ? m.GetFloat("_Glossiness") * 0.85f : 0.35f); }
+                if (occ != null) { nm.SetTexture("_OcclusionMap", occ); nm.EnableKeyword("_OCCLUSIONMAP"); }
+                mats[i] = nm; changed = true;
+            }
+            if (changed) smr.sharedMaterials = mats;
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Fallback visual: a rounded humanoid, about 1.78 m tall, with a face, hair and clothing details
+        // ------------------------------------------------------------------------------------
+        static GameObject BuildBlockVisual(Transform parent, string style)
         {
             AssetLibrary.EnsureReady();
             var root = new GameObject("Visual_" + style); root.transform.SetParent(parent, false);
@@ -477,10 +639,35 @@ namespace Vanlife
         }
     }
 
-    /// <summary>Moving parts of a villager model.</summary>
+    /// <summary>Moving parts of the fallback villager model.</summary>
     public class NpcRig : MonoBehaviour
     {
         public Transform Body, Head, ArmL, ArmR, ForeL, ForeR, LegL, LegR, ShinL, ShinR;
+    }
+
+    /// <summary>
+    /// Skeleton of a realistic human villager model. Stores the rest pose and the character's right, up
+    /// and forward axes in each bone's local space, so bones can be turned from the rest pose.
+    /// </summary>
+    public class HumanRig : MonoBehaviour
+    {
+        public const int Pelvis = 0, Spine1 = 1, Spine2 = 2, Neck = 3, Head = 4, ClavL = 5, ClavR = 6, ArmL = 7, ArmR = 8, ForeL = 9, ForeR = 10, ThighL = 11, ThighR = 12, CalfL = 13, CalfR = 14, FootL = 15, FootR = 16, Count = 17;
+        public static readonly string[] BoneNames = { "pelvis", "spine_01", "spine_02", "neck_01", "head", "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r" };
+        public Transform[] Bones = new Transform[0];
+        public Quaternion[] Rest = new Quaternion[0];
+        public Vector3[] Right = new Vector3[0], Up = new Vector3[0], Fwd = new Vector3[0];
+        public float Height = 1.78f;
+
+        /// <summary>Turns one bone from its rest pose around the character's right, up and forward axes (degrees).</summary>
+        public void Pose(int i, float rightDeg, float upDeg = 0f, float fwdDeg = 0f)
+        {
+            if (i < 0 || i >= Bones.Length || Bones[i] == null) return;
+            Quaternion q = Rest[i];
+            if (Mathf.Abs(rightDeg) > 0.001f) q = q * Quaternion.AngleAxis(rightDeg, Right[i]);
+            if (Mathf.Abs(upDeg) > 0.001f) q = q * Quaternion.AngleAxis(upDeg, Up[i]);
+            if (Mathf.Abs(fwdDeg) > 0.001f) q = q * Quaternion.AngleAxis(fwdDeg, Fwd[i]);
+            Bones[i].localRotation = q;
+        }
     }
 
     /// <summary>The villagers that live in the valley, with their stalls and goods.</summary>
