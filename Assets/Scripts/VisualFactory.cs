@@ -1151,9 +1151,14 @@ namespace Vanlife
                     frontZ = 0.43f; rearZ = -0.44f; neckLen = 0.44f; neckTilt = 42f; hr = 0.185f; tailLen = 0.12f;
                     baseCol = new Color(0.46f, 0.31f, 0.19f); lightCol = new Color(0.8f, 0.72f, 0.58f); break;
             }
+            // Every animal gets its own coat shade, a little lighter or darker than the species average.
+            float shade = Random.Range(0.9f, 1.08f);
+            baseCol = new Color(Mathf.Clamp01(baseCol.r * shade), Mathf.Clamp01(baseCol.g * shade), Mathf.Clamp01(baseCol.b * shade), 1f);
             var furMat = MakeAnimalMat(species + "_fur", baseCol, AssetLibrary.FurTex);
             var lightMat = MakeAnimalMat(species + "_light", lightCol, AssetLibrary.FurTex);
             var darkMat = MakeAnimalMat(species + "_dark", new Color(0.06f, 0.05f, 0.045f), AssetLibrary.FurTex);
+            // A darker shade of the fur for the dorsal stripe, mane and other markings.
+            var midMat = MakeAnimalMat(species + "_mid", new Color(baseCol.r * 0.62f, baseCol.g * 0.6f, baseCol.b * 0.58f), AssetLibrary.FurTex);
             var hoofMat = AssetLibrary.Pupil;
             var t = root.transform;
 
@@ -1171,6 +1176,12 @@ namespace Vanlife
             Ball(t, "Ruff", new Vector3(0, by + bodyH * 0.22f, bodyLen * 0.33f), new Vector3(bodyW * 0.66f, bodyH * 0.56f, bodyLen * 0.24f), species == "Wolf" || species == "Bear" ? lightMat : furMat);
             if (species == "Boar") Ball(t, "Mane", new Vector3(0, by + bodyH * 0.44f, bodyLen * 0.02f), new Vector3(bodyW * 0.34f, bodyH * 0.3f, bodyLen * 0.72f), darkMat);
             if (species == "Fox") Ball(t, "ChestBib", new Vector3(0, by - bodyH * 0.18f, bodyLen * 0.36f), new Vector3(bodyW * 0.62f, bodyH * 0.56f, bodyLen * 0.3f), lightMat);
+            // Darker fur along the spine and shoulders, like a real coat.
+            if (species == "Deer") Ball(t, "DorsalStripe", new Vector3(0, by + bodyH * 0.46f, -0.03f), new Vector3(bodyW * 0.34f, bodyH * 0.18f, bodyLen * 0.72f), midMat);
+            if (species == "Wolf" || species == "Fox") Ball(t, "DorsalStripe", new Vector3(0, by + bodyH * 0.44f, -0.02f), new Vector3(bodyW * 0.4f, bodyH * 0.22f, bodyLen * 0.76f), species == "Wolf" ? darkMat : midMat);
+            if (species == "Boar") Ball(t, "DorsalStripe", new Vector3(0, by + bodyH * 0.46f, 0f), new Vector3(bodyW * 0.3f, bodyH * 0.22f, bodyLen * 0.8f), darkMat);
+            if (species == "Deer") Ball(t, "NeckMane", new Vector3(0, by + bodyH * 0.44f, bodyLen * 0.3f), new Vector3(bodyW * 0.3f, bodyH * 0.3f, bodyLen * 0.2f), midMat);
+            if (species == "Bear") Ball(t, "BackCape", new Vector3(0, by + bodyH * 0.42f, -bodyLen * 0.06f), new Vector3(bodyW * 0.62f, bodyH * 0.2f, bodyLen * 0.62f), midMat);
 
             // ---- Legs: hip pivot, thigh, knee pivot, shin and hoof/paw ----
             string[] legNames = { "LegFL", "LegFR", "LegRL", "LegRR" };

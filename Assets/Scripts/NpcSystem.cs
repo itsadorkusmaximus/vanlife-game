@@ -26,6 +26,8 @@ namespace Vanlife
         public Cost[] Stock = new Cost[0], StartStock = new Cost[0];
         public float Health = 60f, MaxHealth = 60f;
         public bool KnockedOut, Angry;
+        /// <summary>True after a fatal hit on a knocked-out villager. A dead villager stays down for good and can be searched.</summary>
+        public bool Dead;
         public const float KnockedTime = 25f;
 
         CharacterController cc;
@@ -63,7 +65,7 @@ namespace Vanlife
         /// <summary>Returns the villager to the state of a new game (awake, calm, full stock, no trades done).</summary>
         public void ResetState()
         {
-            QuestDone = false; TradesDone = 0; Angry = false; KnockedOut = false; downTimer = 0f; shoveTimer = 0f; Health = MaxHealth;
+            QuestDone = false; TradesDone = 0; Angry = false; KnockedOut = false; Dead = false; downTimer = 0f; shoveTimer = 0f; Health = MaxHealth;
             if (Stock != null && StartStock != null)
                 for (int i = 0; i < Stock.Length && i < StartStock.Length; i++) Stock[i] = StartStock[i];
             ApplyDownVisual(false);
@@ -72,7 +74,7 @@ namespace Vanlife
         void Update()
         {
             var gm = GameManager.I;
-            if (gm == null || gm.Player == null || cc == null || !gm.Started) return;
+            if (gm == null || gm.Player == null || cc == null || !gm.Started || Dead) return;
             float dt = Time.deltaTime; if (dt <= 0f) return;
             var player = gm.Player;
             if (KnockedOut)
@@ -183,11 +185,13 @@ namespace Vanlife
         // ------------------------------------------------------------------------------------
         // Combat and theft
         // ------------------------------------------------------------------------------------
-        /// <summary>A weapon hit. Two hits knock a villager out; they stay angry after they wake.</summary>
+        /// <summary>A weapon hit. Two hits knock a villager out; they stay angry after they wake. A hit on a
+        /// knocked-out villager is fatal: they stay down and the body can be searched.</summary>
         public void TakeHit(float dmg, PlayerController p)
         {
             var gm = GameManager.I;
-            if (KnockedOut) return;
+            if (Dead) return;
+            if (KnockedOut) { Kill(gm); return; }
             Health -= dmg; Angry = true; shoveTimer = 0.5f;
             Vector3 to = p.transform.position - transform.position; to.y = 0f;
             if (to.sqrMagnitude > 0.01f) yaw = Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg;
@@ -195,7 +199,7 @@ namespace Vanlife
             {
                 Health = 0f; KnockedOut = true; downTimer = KnockedTime;
                 ApplyDownVisual(true);
-                gm?.Notify(DisplayName + " is knocked out! Press [R] to steal from them.", 4f);
+                gm?.Notify(DisplayName + " is knocked out! Press [R] to steal from them, or hit them again to finish it off.", 4f);
             }
             else
             {
@@ -205,8 +209,25 @@ namespace Vanlife
 
         public void WakeUp()
         {
+            if (Dead) return;
             KnockedOut = false; downTimer = 0f; Health = MaxHealth;
             ApplyDownVisual(false);
+        }
+
+        /// <summary>Kills a knocked-out villager. The body stays where it fell and can be searched.</summary>
+        void Kill(GameManager? gm)
+        {
+            if (Dead) return;
+            Dead = true; KnockedOut = false; downTimer = 0f; Health = 0f;
+            ApplyDownVisual(true);
+            gm?.Notify(DisplayName + " is dead.", 4f);
+        }
+
+        /// <summary>Puts a saved dead villager back on the ground, without a message.</summary>
+        public void SetDeadState()
+        {
+            Dead = true; KnockedOut = false; downTimer = 0f; Health = 0f;
+            ApplyDownVisual(true);
         }
 
         void ApplyDownVisual(bool down)
@@ -229,7 +250,7 @@ namespace Vanlife
         public bool TrySteal(InventorySystem inv, out string msg)
         {
             msg = "";
-            if (!KnockedOut) { msg = DisplayName + " is awake. Knock them out first."; return false; }
+            if (!KnockedOut && !Dead) { msg = DisplayName + " is awake. Knock them out first."; return false; }
             if (Stock != null)
             {
                 for (int i = 0; i < Stock.Length; i++)
@@ -238,11 +259,11 @@ namespace Vanlife
                     if (!CanReceive(inv, new[] { new Cost(Stock[i].item, 1) })) { msg = "Your backpack is full."; return false; }
                     inv.Add(Stock[i].item, 1);
                     Stock[i].amount--;
-                    msg = "Stole 1 " + ItemCatalog.Get(Stock[i].item).Name + " from " + DisplayName + ".";
+                    msg = (Dead ? "Took 1 " : "Stole 1 ") + ItemCatalog.Get(Stock[i].item).Name + " from " + DisplayName + ".";
                     return true;
                 }
             }
-            msg = "There is nothing left to steal from " + DisplayName + ".";
+            msg = "There is nothing left to take from " + DisplayName + ".";
             return false;
         }
 

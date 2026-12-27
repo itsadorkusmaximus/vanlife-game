@@ -316,7 +316,7 @@ namespace Vanlife
                 var animal = c.GetComponentInParent<AnimalAI>();
                 if (animal != null) { animal.DamageFrom(impact, transform.position); any = true; continue; }
                 var npc = c.GetComponentInParent<NpcController>();
-                if (npc != null && !npc.KnockedOut && p != null) { npc.TakeHit(impact, p); any = true; }
+                if (npc != null && !npc.KnockedOut && !npc.Dead && p != null) { npc.TakeHit(impact, p); any = true; }
             }
             if (any) { runOverCooldown = 0.9f; RunOverHits++; }
             return any;
@@ -501,7 +501,15 @@ namespace Vanlife
             return $"[E] {verb} {DisplayName} ({Mathf.CeilToInt(Remaining)} left)";
         }
 
-        public override void Interact(PlayerController p) => Gather(p, p.Inventory.SelectedIs(ItemId.Axe));
+        public override void Interact(PlayerController p)
+        {
+            if (Remaining <= 0.001f && Kind == ResourceKind.Loot)
+            {
+                GameManager.I?.Notify($"There is nothing left to take from the {DisplayName}.", 2.5f);
+                return;
+            }
+            Gather(p, p.Inventory.SelectedIs(ItemId.Axe));
+        }
 
         public void Gather(PlayerController p, bool withAxe)
         {
@@ -532,7 +540,7 @@ namespace Vanlife
                 if (rng.NextDouble() < 0.15) AddLoot(inv, parts, ItemId.Shells, rng.Next(1, 4));
                 if (rng.NextDouble() < 0.6) AddLoot(inv, parts, ItemId.Cash, rng.Next(4, 15));
                 Remaining = 0f;
-                GameManager.I.Notify($"Scavenged {DisplayName}: {(parts.Count > 0 ? string.Join(", ", parts) : "nothing useful")}.");
+                GameManager.I.Notify(parts.Count > 0 ? $"Scavenged {DisplayName}: {string.Join(", ", parts)}." : $"There is nothing left to take from the {DisplayName}.", parts.Count > 0 ? 4.2f : 2.5f);
                 return;
             }
 

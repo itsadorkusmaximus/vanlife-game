@@ -620,6 +620,12 @@ namespace Vanlife
                 {
                     targetNpc = npc;
                     if (npc.KnockedOut) { PromptText = "[R] Steal from " + npc.DisplayName; TargetHint = npc.DisplayName + " is knocked out. Press [R] to steal from them."; }
+                    else if (npc.Dead)
+                    {
+                        int left = npc.StockTotal();
+                        PromptText = left > 0 ? $"[E] Search {npc.DisplayName} ({left} left)" : $"{npc.DisplayName} (nothing left)";
+                        TargetHint = left > 0 ? npc.DisplayName + " is dead. Press [E] to take what they carry." : "There is nothing left to take from " + npc.DisplayName + ".";
+                    }
                     else if (npc.Angry) { PromptText = "[E] Talk to " + npc.DisplayName; TargetHint = npc.DisplayName + " is angry. They will not talk or trade."; }
                     else { PromptText = npc.Prompt; TargetHint = npc.Hint + "  You can attack with a weapon [1-6] and click."; }
                 }
@@ -660,11 +666,12 @@ namespace Vanlife
             if (Input.GetKeyDown(KeyCode.E) && interactCooldown <= 0f && targetNpc != null && targetInteractable == null && targetVehicle == null)
             {
                 if (targetNpc!.KnockedOut) game.Notify(targetNpc.DisplayName + " is knocked out. Press [R] to steal from them.");
+                else if (targetNpc.Dead) { targetNpc.TrySteal(Inventory, out string lootMsg); game.Notify(lootMsg); }
                 else if (targetNpc.Angry) game.Notify(targetNpc.DisplayName + " is angry and will not talk to you.");
                 else game.OpenNpc(targetNpc);
                 interactCooldown = 0.35f;
             }
-            if (Input.GetKeyDown(KeyCode.R) && interactCooldown <= 0f && targetNpc != null && targetNpc.KnockedOut)
+            if (Input.GetKeyDown(KeyCode.R) && interactCooldown <= 0f && targetNpc != null && (targetNpc.KnockedOut || targetNpc.Dead))
             {
                 targetNpc.TrySteal(Inventory, out string stealMsg);
                 game.Notify(stealMsg);
@@ -743,6 +750,8 @@ namespace Vanlife
                     break;
                 }
             }
+            // The shot rings out over the valley: nearby wildlife bolts.
+            AnimalAI.ScareFrom(Cam.transform.position, 48f);
             return true;
         }
 

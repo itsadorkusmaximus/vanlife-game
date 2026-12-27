@@ -18,11 +18,27 @@ namespace Vanlife
         Transform visual;
         AnimalRig rig;
         Vector3 home, wanderTarget;
-        float wanderTimer, attackCooldown, fleeTimer;
+        float wanderTimer, attackCooldown, fleeTimer, alertTimer, alertBlend;
         bool dead;
         float bobSeed;
         float verticalVel;
         float cycle, moveBlend, grazeBlend;
+
+        static readonly List<AnimalAI> all = new List<AnimalAI>();
+        void OnEnable() { if (!all.Contains(this)) all.Add(this); }
+        void OnDestroy() { all.Remove(this); }
+
+        /// <summary>A loud noise (a gun shot) scares every animal near it into running away.</summary>
+        public static void ScareFrom(Vector3 source, float radius)
+        {
+            for (int i = 0; i < all.Count; i++)
+            {
+                var a = all[i];
+                if (a == null) continue;
+                Vector3 d = a.transform.position - source; d.y = 0f;
+                if (d.sqrMagnitude <= radius * radius) a.fleeTimer = Mathf.Max(a.fleeTimer, 4.5f);
+            }
+        }
 
         public void Initialize(string species, Vector3 position)
         {
@@ -46,6 +62,11 @@ namespace Vanlife
             var vis = VisualFactory.CreateAnimalVisual(species, transform);
             visual = vis.transform;
             rig = visual.GetComponent<AnimalRig>();
+            // Natural variation: size, and about half of the deer are antlerless does.
+            float size = species == "Rabbit" || species == "Fox" ? Random.Range(0.92f, 1.08f) : Random.Range(0.94f, 1.06f);
+            visual.localScale = Vector3.one * size;
+            if (species == "Deer" && Random.value < 0.5f)
+                foreach (var tr in visual.GetComponentsInChildren<Transform>(true)) if (tr.name == "Antler") tr.gameObject.SetActive(false);
             wanderTimer = Random.Range(2f, 6f);
             PickWanderTarget();
         }
@@ -68,10 +89,17 @@ namespace Vanlife
             Vector3 move = Vector3.zero;
             float speed = WalkSpeed;
 
+            alertTimer -= Time.deltaTime;
             if (Hostile && !player.IsDead)
             {
                 float detect = DetectRange * (gm.IsNight ? 1.2f : 0.65f);
-                if (dist < detect || fleeTimer > 0f)
+                // A badly wounded predator backs off instead of fighting to the death.
+                if (Health < MaxHealth * 0.3f && fleeTimer <= 0f && dist < 14f)
+                {
+                    fleeTimer = 3.5f;
+                    move = -toPlayer.normalized; speed = RunSpeed;
+                }
+                else if (dist < detect || fleeTimer > 0f)
                 {
                     if (fleeTimer > 0f) fleeTimer -= Time.deltaTime;
                     if (dist > AttackRange * 0.85f)
@@ -99,8 +127,19 @@ namespace Vanlife
                 {
                     fleeTimer -= Time.deltaTime; move = DirectionTo(wanderTarget); speed = RunSpeed;
                 }
+                else if (dist < FleeRange * 1.7f && !player.IsDead && alertTimer < 0f && grazeBlend > 0.3f)
+                {
+                    // Alert: stop grazing, stand still and watch the player before bolting.
+                    alertTimer = Random.Range(1.0f, 1.8f);
+                    move = Vector3.zero; speed = 0f;
+                }
+                else if (alertTimer > 0f)
+                {
+                    move = Vector3.zero; speed = 0f;
+                }
                 else Patrol(ref move, ref speed);
             }
+            alertBlend = Mathf.MoveTowards(alertBlend, alertTimer > 0f && move.sqrMagnitude < 0.01f ? 1f : 0f, Time.deltaTime * 3f);
 
             // Gravity and simple terrain following.
             if (cc.isGrounded && verticalVel < 0) verticalVel = -2f;
@@ -123,6 +162,11 @@ namespace Vanlife
             {
                 Quaternion targetRot = Quaternion.LookRotation(move, Vector3.up);
                 transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, Time.deltaTime * 6f);
+            }
+            else if (alertBlend > 0.2f && dist > 0.01f)
+            {
+                // Standing alert: turn the head and body toward the player.
+                transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(toPlayer.normalized, Vector3.up), Time.deltaTime * 2.6f);
             }
             // Walk cycle, grazing and ear/tail motion.
             float speedNow = move.sqrMagnitude > 0.01f ? speed : 0f;
@@ -166,20 +210,20 @@ namespace Vanlife
             float t = Time.time + sb;
             // Grazing when calm and idle: a slow cycle lowers the head to the grass.
             float wave = Mathf.Sin(t * 0.42f) * 0.5f + 0.5f;
-            float graze = moveBlend < 0.05f && !Hostile ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.62f, 0.92f, wave)) : 0f;
+            float graze = moveBlend < 0.05f && !Hostile && alertBlend < 0.2f ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.62f, 0.92f, wave)) : 0f;
             grazeBlend = Mathf.MoveTowards(grazeBlend, graze, dt * 1.5f);
 
             if (rig.Neck != null)
             {
                 float grazeNeck = Species == "Deer" ? 80f : Species == "Rabbit" ? 10f : Species == "Bear" ? 16f : Species == "Boar" ? 34f : Species == "Fox" ? 34f : 24f;
-                float neckX = rig.NeckRestEuler.x + Mathf.Sin(t * 0.63f + 0.7f) * 2.5f + Mathf.Sin(cycle * 2f) * 2.5f * moveBlend + grazeBlend * grazeNeck;
+                float neckX = rig.NeckRestEuler.x + Mathf.Sin(t * 0.63f + 0.7f) * 2.5f + Mathf.Sin(cycle * 2f) * 2.5f * moveBlend + grazeBlend * grazeNeck - alertBlend * 12f;
                 rig.Neck.localRotation = Quaternion.Euler(neckX, Mathf.Sin(t * 0.37f) * 4f * (1f - grazeBlend), 0f);
             }
             if (rig.Head != null)
             {
                 float grazeHead = Species == "Deer" ? -64f : Species == "Rabbit" ? -6f : Species == "Bear" ? -14f : Species == "Boar" ? -30f : Species == "Fox" ? -32f : -20f;
-                float headX = rig.HeadRestEuler.x - Mathf.Sin(cycle * 2f + 0.3f) * 2f * moveBlend + grazeBlend * grazeHead + Mathf.Sin(t * 0.9f) * 1.5f * (1f - moveBlend);
-                float lookYaw = Mathf.Sin(t * 0.31f) * 10f * (1f - moveBlend) * (1f - grazeBlend);
+                float headX = rig.HeadRestEuler.x - Mathf.Sin(cycle * 2f + 0.3f) * 2f * moveBlend + grazeBlend * grazeHead + Mathf.Sin(t * 0.9f) * 1.5f * (1f - moveBlend) - alertBlend * 6f;
+                float lookYaw = Mathf.Sin(t * 0.31f) * 10f * (1f - moveBlend) * (1f - grazeBlend) * (1f - alertBlend);
                 rig.Head.localRotation = Quaternion.Euler(headX, lookYaw, 0f);
             }
             if (rig.Jaw != null)
@@ -243,19 +287,14 @@ namespace Vanlife
             var gm = GameManager.I;
             if (cc != null) Destroy(cc);
             cc = null;
-            if (visual != null)
-            {
-                // The body falls onto its side.
-                visual.localRotation = Quaternion.Euler(0f, 0f, 88f);
-                visual.localPosition = new Vector3(0f, 0.16f, 0f);
-            }
-            // The carcass stays in the world. Walk up and press [E] to take meat, hide and bone.
+            // The carcass stays in the world. Its component plays the fall, then the player walks up and
+            // presses [E] to take meat, hide and bone.
             float len = Species == "Rabbit" ? 0.4f : Species == "Fox" ? 0.85f : Species == "Wolf" ? 1.15f : Species == "Boar" ? 1.3f : 1.5f;
             var box = gameObject.AddComponent<BoxCollider>();
             box.center = new Vector3(0f, 0.24f, 0f);
             box.size = new Vector3(len * 0.62f, 0.48f, len);
             var corpse = gameObject.AddComponent<AnimalCorpse>();
-            corpse.Setup(Species, DisplayName, CorpseLoot());
+            corpse.Setup(Species, DisplayName, CorpseLoot(), visual, rig);
             if (gm != null) gm.Notify(DisplayName + " is down. Walk up and press [E] to butcher it.");
             Destroy(this);
         }
@@ -267,12 +306,31 @@ namespace Vanlife
         public string Species = "Deer";
         public string DisplayName = "Deer";
         readonly List<InvSlot> loot = new List<InvSlot>();
+        Transform visual; AnimalRig rig; float fallT;
 
-        public void Setup(string species, string displayName, List<InvSlot> items)
+        public void Setup(string species, string displayName, List<InvSlot> items, Transform bodyVisual = null!, AnimalRig bodyRig = null!)
         {
             Species = species; DisplayName = displayName; loot.Clear();
             foreach (var s in items) loot.Add(s);
+            visual = bodyVisual; rig = bodyRig;
             Destroy(gameObject, 420f);   // the carcass rots away after seven minutes
+        }
+
+        void Update()
+        {
+            // The body drops onto its side with a small bounce, the legs fold and the neck goes limp.
+            if (visual == null || fallT >= 1f) return;
+            fallT = Mathf.Min(1f, fallT + Time.deltaTime / 0.65f);
+            float k = Mathf.SmoothStep(0f, 1f, fallT);
+            float bounce = 1f + Mathf.Sin(Mathf.Clamp01(fallT) * Mathf.PI) * 0.07f;
+            visual.localRotation = Quaternion.Euler(0f, 0f, 88f * k * bounce);
+            visual.localPosition = new Vector3(0f, 0.16f * k, 0f);
+            if (rig != null)
+            {
+                for (int i = 0; i < rig.Legs.Length; i++)
+                    if (rig.Legs[i] != null) rig.Legs[i].localRotation = Quaternion.Slerp(rig.Legs[i].localRotation, Quaternion.Euler(i < 2 ? -18f : 20f, 0f, 0f), k);
+                if (rig.Neck != null) rig.Neck.localRotation = Quaternion.Slerp(rig.Neck.localRotation, Quaternion.Euler(rig.NeckRestEuler.x + 26f, 0f, 0f), k);
+            }
         }
 
         public int Remaining()
@@ -285,7 +343,7 @@ namespace Vanlife
         public override string Prompt(PlayerController p)
         {
             int n = Remaining();
-            return n > 0 ? $"[E] Butcher {DisplayName} ({n} left)" : $"{DisplayName} carcass (empty)";
+            return n > 0 ? $"[E] Butcher {DisplayName} ({n} left)" : $"{DisplayName} carcass (nothing left)";
         }
 
         public override void Interact(PlayerController p)
@@ -293,6 +351,11 @@ namespace Vanlife
             if (p == null) return;
             var inv = p.Inventory;
             if (inv == null) return;
+            if (Remaining() <= 0)
+            {
+                if (GameManager.I != null) GameManager.I.Notify($"There is nothing left to take from the {DisplayName}.", 2.5f);
+                return;
+            }
             for (int i = 0; i < loot.Count; i++)
             {
                 if (loot[i].count <= 0) continue;

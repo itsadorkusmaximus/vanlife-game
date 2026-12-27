@@ -36,7 +36,7 @@ namespace Vanlife
     [Serializable]
     public class NpcRecord
     {
-        public string id; public int trades; public bool questDone;
+        public string id; public int trades; public bool questDone; public bool dead;
         public List<InvSlot> stock = new List<InvSlot>();
     }
 
@@ -407,7 +407,7 @@ namespace Vanlife
                 foreach (var n in World.Npcs)
                 {
                     if (n == null) continue;
-                    var rec = new NpcRecord { id = n.NpcId, trades = n.TradesDone, questDone = n.QuestDone };
+                    var rec = new NpcRecord { id = n.NpcId, trades = n.TradesDone, questDone = n.QuestDone, dead = n.Dead };
                     if (n.Stock != null) for (int si = 0; si < n.Stock.Length; si++) rec.stock.Add(new InvSlot(n.Stock[si].item, n.Stock[si].amount));
                     data.npcs.Add(rec);
                 }
@@ -451,6 +451,7 @@ namespace Vanlife
                     n.QuestDone = nr.questDone; n.TradesDone = nr.trades;
                     if (nr.stock != null && n.Stock != null)
                         for (int si = 0; si < nr.stock.Count && si < n.Stock.Length; si++) n.Stock[si] = new Cost(nr.stock[si].item, nr.stock[si].count);
+                    if (nr.dead) n.SetDeadState();
                     break;
                 }
             }

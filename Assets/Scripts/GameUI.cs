@@ -90,11 +90,34 @@ namespace Vanlife
             whiteTex = MakeSolid(Color.white);
         }
 
+        const int MaxNotes = 4;
+
         public void AddNote(string message, float seconds = 4.2f)
         {
-            if (string.IsNullOrEmpty(message)) return;
-            notes.Add(new Note { text = message, until = Time.unscaledTime + Mathf.Max(1.5f, seconds) });
-            if (notes.Count > 12) notes.RemoveAt(0);
+            if (string.IsNullOrWhiteSpace(message)) return;
+            message = message.Trim();
+            float until = Time.unscaledTime + Mathf.Max(1.5f, Mathf.Min(seconds, 6f));
+            // Keep the list clean: the same text is refreshed in place, the opposite of a toggle ("Light on."
+            // after "Light off.") replaces the old line, and only the newest MaxNotes lines stay on screen.
+            for (int i = notes.Count - 1; i >= 0; i--)
+            {
+                string old = notes[i].text;
+                if (old == message || IsTogglePair(old, message)) notes.RemoveAt(i);
+            }
+            notes.Add(new Note { text = message, until = until });
+            while (notes.Count > MaxNotes) notes.RemoveAt(0);
+        }
+
+        /// <summary>Number of notes in the on-screen stack (oldest first).</summary>
+        public int NoteCount => notes.Count;
+        public string NoteText(int index) => index >= 0 && index < notes.Count ? notes[index].text : "";
+        public void ClearNotes() => notes.Clear();
+
+        /// <summary>True when two notes are the on/off pair of the same thing, for example "Light on." and "Light off.".</summary>
+        static bool IsTogglePair(string a, string b)
+        {
+            return a.Replace(" off.", " on.") == b || a.Replace(" on.", " off.") == b
+                || a.Replace(" on.", " off.") == b.Replace(" on.", " off.");
         }
 
         public void OpenStorage(PlacedObject storage)
@@ -602,19 +625,21 @@ namespace Vanlife
             // hotbar
             DrawHotbar(p);
 
-            // notifications, newest first
-            float ny = 22f; float now = Time.unscaledTime;
-            for (int i = notes.Count - 1; i >= 0; i--)
+            // notifications, newest first, at most MaxNotes, so the top of the screen stays clear
+            float ny = 20f; float now = Time.unscaledTime;
+            int shown = 0;
+            for (int i = notes.Count - 1; i >= 0 && shown < MaxNotes; i--)
             {
                 var n = notes[i]; float left = n.until - now; if (left <= 0f) continue;
-                float alpha = Mathf.Clamp01(left / 0.55f);
-                GUIStyle ns = MakeStyle(19, new Color(0.95f, 0.96f, 0.95f, alpha), TextAnchor.MiddleCenter, true);
+                shown++;
+                float alpha = Mathf.Clamp01(left / 0.45f) * (shown == 1 ? 1f : 0.92f);
+                GUIStyle ns = MakeStyle(17, new Color(0.95f, 0.96f, 0.95f, alpha), TextAnchor.MiddleCenter, true);
                 Vector2 size = ns.CalcSize(new GUIContent(n.text));
-                float w = Mathf.Clamp(size.x + 48f, 300f, 1000f); float h = 42f + (size.y > 26f ? 14f : 0f);
+                float w = Mathf.Clamp(size.x + 40f, 240f, 980f); float h = 38f + (size.y > 24f ? 12f : 0f);
                 Rect r = new Rect((vw - w) * 0.5f, ny, w, h);
                 Color old = GUI.color; GUI.color = new Color(1f, 1f, 1f, alpha); GUI.Box(r, GUIContent.none, panel); GUI.color = old;
                 GUI.Label(r, n.text, ns);
-                ny += h + 6f;
+                ny += h + 5f;
             }
             for (int i = notes.Count - 1; i >= 0; i--) if (notes[i].until <= now - 0.1f) notes.RemoveAt(i);
 

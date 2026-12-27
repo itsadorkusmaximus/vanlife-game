@@ -742,11 +742,21 @@ namespace Vanlife
             yield return new WaitForSecondsRealtime(0.5f);
             Safe(() =>
             {
+                // Find the carcass that was just placed (or the nearest one) and stand in front of its real position.
                 Vector3 look = new Vector3(-24f, 0f, -14f);
-                Vector3 feetPos = look + new Vector3(1.1f, 0f, -1.9f);
+                AnimalCorpse? near = null; float best = 999f;
+                foreach (var k in UnityEngine.Object.FindObjectsByType<AnimalCorpse>(FindObjectsSortMode.None))
+                {
+                    float d = Vector3.Distance(k.transform.position, look);
+                    if (d < best) { best = d; near = k; }
+                }
+                Log("CARCASS nearest=" + (near != null ? near.DisplayName + " at " + near.transform.position.ToString("0.00") + " dist " + best.ToString("0.0") : "none"));
+                if (near == null) return;
+                Vector3 origin = near.transform.position;
+                Vector3 feetPos = origin + new Vector3(1.4f, 0f, -2.0f);
                 feetPos.y = WorldBuilder.HeightAt(feetPos.x, feetPos.z) + 0.12f;
-                look.y = WorldBuilder.HeightAt(look.x, look.z) + 0.2f;
-                Stand(feetPos, look);
+                Stand(feetPos, origin + Vector3.up * 0.3f);
+                Physics.SyncTransforms();
             }, "aim at the deer carcass");
             yield return new WaitForSecondsRealtime(0.5f);
             Log("CARCASS prompt=\"" + gm.Player.PromptText + "\"");
@@ -781,6 +791,24 @@ namespace Vanlife
                 lena.enabled = true;
                 camperNpc.ResetToHome(); Physics.SyncTransforms();
             }, "villager run-over");
+
+            // One more hit on the knocked-out Lena is fatal. The body stays down and can be searched until empty.
+            Safe(() =>
+            {
+                var lena = gm.World.Npcs.Find(n => n != null && n.NpcId == "lena");
+                if (lena == null) { Check(false, "Lena found for the villager death check"); return; }
+                bool wasDown = lena.KnockedOut;
+                lena.enabled = false;
+                lena.TakeHit(30f, gm.Player);
+                bool dead = wasDown && lena.Dead && !lena.KnockedOut && lena.Health <= 0f;
+                gm.Inventory.Slots[0] = default;   // make room for one item
+                lena.Stock = new[] { new Cost(ItemId.Scrap, 2) };
+                bool took = lena.TrySteal(gm.Inventory, out string mTake) && mTake.StartsWith("Took 1 Scrap");
+                lena.TrySteal(gm.Inventory, out _);   // the second scrap
+                bool empty = !lena.TrySteal(gm.Inventory, out string mNone) && mNone == "There is nothing left to take from Lena.";
+                lena.enabled = true;
+                Check(dead && took && empty, "a hit on a knocked-out villager kills them and the body is searched until empty: dead=" + lena.Dead + " take=\"" + mTake + "\" empty=\"" + mNone + "\"");
+            }, "villager death check");
 
             // The self-test uses its own save file; remove it so the next run starts clean and the title screen shows New Game.
             Safe(() => { if (File.Exists(GameManager.SavePath)) File.Delete(GameManager.SavePath); }, "remove self-test save");
@@ -1831,6 +1859,19 @@ namespace Vanlife
                 Check(ItemCatalog.Get(ItemId.Cash).Name == "Cash" && sellOk && buyOk,
                     "cash: Mara pays $14 for a hide (idx " + sellIdx + ") and sells a bandage for $18 (idx " + buyIdx + "): cash $" + inv.Count(ItemId.Cash));
             }, "cash checks");
+
+            // Notifications: the same text never stacks, on/off pairs replace each other, and only 4 lines show.
+            Safe(() =>
+            {
+                var ui = gm.Ui;
+                ui.ClearNotes();
+                ui.AddNote("Light on."); ui.AddNote("Light on."); ui.AddNote("Light off.");
+                bool dedupe = ui.NoteCount == 1 && ui.NoteText(0) == "Light off.";
+                for (int i = 0; i < 8; i++) ui.AddNote("Note " + i + ".");
+                bool capped = ui.NoteCount == 4 && ui.NoteText(0) == "Note 4." && ui.NoteText(3) == "Note 7.";
+                ui.ClearNotes();
+                Check(dedupe && capped, "notifications stay clean: a repeat refreshes its line, on/off pairs replace each other, newest 4 stay (count " + ui.NoteCount + ")");
+            }, "notification checks");
 
             // Gun magazines: reload fills the gun from the backpack, shots empty it, an empty gun reloads first.
             Safe(() =>
