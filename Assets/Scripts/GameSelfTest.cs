@@ -1069,9 +1069,72 @@ namespace Vanlife
                     Check(endY > by + 3.05f, "player walks up the timber stairs to the top landing: feet y " + endY.ToString("0.00") + " expected " + (by + 3.24f).ToString("0.00"));
                     yield return new WaitForSecondsRealtime(0.3f);
                     Check(p.CC.isGrounded && p.transform.position.y > by + 3.05f, "player stands on the stairs landing: grounded=" + p.CC.isGrounded + " y=" + p.transform.position.y.ToString("0.00"));
-                    Stand(new Vector3(sx + 2.2f, WorldBuilder.HeightAt(sx + 2.2f, sz - 2.4f) + 0.12f, sz - 2.4f), new Vector3(sx, by + 1.7f, sz));
+
+                    // A floor snaps to the stairs top landing: flat with the landing, on the next 4 m cell, and the stairs hold it up.
+                    var floorDef = PlaceableCatalog.Get("floor");
+                    b.CancelPlacement(true);
+                    b.BeginPlacement(floorDef);
+                    Stand(new Vector3(sx, by + 0.12f, sz - 3.2f), new Vector3(sx, by + 3.3f, sz + 1.0f));
+                    yield return null;
+                    CallPrivate(b, "UpdateGhostPose");
+                    Vector3 expectFloor = new Vector3(Mathf.Round(sx / 4f) * 4f, by + WorldBuilder.StairsTop - floorDef.Height + 0.002f, Mathf.Round((sz + 3.08f) / 4f) * 4f);
+                    Log("FLOORSNAP ghost=" + b.GhostHasSurface + " valid=" + b.GhostValid + " reason=\"" + b.GhostReason + "\" pos=" + b.GhostPosition.ToString("0.000") + " expect=" + expectFloor.ToString("0.000") + " stab=" + b.GhostStability.ToString("0"));
+                    Check(b.GhostHasSurface && b.GhostValid && Vector3.Distance(b.GhostPosition, expectFloor) < 0.02f,
+                        "floor ghost snaps to the stairs top landing: pos " + b.GhostPosition.ToString("0.00") + " expected " + expectFloor.ToString("0.00") + " (" + b.GhostReason + ")");
+                    int dynBefore = gm.Build.DynamicPieces.Count;
+                    if (b.GhostValid) CallPrivate(b, "TryPlaceGhost");
+                    yield return null;
+                    var floorPiece = gm.Build.DynamicPieces.Count > dynBefore ? gm.Build.DynamicPieces[gm.Build.DynamicPieces.Count - 1] : null;
+                    Log("FLOORPLACE piece=" + (floorPiece != null ? floorPiece.Def.Id : "-") + " top=" + (floorPiece != null ? floorPiece.TopY.ToString("0.000") : "-") + " landing=" + (by + WorldBuilder.StairsTop).ToString("0.000") + " stab=" + (floorPiece != null ? floorPiece.Stability.ToString("0") : "-"));
+                    Check(floorPiece != null && floorPiece.Def.Id == "floor" && Mathf.Abs(floorPiece.TopY - (by + WorldBuilder.StairsTop)) < 0.02f && floorPiece.Stability > 50f,
+                        "floor placed on the stairs is level with the landing and held up by the stairs: top " + (floorPiece != null ? floorPiece.TopY.ToString("0.00") : "-") + " landing " + (by + WorldBuilder.StairsTop).ToString("0.00") + " stability " + (floorPiece != null ? floorPiece.Stability.ToString("0") : "-"));
+                    b.CancelPlacement(true);
+
+                    // A wall and a window snap onto the floor over the stairs too.
+                    if (floorPiece != null)
+                    {
+                        float fy = floorPiece.TopY + 0.002f;
+                        var wallObj = gm.Build.PlaceDirect("wall", new Vector3(floorPiece.transform.position.x, fy, floorPiece.transform.position.z - 2f), 0f, false, 0, true);
+                        var winObj = gm.Build.PlaceDirect("window", new Vector3(floorPiece.transform.position.x, fy, floorPiece.transform.position.z + 2f), 0f, false, 0, true);
+                        Check(wallObj != null && winObj != null, "a wall and a window can be built on the floor that rests on the stairs");
+                    }
+
+                    Stand(new Vector3(sx + 2.4f, WorldBuilder.HeightAt(sx + 2.4f, sz - 2.6f) + 0.12f, sz - 2.6f), new Vector3(sx - 0.4f, by + 3.0f, sz + 0.3f));
                     yield return new WaitForSecondsRealtime(0.4f);
                     yield return Shot("20_timber_stairs.png");
+
+                    // X removes an aimed item (the stairs) and refunds half. Then X removes an aimed wall piece.
+                    Stand(new Vector3(sx, WorldBuilder.HeightAt(sx, sz - 4.2f) + 0.12f, sz - 4.2f), new Vector3(sx, by + 1.0f, sz - 0.8f));
+                    yield return new WaitForSecondsRealtime(0.5f);
+                    int woodR = inv.Count(ItemId.Wood);
+                    int stairN1 = gm.PlacedObjects.FindAll(o => o != null && o.Def.Id == "stairs" && Vector3.Distance(o.transform.position, sp) < 2f).Count;
+                    string removeHint = p.TargetHint;
+                    gm.Build.TryRemoveAimedPiece();
+                    yield return null;
+                    int stairN2 = gm.PlacedObjects.FindAll(o => o != null && o.Def.Id == "stairs" && Vector3.Distance(o.transform.position, sp) < 2f).Count;
+                    Log("REMOVE stairs before=" + stairN1 + " after=" + stairN2 + " wood " + woodR + "->" + inv.Count(ItemId.Wood) + " hint=\"" + removeHint + "\" prompt=\"" + p.PromptText + "\"");
+                    Check(stairN1 == 1 && stairN2 == 0 && inv.Count(ItemId.Wood) == woodR + 4,
+                        "X removes the aimed timber stairs and refunds half (4 wood): before " + stairN1 + " after " + stairN2 + " wood " + woodR + "->" + inv.Count(ItemId.Wood));
+                    if (floorPiece != null)
+                    {
+                        BuildingPiece? wallP = null;
+                        foreach (var pc in gm.Build.DynamicPieces)
+                            if (pc != null && pc.Def.Id == "wall" && Mathf.Abs(pc.transform.position.y - (floorPiece.TopY + 0.002f)) < 0.05f) { wallP = pc; break; }
+                        if (wallP != null)
+                        {
+                            Vector3 wp = wallP.transform.position;
+                            Stand(new Vector3(wp.x, WorldBuilder.HeightAt(wp.x, sz - 3.6f) + 0.12f, sz - 3.6f), wp + Vector3.up * 1.5f);
+                            yield return new WaitForSecondsRealtime(0.5f);
+                            int woodW = inv.Count(ItemId.Wood);
+                            gm.Build.TryRemoveAimedPiece();
+                            yield return null;
+                            bool gone = true;
+                            foreach (var pc2 in gm.Build.DynamicPieces) if (pc2 == wallP) gone = false;
+                            Log("REMOVE wall gone=" + gone + " wood " + woodW + "->" + inv.Count(ItemId.Wood) + " hint=\"" + p.TargetHint + "\"");
+                            Check(gone && inv.Count(ItemId.Wood) == woodW + 2, "X removes the aimed wall and refunds half (2 wood): gone=" + gone + " wood " + woodW + "->" + inv.Count(ItemId.Wood));
+                        }
+                        gm.Build.RemovePiece(floorPiece, 0.5f);
+                    }
                 }
             }
 

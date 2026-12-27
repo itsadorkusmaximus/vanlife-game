@@ -28,11 +28,20 @@ All models below are from [Poly Haven](https://polyhaven.com) and are licensed *
 | `metal_toolbox` | Metal Toolbox | Mateusz Sadek | https://polyhaven.com/a/metal_toolbox |
 | `cardboard_box_01` | Cardboard Box 01 | Rahul Chaudhary | https://polyhaven.com/a/cardboard_box_01 |
 | `stone_fire_pit` | Stone Fire Pit | Sebastian Platen | https://polyhaven.com/a/stone_fire_pit |
+| `wooden_crate_01` | Wooden Crate 01 | James Ray Cock | https://polyhaven.com/a/wooden_crate_01 |
+| `metal_tool_chest` | Metal Tool Chest | Yann Kervran, John Hutcheson | https://polyhaven.com/a/metal_tool_chest |
+| `painted_wooden_bench` | Painted Wooden Bench | Kirill Sannikov | https://polyhaven.com/a/painted_wooden_bench |
+| `metal_jerrycan` | Metal Jerrycan | Sean Buckley | https://polyhaven.com/a/metal_jerrycan |
+| `vintage_oil_lamp` | Vintage Oil Lamp | Monsta3D | https://polyhaven.com/a/vintage_oil_lamp |
+| `barrel_03` | Barrel 03 | Serhii Khromov | https://polyhaven.com/a/barrel_03 |
+| `wooden_ladder` | Wooden Ladder | Miroslav Turura | https://polyhaven.com/a/wooden_ladder |
+| `old_tyre` | Old Tyre | MP | https://polyhaven.com/a/old_tyre |
+| `street_lamp_01` | Street Lamp 01 | Josh Dean | https://polyhaven.com/a/street_lamp_01 |
 
 Notes:
 
-- 22 FBX files and 40 texture JPGs are in `Assets/Resources/PolyHaven/`.
-- `modern_arm_chair_01`, `potted_plant_01`, `classic_laptop`, `lightbulb_led` and `wooden_axe` are downloaded but not used by the current item catalog. `modern_arm_chair_01` and `potted_plant_01` use multiple material maps, so they have no single diffuse/normal pair in the `Tex` folder.
+- 31 FBX files and 58 texture JPGs are in `Assets/Resources/PolyHaven/`.
+- Every model in the library is used in the game (catalog items, wall items, stalls, props, street lamps and decor). `modern_arm_chair_01` and `potted_plant_01` use multiple material maps, so they have no single diffuse/normal pair in the `Tex` folder; the game gives them a plain tinted material.
 - `Tools/fetch_polyhaven_assets.py` can re-download the list; existing files are skipped.
 
 ## Original project work

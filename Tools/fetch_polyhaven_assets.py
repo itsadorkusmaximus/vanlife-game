@@ -21,6 +21,9 @@ MODELS = [
     "potted_plant_01", "classic_laptop", "lightbulb_led", "office_notepads",
     "wooden_axe", "rock_07", "rock_09", "covered_car", "metal_toolbox",
     "cardboard_box_01", "stone_fire_pit",
+    # Added with the realism update: street lamp, storage, camp and decor models.
+    "wooden_crate_01", "metal_tool_chest", "painted_wooden_bench", "metal_jerrycan",
+    "vintage_oil_lamp", "barrel_03", "wooden_ladder", "old_tyre", "street_lamp_01",
 ]
 UA = {"User-Agent": "VanlifeGameAssetFetcher/1.0 (Unity educational project)"}
 

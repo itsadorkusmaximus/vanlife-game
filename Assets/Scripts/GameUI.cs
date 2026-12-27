@@ -388,13 +388,13 @@ namespace Vanlife
             {
                 { "W A S D", "Walk" }, { "Mouse", "Look around" }, { "Left Shift", "Sprint (uses stamina)" }, { "Space", "Jump. At a wall, vehicle or roof edge: climb up" },
                 { "E", "Interact, doors, vehicles, restore a vehicle, talk to villagers" }, { "F", "Use the selected item (eat, drink, bandage)" },
-                { "G", "Move or rotate the furniture you aim at" }, { "L", "Lock or unlock a door you aim at" },
+                { "G", "Move or rotate the furniture you aim at" }, { "X", "Remove the piece or item you aim at (50% refund)" }, { "L", "Lock or unlock a door you aim at" },
                 { "Left mouse", "Swing the axe, or place the ghost while building" }, { "1 - 6", "Select a hotbar slot" },
             };
             string[,] right =
             {
                 { "B", "Build catalog (open or close)" }, { "Tab or I", "Backpack and crafting" }, { "R / Wheel", "Rotate the ghost (Shift = 15° steps)" },
-                { "Left / Right", "Rotate the ghost" }, { "X", "Demolish your own piece while placing" }, { "Esc / RMB", "Cancel placement or close a panel" },
+                { "Left / Right", "Rotate the ghost" }, { "X", "Remove the aimed piece or item (also while placing)" }, { "Esc / RMB", "Cancel placement or close a panel" },
                 { "U", "Open the restore and upgrade list of the camper or RV you aim at" },
                 { "F5 / F9", "Quick save / quick load" }, { "Esc", "Pause menu" }, { "W S / A D", "While driving: drive or reverse / steer" },
                 { "Space", "While driving: brake" },
@@ -455,7 +455,7 @@ namespace Vanlife
             // quick controls, bottom-left
             DrawPanel(new Rect(24, VH - 150, 640, 126), panelSoft);
             GUI.Label(new Rect(42, VH - 138, 610, 22), "WASD move · Shift sprint · Space jump / climb · E interact · F use · G move · L lock door", tiny);
-            GUI.Label(new Rect(42, VH - 114, 610, 22), "B build · Tab/I backpack · F5 save · F9 load · Esc menu · Settings and Controls are in the pause menu", tiny);
+            GUI.Label(new Rect(42, VH - 114, 610, 22), "B build · Tab/I backpack · X remove · F5 save · F9 load · Esc menu · Settings and Controls are in the pause menu", tiny);
             var bld = game.Build;
             string line3 = bld != null && bld.IsBusy
                 ? "Placing: LMB place · R / Wheel / Arrows rotate · Shift = 15° · X demolish · Esc cancel"

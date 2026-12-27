@@ -177,6 +177,18 @@ namespace Vanlife
         // Registration helpers
         // ------------------------------------------------------------------------------------
         public void RegisterPlaced(PlacedObject obj) { if (obj != null && !PlacedObjects.Contains(obj)) PlacedObjects.Add(obj); }
+
+        /// <summary>Removes a furniture or item the player placed (not the fixed world furniture) and refunds part of its cost.</summary>
+        public bool RemovePlacedObject(PlacedObject obj, float refundFactor)
+        {
+            if (obj == null || obj.IsStaticWorld) return false;
+            string name = obj.Def.Name;
+            PlacedObjects.Remove(obj);
+            Inventory.Refund(obj.Def.Costs, refundFactor);
+            Destroy(obj.gameObject);
+            Notify("Removed " + name + ". Refunded " + Mathf.RoundToInt(refundFactor * 100f) + "%.");
+            return true;
+        }
         public void RegisterVehicle(VehicleHome vh, bool dynamic)
         {
             if (vh == null) return;

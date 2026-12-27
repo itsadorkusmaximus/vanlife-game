@@ -372,6 +372,11 @@ namespace Vanlife
                 case "camper_table": BuildCamperTable(t); break;
                 case "camper_toilet": BuildCamperToilet(t); break;
                 case "armchair": PH(t, "modern_arm_chair_01", 0.9f); break;
+                case "wooden_crate": PH(t, "wooden_crate_01", 0.64f); break;
+                case "tool_chest": PH(t, "metal_tool_chest", 0.72f); break;
+                case "garden_bench": PH(t, "painted_wooden_bench", 1.6f); break;
+                case "oil_lamp": PH(t, "vintage_oil_lamp", 0.42f); break;
+                case "jerrycan": PH(t, "metal_jerrycan", 0.52f); break;
                 case "wall_cabinet": BuildWallCabinet(t); break;
                 case "wall_shelf": BuildWallShelf(t); break;
                 case "wall_light": BuildWallLight(t); break;

@@ -248,6 +248,14 @@ namespace Vanlife
                 new Vector2(0.55f, 0.55f), 1.25f, null, 0f, DeviceType.None, C(ItemId.Fiber, 3), C(ItemId.Stone, 1));
             Add("armchair", "Armchair", "A soft modern armchair. A free Poly Haven model.", PlaceCategory.Furniture, BuildPieceType.None,
                 new Vector2(0.86f, 0.86f), 0.84f, "modern_arm_chair_01", 0.9f, DeviceType.None, C(ItemId.Wood, 3), C(ItemId.Cloth, 4), C(ItemId.Scrap, 1));
+            Add("wooden_crate", "Wooden Crate", "A timber storage crate that holds 12 stacks. Press E to open it. Free Poly Haven model.", PlaceCategory.Furniture, BuildPieceType.None,
+                new Vector2(0.62f, 0.46f), 0.3f, "wooden_crate_01", 0.64f, DeviceType.Storage, C(ItemId.Wood, 3), C(ItemId.Scrap, 1));
+            Add("tool_chest", "Tool Chest", "A metal tool chest for tools and spare parts. Press E to open it (12 stacks). Free Poly Haven model.", PlaceCategory.Furniture, BuildPieceType.None,
+                new Vector2(0.66f, 0.4f), 0.64f, "metal_tool_chest", 0.72f, DeviceType.Storage, C(ItemId.Scrap, 4), C(ItemId.Wood, 1));
+            Add("garden_bench", "Garden Bench", "A painted timber bench for a camp, a yard or a porch. Free Poly Haven model.", PlaceCategory.Furniture, BuildPieceType.None,
+                new Vector2(1.5f, 0.6f), 0.86f, "painted_wooden_bench", 1.6f, DeviceType.None, C(ItemId.Wood, 5), C(ItemId.Scrap, 1));
+            Add("oil_lamp", "Oil Lamp", "A vintage oil lamp for a shelf, a table or the camper. Free Poly Haven model.", PlaceCategory.Furniture, BuildPieceType.None,
+                new Vector2(0.22f, 0.22f), 0.38f, "vintage_oil_lamp", 0.42f, DeviceType.None, C(ItemId.Scrap, 1), C(ItemId.Cloth, 1));
 
             // --- Modern computer workstation ---
             Add("pc_desk", "Computer Desk", "A metal office desk. Put the PC and monitors on top.", PlaceCategory.Workstation, BuildPieceType.None,
@@ -303,6 +311,9 @@ namespace Vanlife
             Add("stairs", "Timber Stairs", "A 1 m wide flight of timber steps with a landing and handrails. It is 3.24 m high and 2.9 m deep: put it on a floor or the ground, then walk up to a roof or a second floor. Fits the camp and hamlet floors.",
                 PlaceCategory.Structure, BuildPieceType.None, new Vector2(1.0f, 2.9f), 3.24f, null, 0f, DeviceType.None, C(ItemId.Wood, 8), C(ItemId.Scrap, 2));
             byId["stairs"].StepCollider = true;
+
+            Add("jerrycan", "Jerrycan", "A metal fuel jerrycan to carry or store by the camper. Free Poly Haven model.", PlaceCategory.Camper, BuildPieceType.None,
+                new Vector2(0.2f, 0.38f), 0.48f, "metal_jerrycan", 0.52f, DeviceType.None, C(ItemId.Scrap, 2));
 
             // --- Wall-mounted items: cabinets, shelves, lights and camper wall gear ---
             AddWall("wall_cabinet", "Wall Cabinet", "A two-door cupboard that hangs on a wall. Press E to open storage. Fits a van or RV wall.",

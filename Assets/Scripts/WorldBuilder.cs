@@ -10,6 +10,7 @@ namespace Vanlife
         public const float WaterLevel = -0.6f;
         public const float CampHeight = 3.0f;
         public const float TownHeight = 3.6f;
+        public const float StairsTop = 3.24f;   // landing height of the timber stairs above their base
         public static readonly Vector3 CampCenter = new Vector3(0f, 3f, -38f);
         public static readonly Vector3 TownCenter = new Vector3(42f, 3.6f, 33f);
         public static readonly Vector2 LakeCenter = new Vector2(-48f, 26f);
@@ -382,6 +383,10 @@ namespace Vanlife
 
             // A lamp post by the camp path: free Poly Haven bulb on a timber post, lit at night.
             BuildLampPost(new Vector3(-1.8f, 0f, -37.4f), 15f, CampHeight);
+            // Free Poly Haven camp props: barrels by the fire, an old tyre by the camper, a ladder on the lookout wall.
+            BuildDecor("barrel_03", 0.95f, new Vector3(4.3f, 0f, -37.7f), 24f, CampHeight);
+            BuildDecor("old_tyre", 0.72f, new Vector3(-5.5f, 0f, -33.4f), 0f, WorldBuilder.HeightAt(-5.5f, -33.4f));
+            BuildDecor("wooden_ladder", 2.2f, new Vector3(-9.62f, 0f, -36.0f), 0f, CampHeight, new Vector3(0f, 0f, 8f));
 
             // A three-story lookout cabin on the west side of the camp. Climb floor by floor or build stairs.
             BuildHouse(3, new List<Vector2Int> { new Vector2Int(-4, -8), new Vector2Int(-3, -8), new Vector2Int(-4, -9), new Vector2Int(-3, -9) },
@@ -401,10 +406,14 @@ namespace Vanlife
             BuildHouse(0, cellsA, new Vector3Int(9, 5, -1), 2, 2);
             BuildHouse(1, cellsB, new Vector3Int(11, 10, -1), 2, 2);
             BuildHouse(2, cellsC, new Vector3Int(8, 10, -1), 3, 3);
-            // Lamp posts along the street, lit at night.
-            BuildLampPost(new Vector3(38.0f, 0f, 30.6f), 200f, TownHeight);
-            BuildLampPost(new Vector3(45.0f, 0f, 32.0f), 20f, TownHeight);
-            BuildLampPost(new Vector3(51.0f, 0f, 32.2f), 20f, TownHeight);
+            // Free Poly Haven street lamps along the hamlet street, lit at night.
+            BuildStreetLamp(new Vector3(38.0f, 0f, 30.6f), 200f, TownHeight);
+            BuildStreetLamp(new Vector3(45.0f, 0f, 32.0f), 20f, TownHeight);
+            BuildStreetLamp(new Vector3(51.0f, 0f, 32.2f), 20f, TownHeight);
+            // Free Poly Haven village props.
+            BuildDecor("barrel_03", 0.95f, new Vector3(30.6f, 0f, 29.4f), 15f, TownHeight);
+            BuildDecor("wooden_ladder", 2.2f, new Vector3(52.62f, 0f, 37.6f), -90f, TownHeight);
+            BuildDecor("old_tyre", 0.72f, new Vector3(23.8f, 0f, 31.6f), 0f, TownHeight);
 
             float top = 4.052f;
             SpawnStaticPlaced("sofa", new Vector3(32.1f, top, 24.7f), 180f);
@@ -565,6 +574,28 @@ namespace Vanlife
             var l = VisualFactory.AddPointLight(t, "Lamp", new Vector3(0.62f, 2.33f, 0f), new Color(1f, 0.8f, 0.55f), 10f, 2.6f);
             var nl = l.gameObject.AddComponent<NightLight>(); nl.Lamp = l;
             l.enabled = false;
+        }
+
+        /// <summary>A free Poly Haven street lamp with a warm light that comes on at night.</summary>
+        void BuildStreetLamp(Vector3 pos, float yaw, float groundY)
+        {
+            AssetLibrary.EnsureReady();
+            var root = new GameObject("StreetLamp"); root.transform.SetParent(townRoot, false);
+            root.transform.position = new Vector3(pos.x, groundY, pos.z); root.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            Transform t = root.transform;
+            VisualFactory.PH(t, "street_lamp_01", 4.6f);
+            var l = VisualFactory.AddPointLight(t, "Lamp", new Vector3(0f, 3.9f, 0f), new Color(1f, 0.82f, 0.58f), 14f, 3.0f);
+            var nl = l.gameObject.AddComponent<NightLight>(); nl.Lamp = l;
+            l.enabled = false;
+        }
+
+        /// <summary>A decorative free Poly Haven model (no collider), placed with its base on the ground.</summary>
+        void BuildDecor(string key, float fitMax, Vector3 pos, float yaw, float groundY, Vector3 modelEuler = default)
+        {
+            AssetLibrary.EnsureReady();
+            var root = new GameObject("Decor_" + key); root.transform.SetParent(townRoot, false);
+            root.transform.position = new Vector3(pos.x, groundY, pos.z); root.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            VisualFactory.PH(root.transform, key, fitMax, modelEuler);
         }
 
         // --------------------------------------------------------------------------------------

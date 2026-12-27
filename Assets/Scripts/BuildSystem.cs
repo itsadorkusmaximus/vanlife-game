@@ -300,7 +300,8 @@ namespace Vanlife
 
             if (def.IsStructural)
             {
-                var hits = SortedHits(ray, 13f, Layers.SurfaceMask);
+                // Placed objects are in the hit list too, so a floor can snap to the top of the timber stairs.
+                var hits = SortedHits(ray, 13f, Layers.SurfaceMask | Layers.PlacedBit);
                 if (FindStructureSurface(hits, def, out Vector3 pos, out float baseY, out float yaw, out string reason))
                 {
                     ghostPos = pos; ghostYaw = yaw; GhostHasSurface = true; GhostReason = "";
@@ -501,6 +502,18 @@ namespace Vanlife
                     }
                     continue;
                 }
+                // Timber stairs carry a floor or foundation: the slab sits on the next 4 m cell, flat with the landing.
+                var po = hit.collider.GetComponentInParent<PlacedObject>();
+                if (po != null && po.Def != null && po.Def.Id == "stairs" && def.IsHorizontal && def.PieceType != BuildPieceType.Roof)
+                {
+                    float landingTop = po.transform.position.y + WorldBuilder.StairsTop;
+                    Vector3 lc = po.transform.TransformPoint(new Vector3(0f, 0f, 1.08f));
+                    Vector3 fwd = po.transform.forward; fwd.y = 0f; fwd.Normalize();
+                    Vector3 t = lc + fwd * 2f;
+                    baseY = landingTop - def.Height;
+                    pos = new Vector3(Mathf.Round(t.x / 4f) * 4f, baseY + 0.002f, Mathf.Round(t.z / 4f) * 4f);
+                    yaw = 0f; return true;
+                }
                 if ((hit.collider.gameObject.layer == Layers.Ground || hit.collider.gameObject.layer == Layers.Surface) && hit.normal.y > 0.58f)
                 {
                     baseY = hit.point.y - 0.005f;
@@ -596,6 +609,21 @@ namespace Vanlife
             var nodes = new List<SNode>();
             foreach (var p in staticPieces) if (p != null) nodes.Add(ToNode(p, true));
             foreach (var p in dynamicPieces) if (p != null) nodes.Add(ToNode(p, false));
+            // Placed timber stairs hold up the floor or foundation that rests on their landing. They are added
+            // after the dynamic pieces so the depth indices for RecomputeAllStability stay correct.
+            if (game != null && game.PlacedObjects != null)
+            {
+                for (int i = 0; i < game.PlacedObjects.Count; i++)
+                {
+                    var o = game.PlacedObjects[i];
+                    if (o == null || o.Def == null || o.Def.Id != "stairs") continue;
+                    nodes.Add(new SNode
+                    {
+                        pos = o.transform.position, baseY = o.transform.position.y, topY = o.transform.position.y + WorldBuilder.StairsTop,
+                        isStatic = false, horizontal = true, foundation = false, wallLike = false
+                    });
+                }
+            }
             if (candidateDef != null)
             {
                 nodes.Add(new SNode
@@ -745,19 +773,29 @@ namespace Vanlife
             if (!game.Inventory.CanAfford(def.Costs) || def.IsVehicle) { game.Notify("Placement finished for " + def.Name + "."); CancelPlacement(true); }
         }
 
-        void TryRemoveAimedPiece()
+        /// <summary>Removes the aimed piece: your own walls, windows, doors, floors, roofs or foundation, or any furniture you placed.</summary>
+        public void TryRemoveAimedPiece()
         {
             Camera cam = player.Cam; Ray ray = new Ray(cam.transform.position, cam.transform.forward);
-            var hits = SortedHits(ray, 8f, Layers.StructureBit | Layers.InteractBit);
+            var hits = SortedHits(ray, 8f, Layers.InteractMask);
             foreach (var hit in hits)
             {
                 var bp = hit.collider.GetComponentInParent<BuildingPiece>();
-                if (bp == null) continue;
-                if (bp.StaticWorld) { game.Notify("Abandoned settlement parts are fixed. Renovate around them, or build your own walls."); return; }
-                RemovePiece(bp, 0.5f);
-                return;
+                if (bp != null)
+                {
+                    if (bp.StaticWorld) { game.Notify("Abandoned settlement parts are fixed. Renovate around them, or build your own walls."); return; }
+                    RemovePiece(bp, 0.5f);
+                    return;
+                }
+                var po = hit.collider.GetComponentInParent<PlacedObject>();
+                if (po != null)
+                {
+                    if (po.IsStaticWorld) { game.Notify("That furniture is fixed in place."); return; }
+                    game.RemovePlacedObject(po, 0.5f);
+                    return;
+                }
             }
-            game.Notify("Aim at one of your own structural pieces to demolish it.");
+            game.Notify("Aim at one of your own pieces or items to remove it.");
         }
 
         public bool RemovePiece(BuildingPiece piece, float refundFactor)

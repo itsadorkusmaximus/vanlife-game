@@ -439,8 +439,8 @@ namespace Vanlife
             if (targetInteractable != null)
             {
                 string p = targetInteractable.Prompt(this);
-                if (!string.IsNullOrEmpty(p)) PromptText = p + (targetPlaced != null && !targetPlaced.IsStaticWorld ? "     [G] Move / rotate furniture" : "");
-                else if (targetPlaced != null && !targetPlaced.IsStaticWorld) PromptText = "[G] Move / rotate " + targetPlaced.Def.Name;
+                if (!string.IsNullOrEmpty(p)) PromptText = p + (targetPlaced != null && !targetPlaced.IsStaticWorld ? "     [G] Move     [X] Remove" : "");
+                else if (targetPlaced != null && !targetPlaced.IsStaticWorld) PromptText = "[G] Move / rotate " + targetPlaced.Def.Name + "     [X] Remove";
             }
             else
             {
@@ -472,6 +472,9 @@ namespace Vanlife
                 }
                 var ai = hit.collider.GetComponentInParent<AnimalAI>();
                 if (ai != null) TargetHint = ai.DisplayName + " — select a weapon [1-6] and click to hunt.";
+                // Your own walls, windows, doors, floors and roofs can be removed with X.
+                var bAim = hit.collider.GetComponentInParent<BuildingPiece>();
+                if (bAim != null && !bAim.StaticWorld) TargetHint = (TargetHint.Length > 0 ? TargetHint + "  " : "") + "Press [X] to remove " + bAim.Def.Name + " (50% refund).";
             }
         }
 
@@ -511,6 +514,11 @@ namespace Vanlife
             {
                 targetNpc.TrySteal(Inventory, out string stealMsg);
                 game.Notify(stealMsg);
+                interactCooldown = 0.3f;
+            }
+            if ((Input.GetKeyDown(KeyCode.X) || Input.GetKeyDown(KeyCode.Delete)) && interactCooldown <= 0f)
+            {
+                game.Build.TryRemoveAimedPiece();
                 interactCooldown = 0.3f;
             }
             if (Input.GetKeyDown(KeyCode.G) && targetPlaced != null)

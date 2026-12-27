@@ -212,5 +212,95 @@
       "stone_fire_pit_diff.jpg",
       "stone_fire_pit_nor_gl.jpg"
     ]
+  },
+  "wooden_crate_01": {
+    "name": "Wooden Crate 01",
+    "author": "James Ray Cock",
+    "license": "CC0 1.0 Universal (Poly Haven)",
+    "url": "https://polyhaven.com/a/wooden_crate_01",
+    "textures": [
+      "wooden_crate_01_diff.jpg",
+      "wooden_crate_01_nor_gl.jpg"
+    ]
+  },
+  "metal_tool_chest": {
+    "name": "Metal Tool Chest",
+    "author": "Yann Kervran, John Hutcheson",
+    "license": "CC0 1.0 Universal (Poly Haven)",
+    "url": "https://polyhaven.com/a/metal_tool_chest",
+    "textures": [
+      "metal_tool_chest_diff.jpg",
+      "metal_tool_chest_nor_gl.jpg"
+    ]
+  },
+  "painted_wooden_bench": {
+    "name": "Painted Wooden Bench",
+    "author": "Kirill Sannikov",
+    "license": "CC0 1.0 Universal (Poly Haven)",
+    "url": "https://polyhaven.com/a/painted_wooden_bench",
+    "textures": [
+      "painted_wooden_bench_diff.jpg",
+      "painted_wooden_bench_nor_gl.jpg"
+    ]
+  },
+  "metal_jerrycan": {
+    "name": "Metal Jerrycan",
+    "author": "Sean Buckley",
+    "license": "CC0 1.0 Universal (Poly Haven)",
+    "url": "https://polyhaven.com/a/metal_jerrycan",
+    "textures": [
+      "metal_jerrycan_diff.jpg",
+      "metal_jerrycan_nor_gl.jpg"
+    ]
+  },
+  "vintage_oil_lamp": {
+    "name": "Vintage Oil Lamp",
+    "author": "Monsta3D",
+    "license": "CC0 1.0 Universal (Poly Haven)",
+    "url": "https://polyhaven.com/a/vintage_oil_lamp",
+    "textures": [
+      "vintage_oil_lamp_diff.jpg",
+      "vintage_oil_lamp_nor_gl.jpg"
+    ]
+  },
+  "barrel_03": {
+    "name": "Barrel 03",
+    "author": "Serhii Khromov",
+    "license": "CC0 1.0 Universal (Poly Haven)",
+    "url": "https://polyhaven.com/a/barrel_03",
+    "textures": [
+      "barrel_03_diff.jpg",
+      "barrel_03_nor_gl.jpg"
+    ]
+  },
+  "wooden_ladder": {
+    "name": "Wooden Ladder",
+    "author": "Miroslav Turura",
+    "license": "CC0 1.0 Universal (Poly Haven)",
+    "url": "https://polyhaven.com/a/wooden_ladder",
+    "textures": [
+      "wooden_ladder_diff.jpg",
+      "wooden_ladder_nor_gl.jpg"
+    ]
+  },
+  "old_tyre": {
+    "name": "Old Tyre",
+    "author": "MP",
+    "license": "CC0 1.0 Universal (Poly Haven)",
+    "url": "https://polyhaven.com/a/old_tyre",
+    "textures": [
+      "old_tyre_diff.jpg",
+      "old_tyre_nor_gl.jpg"
+    ]
+  },
+  "street_lamp_01": {
+    "name": "Street Lamp 01",
+    "author": "Josh Dean",
+    "license": "CC0 1.0 Universal (Poly Haven)",
+    "url": "https://polyhaven.com/a/street_lamp_01",
+    "textures": [
+      "street_lamp_01_diff.jpg",
+      "street_lamp_01_nor_gl.jpg"
+    ]
   }
 }
