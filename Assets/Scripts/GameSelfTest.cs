@@ -1959,6 +1959,35 @@ namespace Vanlife
                 }
                 Check(allNew && lampOk && fireOk, "new furniture and lights work: catalog " + PlaceableCatalog.All.Count + " items, floor lamp lights up=" + lampOk + ", fireplace gives fire light and warmth=" + fireOk);
             }, "new furniture and light checks");
+
+            // Night screenshot of the new furniture and lights. The catalog sweep placed the six ground pieces
+            // in one row, so switch the lamps on, set the hour to 21:36 and look along the row.
+            var rowIds = new[] { "fireplace", "dining_table", "nightstand", "stool", "floor_lamp", "table_lamp" };
+            int rowFound = 0; float rowZ = 0f, rowY = 0f, rowMinX = 999f, rowMaxX = -999f;
+            Safe(() =>
+            {
+                foreach (var id in rowIds)
+                {
+                    var o = gm.PlacedObjects.Find(q => q != null && q.Def.Id == id && !q.IsStaticWorld);
+                    if (o == null) continue;
+                    rowFound++; rowZ += o.transform.position.z; rowY += o.transform.position.y;
+                    rowMinX = Mathf.Min(rowMinX, o.transform.position.x); rowMaxX = Mathf.Max(rowMaxX, o.transform.position.x);
+                    if ((id == "table_lamp" || id == "floor_lamp") && !o.Powered) o.Interact(p);
+                }
+            }, "new furniture night scene setup");
+            if (rowFound >= 4)
+            {
+                rowZ /= rowFound; rowY /= rowFound;
+                float oldTime = gm.TimeOfDay; WeatherKind oldWeather = gm.Weather;
+                gm.SetWeather(WeatherKind.Clear);
+                gm.TimeOfDay = 21.6f;
+                float cx = rowMaxX + 3.6f;
+                Vector3 spot = new Vector3(rowMinX + 3.5f, rowY + 0.9f, rowZ);
+                Stand(new Vector3(cx, WorldBuilder.HeightAt(cx, rowZ) + 0.2f, rowZ), spot);
+                yield return new WaitForSecondsRealtime(1.2f);
+                yield return Shot("28_furniture_lights_night.png");
+                gm.TimeOfDay = oldTime; gm.SetWeather(oldWeather);
+            }
         }
 
         static void attackCooldownReset(PlayerController p)
