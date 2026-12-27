@@ -285,6 +285,22 @@ namespace Vanlife
             yield return new WaitForSecondsRealtime(0.5f);
             yield return Shot("04_house_exterior.png");
 
+            // 22: free Asset Store models in the hamlet: brick house and fire hydrants
+            Safe(() =>
+            {
+                Vector3 feet = new Vector3(30.5f, WorldBuilder.HeightAt(30.5f, 33.8f) + 0.2f, 33.8f);
+                Stand(feet, new Vector3(20.5f, 6.2f, 40.5f));
+            }, "view Asset Store house");
+            yield return new WaitForSecondsRealtime(0.5f);
+            yield return Shot("22_asset_store_hamlet.png");
+            Safe(() =>
+            {
+                Vector3 feet = new Vector3(38.4f, WorldBuilder.HeightAt(38.4f, 33.8f) + 0.2f, 33.8f);
+                Stand(feet, new Vector3(40.0f, 4.25f, 30.9f));
+            }, "view Asset Store hydrant");
+            yield return new WaitForSecondsRealtime(0.5f);
+            yield return Shot("22b_hydrant.png");
+
             // 05/06: furnish the cabin, start the workstation, view the interior
             int failuresBeforeFurnishing = placeFailures.Count;
             Safe(FurnishHouse, "furnish house");
@@ -1195,6 +1211,30 @@ namespace Vanlife
             // Graphics: lamp posts with free Poly Haven bulbs at the camp and along the hamlet street.
             int lamps = UnityEngine.Object.FindObjectsByType<NightLight>(FindObjectsSortMode.None).Length;
             Check(lamps >= 4, "lamp posts with free Poly Haven bulbs stand at the camp and the hamlet: " + lamps);
+
+            // Graphics: free Asset Store models (Realistic house, vrbn studios buildings).
+            var asHouse = GameObject.Find("AssetStore_House01");
+            var asHouseCol = asHouse != null ? asHouse.GetComponent<BoxCollider>() : null;
+            Renderer asHouseRend = asHouse != null ? asHouse.GetComponentInChildren<Renderer>() : null;
+            Material asHouseMat = asHouseRend != null ? asHouseRend.sharedMaterial : null;
+            bool houseOk = asHouse != null && asHouseCol != null && asHouseRend != null && asHouseMat != null
+                && asHouseMat.shader != null && asHouseMat.shader.name == "Universal Render Pipeline/Lit"
+                && asHouseMat.HasProperty("_BaseMap") && asHouseMat.GetTexture("_BaseMap") != null
+                && asHouseMat.HasProperty("_BumpMap") && asHouseMat.GetTexture("_BumpMap") != null;
+            Check(houseOk, "Asset Store house stands in the hamlet with URP Lit brick material, normal map and a collider");
+            int hydrants = 0, hydrantCols = 0;
+            foreach (var go in UnityEngine.Object.FindObjectsByType<GameObject>(FindObjectsSortMode.None))
+            {
+                if (go.name != "Decor_Hydrant") continue;
+                hydrants++;
+                if (go.GetComponent<BoxCollider>() != null) hydrantCols++;
+            }
+            var hydrantT = GameObject.Find("Decor_Hydrant");
+            Renderer hydrantRend = hydrantT != null ? hydrantT.GetComponentInChildren<Renderer>() : null;
+            Material hydrantMat = hydrantRend != null ? hydrantRend.sharedMaterial : null;
+            bool hydrantOk = hydrants >= 2 && hydrantCols == hydrants && hydrantMat != null
+                && hydrantMat.HasProperty("_BaseMap") && hydrantMat.GetTexture("_BaseMap") != null;
+            Check(hydrantOk, "Asset Store fire hydrants stand beside the hamlet street with colliders and textures: " + hydrants);
 
             // Weapons: four weapons exist and every one has a crafting recipe.
             Check(WeaponCatalog.All.Length == 4, "four weapons are available: " + WeaponCatalog.Names());

@@ -98,6 +98,45 @@ namespace Vanlife
             return inst.transform;
         }
 
+        /// <summary>Model from a free Asset Store pack (Resources/AssetStore/&lt;key&gt;/model). Same size normalisation as PH.</summary>
+        public static Transform AS(Transform parent, string key, float fitMax, Vector3 euler = default)
+        {
+            var src = Resources.Load<GameObject>("AssetStore/" + key + "/model");
+            if (src == null)
+            {
+                Debug.LogWarning("[Vanlife] Missing Asset Store model: " + key);
+                return Round(parent, "Missing_AS_" + key, new Vector3(0, 0.25f, 0), new Vector3(0.5f, 0.5f, 0.5f), 0.05f, AssetLibrary.BlackPlastic);
+            }
+            var inst = Object.Instantiate(src, parent);
+            inst.name = "AS_" + key;
+            inst.transform.localPosition = Vector3.zero;
+            inst.transform.localRotation = Quaternion.Euler(euler) * inst.transform.localRotation;
+            foreach (var c in inst.GetComponentsInChildren<Collider>(true)) { c.enabled = false; Object.Destroy(c); }
+            foreach (var a in inst.GetComponentsInChildren<Animator>(true)) a.enabled = false;
+            foreach (var l in inst.GetComponentsInChildren<Light>(true)) l.enabled = false;
+            var rs = inst.GetComponentsInChildren<Renderer>(true);
+            var mat = AssetLibrary.GetAssetStoreMaterial(key);
+            foreach (var r in rs) r.sharedMaterial = mat;
+
+            Bounds b = GetLocalBounds(parent, rs);
+            float maxDim = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
+            if (maxDim < 0.0001f) maxDim = 1f;
+            inst.transform.localScale = inst.transform.localScale * (fitMax / maxDim);
+            b = GetLocalBounds(parent, rs);
+            inst.transform.localPosition = new Vector3(-b.center.x, -b.min.y, -b.center.z);
+            return inst.transform;
+        }
+
+        /// <summary>Adds one BoxCollider on the root that fits all child renderers (used for Asset Store models).</summary>
+        public static BoxCollider AddBoundsCollider(Transform root, float shrink = 1f)
+        {
+            var rs = root.GetComponentsInChildren<Renderer>(true);
+            Bounds b = GetLocalBounds(root, rs);
+            var bc = root.gameObject.AddComponent<BoxCollider>();
+            bc.center = b.center; bc.size = b.size * shrink;
+            return bc;
+        }
+
         static Bounds GetLocalBounds(Transform space, Renderer[] rends)
         {
             bool has = false; Bounds b = new Bounds();

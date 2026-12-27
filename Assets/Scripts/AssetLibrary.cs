@@ -313,5 +313,25 @@ namespace Vanlife
             cache[ck] = m;
             return m;
         }
+
+        /// <summary>URP Lit material for a model from a free Asset Store pack (Resources/AssetStore/&lt;key&gt;/albedo + normal).</summary>
+        public static Material GetAssetStoreMaterial(string key)
+        {
+            EnsureReady();
+            string ck = "AS:" + key;
+            if (cache.TryGetValue(ck, out var m)) return m;
+            Texture2D albedo = Resources.Load<Texture2D>("AssetStore/" + key + "/albedo");
+            Texture2D normal = Resources.Load<Texture2D>("AssetStore/" + key + "/normal");
+            m = Make(ck, Color.white, 0.08f, 0.3f, albedo);
+            if (normal != null)
+            {
+                m.SetTexture("_BumpMap", normal);
+                m.SetFloat("_BumpScale", 1.0f);
+                m.EnableKeyword("_NORMALMAP");
+            }
+            if (albedo == null) m.SetColor("_BaseColor", new Color(0.55f, 0.54f, 0.52f));
+            cache[ck] = m;
+            return m;
+        }
     }
 }

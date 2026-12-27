@@ -414,6 +414,11 @@ namespace Vanlife
             BuildDecor("barrel_03", 0.95f, new Vector3(30.6f, 0f, 29.4f), 15f, TownHeight);
             BuildDecor("wooden_ladder", 2.2f, new Vector3(52.62f, 0f, 37.6f), -90f, TownHeight);
             BuildDecor("old_tyre", 0.72f, new Vector3(23.8f, 0f, 31.6f), 0f, TownHeight);
+            // Free Asset Store packs: a realistic brick house ("Free House 01 - PBR") at the end of the houses,
+            // and two fire hydrants (vrbn studios "Free Buildings URP" pack) beside the street.
+            BuildAssetHouse(new Vector3(20.5f, 0f, 40.5f), 8.5f, 0f, TownHeight);
+            BuildAssetDecor("Hydrant", 0.85f, new Vector3(40.0f, 0f, 30.9f), 0f, TownHeight, 0.62f);
+            BuildAssetDecor("Hydrant", 0.85f, new Vector3(48.3f, 0f, 37.0f), 180f, TownHeight, 0.62f);
 
             float top = 4.052f;
             SpawnStaticPlaced("sofa", new Vector3(32.1f, top, 24.7f), 180f);
@@ -596,6 +601,28 @@ namespace Vanlife
             var root = new GameObject("Decor_" + key); root.transform.SetParent(townRoot, false);
             root.transform.position = new Vector3(pos.x, groundY, pos.z); root.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
             VisualFactory.PH(root.transform, key, fitMax, modelEuler);
+        }
+
+        /// <summary>A realistic house from the free Asset Store pack "Free House 01 - PBR", with a concrete plinth and a solid collider.</summary>
+        void BuildAssetHouse(Vector3 pos, float size, float yaw, float groundY)
+        {
+            AssetLibrary.EnsureReady();
+            var root = new GameObject("AssetStore_House01"); root.transform.SetParent(townRoot, false);
+            root.transform.position = new Vector3(pos.x, groundY, pos.z); root.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            VisualFactory.AS(root.transform, "House01", size);
+            var bc = VisualFactory.AddBoundsCollider(root.transform);
+            // Concrete plinth hides any gap where the flat ground dips below the building base.
+            VisualFactory.Box(root.transform, "Plinth", new Vector3(bc.center.x, -0.95f, bc.center.z), new Vector3(bc.size.x + 0.7f, 2.0f, bc.size.z + 0.7f), AssetLibrary.Concrete);
+        }
+
+        /// <summary>A prop from a free Asset Store pack (vrbn studios), placed with its base on the ground.</summary>
+        void BuildAssetDecor(string key, float fitMax, Vector3 pos, float yaw, float groundY, float colliderShrink, Vector3 modelEuler = default)
+        {
+            AssetLibrary.EnsureReady();
+            var root = new GameObject("Decor_" + key); root.transform.SetParent(townRoot, false);
+            root.transform.position = new Vector3(pos.x, groundY, pos.z); root.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            VisualFactory.AS(root.transform, key, fitMax, modelEuler);
+            if (colliderShrink > 0f) VisualFactory.AddBoundsCollider(root.transform, colliderShrink);
         }
 
         // --------------------------------------------------------------------------------------

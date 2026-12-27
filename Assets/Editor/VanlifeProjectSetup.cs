@@ -120,6 +120,16 @@ namespace Vanlife.EditorTools
         void OnPreprocessTexture()
         {
             string path = assetPath.Replace('\\', '/');
+            if (path.Contains("/Resources/AssetStore/"))
+            {
+                // Asset Store models: albedo PNGs stay colour textures, "normal" PNGs are normal maps.
+                var storeImporter = (TextureImporter)assetImporter;
+                storeImporter.maxTextureSize = 2048;
+                bool normalMap = path.Contains("/normal.");
+                storeImporter.textureType = normalMap ? TextureImporterType.NormalMap : TextureImporterType.Default;
+                storeImporter.sRGBTexture = !normalMap;
+                return;
+            }
             if (!path.Contains("/PolyHaven/Tex/")) return;
             var importer = (TextureImporter)assetImporter;
             importer.maxTextureSize = 1024;

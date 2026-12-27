@@ -44,6 +44,20 @@ Notes:
 - Every model in the library is used in the game (catalog items, wall items, stalls, props, street lamps and decor). `modern_arm_chair_01` and `potted_plant_01` use multiple material maps, so they have no single diffuse/normal pair in the `Tex` folder; the game gives them a plain tinted material.
 - `Tools/fetch_polyhaven_assets.py` can re-download the list; existing files are skipped.
 
+## Unity Asset Store models (free packs)
+
+These models come from free Unity Asset Store packs. They were downloaded into the project with the Unity CLI (`unity assetlibrary import`) under the Unity account that owns them. They are covered by the **Standard Unity Asset Store EULA**: they may be used inside Unity projects but may not be redistributed or resold as standalone assets.
+
+| Folder in `Assets/Resources/AssetStore/` | Model | Pack | Publisher | Pack URL |
+|---|---|---|---|---|
+| `House01` | Building (brick market house) | Free House 01 - PBR | Unrealistic Arts | https://assetstore.unity.com/packages/slug/181353 |
+| `Hydrant` | hydrant_001 (LOD 0) | vrbn Studios Free Buildings URP Bundle 001 | vrbn studios | https://assetstore.unity.com/packages/slug/264015 |
+
+Notes:
+
+- Only the used model files and their albedo and normal PNGs are kept. The game gives them a URP Lit material at runtime (`AssetLibrary.GetAssetStoreMaterial`) and places them with `VisualFactory.AS`.
+- The LOD 1 and LOD 2 meshes, prefabs, shaders and extra maps of the vrbn studio pack were removed after the import.
+
 ## Original project work
 
 All game scripts, generated meshes, generated textures (terrain grass/rock/sand, wood, fabric, metal, desktop and game UI, sky elements, particles) and procedural furniture, camper fittings, vehicles, animals and structures were written/created for this project.
@@ -58,12 +72,14 @@ None of these repositories' source files are included in this project.
 
 ## Requested but unavailable assets
 
-These items from the original asset list require a signed-in Unity Asset Store account or Sketchfab account and were **not downloaded**:
+These items from the requested asset lists were **not** added:
 
-- Unity Asset Store: Build-A-House Workshop, Furniture Set Free, House Interior Free, Office Pack Free, Realistic Modern Modular Building 1.
+- Unity Asset Store: Build-A-House Workshop, Furniture Set Free, House Interior Free, Office Pack Free, Realistic Modern Modular Building 1 (need a signed-in browser/account).
 - The two requested Sketchfab models.
+- First Person + Third Person Controllers, MotionCore Vehicle, Ezereal Car Controller, MS Vehicle System Free: free packs, but the Unity Asset Library does not list their script files, so they need a manual import in the Unity Editor.
+- Easy Build System (Build System) and Dynamic Weather & Day-Night Controller (Lite): paid packs ($14.99 each when checked).
 
-The project does not redistribute them. Open alternatives are built in-project.
+Nothing is redistributed from these packs. Open alternatives are built in-project.
 
 ## Engine and packages
 
