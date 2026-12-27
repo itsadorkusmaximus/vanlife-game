@@ -596,6 +596,81 @@ namespace Vanlife
             yield return new WaitForSecondsRealtime(0.5f);
             yield return Shot("10_after_load.png");
 
+            // Visual showcase: close views of the wildlife rigs and the camper details.
+            Safe(() =>
+            {
+                gm.TimeOfDay = 10.5f; gm.SetWeather(WeatherKind.Clear); gm.Player.CamPivot.localPosition = new Vector3(0f, 1.62f, 0f);
+            }, "set daylight for visual shots");
+            yield return new WaitForSecondsRealtime(0.3f);
+
+            // 23: wildlife close-ups. Each animal is paused in a mid-stride pose on the open grass near camp.
+            string[] speciesList = { "Deer", "Wolf", "Bear", "Rabbit" };
+            float[] gapList = { 3.1f, 2.6f, 3.4f, 1.6f };
+            var usedSpots = new List<Vector3>();
+            for (int si = 0; si < speciesList.Length; si++)
+            {
+                string sp = speciesList[si];
+                Safe(() =>
+                {
+                    var ai = gm.World.Animals.Find(a => a != null && a.Species == sp);
+                    if (ai == null) return;
+                    ai.enabled = false;
+                    var cc = ai.GetComponent<CharacterController>();
+                    if (cc != null) cc.enabled = false;
+                    // Find an open grass spot with no vehicle or building near it.
+                    Vector3 spot = new Vector3(8f, 0f, 12f);
+                    for (int cz = -70; cz <= 40; cz += 6)
+                        for (int cx = -70; cx <= 70; cx += 6)
+                        {
+                            float gy = WorldBuilder.HeightAt(cx, cz);
+                            if (gy < 0.6f) { continue; }
+                            Vector3 c = new Vector3(cx, gy + 0.6f, cz);
+                            if (Physics.CheckSphere(c, 6f, Layers.StructureBit | Layers.PlacedBit, QueryTriggerInteraction.Ignore)) continue;
+                            if (Mathf.Abs(gy - WorldBuilder.HeightAt(cx + 3f, cz)) > 0.9f || Mathf.Abs(gy - WorldBuilder.HeightAt(cx, cz + 3f)) > 0.9f) continue;
+                            bool taken = false;
+                            for (int u = 0; u < usedSpots.Count; u++) if (Vector3.Distance(usedSpots[u], c) < 8f) { taken = true; break; }
+                            if (taken) continue;
+                            spot = new Vector3(cx, gy + 0.05f, cz);
+                            usedSpots.Add(c);
+                            cz = 999; break;
+                        }
+                    ai.transform.position = spot;
+                    float faceYaw = 150f;   // three-quarter view toward the camera
+                    ai.transform.rotation = Quaternion.Euler(0f, faceYaw, 0f);
+                    for (int k = 0; k < 14; k++) CallPrivate(ai, "Animate", 0.02f, 1.5f);
+                    Vector3 front = Quaternion.Euler(0f, faceYaw, 0f) * Vector3.forward;
+                    Vector3 side = Quaternion.Euler(0f, faceYaw, 0f) * Vector3.right;
+                    Vector3 feetPos = spot + front * gapList[si] + side * (gapList[si] * 0.45f);
+                    feetPos.y = WorldBuilder.HeightAt(feetPos.x, feetPos.z) + 0.12f;
+                    Log("WILDLIFE " + sp + " at " + spot.ToString("0.0"));
+                    Stand(feetPos, spot + Vector3.up * (sp == "Rabbit" ? 0.34f : sp == "Deer" ? 0.95f : sp == "Wolf" ? 0.7f : 1.0f));
+                }, "pose " + sp + " for a visual shot");
+                yield return new WaitForSecondsRealtime(0.4f);
+                yield return Shot("23" + (si == 0 ? "" : ((char)('a' + si - 1)).ToString()) + "_wild_" + sp.ToLower() + ".png");
+            }
+
+            // 24: camper front and wheel details.
+            Safe(() =>
+            {
+                var camper = gm.FindVehicle(1000); if (camper == null) return;
+                Transform ct = camper.transform;
+                Vector3 feetPos = ct.TransformPoint(new Vector3(2.7f, 0f, 4.3f));
+                feetPos.y = WorldBuilder.HeightAt(feetPos.x, feetPos.z) + 0.12f;
+                Stand(feetPos, ct.TransformPoint(new Vector3(0f, camper.FloorTop + 0.75f, 1.4f)));
+            }, "view camper front details");
+            yield return new WaitForSecondsRealtime(0.4f);
+            yield return Shot("24_camper_front.png");
+            Safe(() =>
+            {
+                var camper = gm.FindVehicle(1000); if (camper == null) return;
+                Transform ct = camper.transform;
+                Vector3 feetPos = ct.TransformPoint(new Vector3(3.9f, 0f, 3.9f));
+                feetPos.y = WorldBuilder.HeightAt(feetPos.x, feetPos.z) + 0.12f;
+                Stand(feetPos, ct.TransformPoint(new Vector3(0.95f, 0.5f, 1.78f)));
+            }, "view camper wheel details");
+            yield return new WaitForSecondsRealtime(0.4f);
+            yield return Shot("24b_camper_wheel.png");
+
             // The self-test uses its own save file; remove it so the next run starts clean and the title screen shows New Game.
             Safe(() => { if (File.Exists(GameManager.SavePath)) File.Delete(GameManager.SavePath); }, "remove self-test save");
 

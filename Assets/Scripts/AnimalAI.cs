@@ -15,11 +15,13 @@ namespace Vanlife
 
         CharacterController cc;
         Transform visual;
+        AnimalRig rig;
         Vector3 home, wanderTarget;
         float wanderTimer, attackCooldown, fleeTimer;
         bool dead;
         float bobSeed;
         float verticalVel;
+        float cycle, moveBlend, grazeBlend;
 
         public void Initialize(string species, Vector3 position)
         {
@@ -40,6 +42,7 @@ namespace Vanlife
             gameObject.layer = Layers.Interact;
             var vis = VisualFactory.CreateAnimalVisual(species, transform);
             visual = vis.transform;
+            rig = visual.GetComponent<AnimalRig>();
             wanderTimer = Random.Range(2f, 6f);
             PickWanderTarget();
         }
@@ -118,14 +121,75 @@ namespace Vanlife
                 Quaternion targetRot = Quaternion.LookRotation(move, Vector3.up);
                 transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, Time.deltaTime * 6f);
             }
-            // light gait animation
+            // Walk cycle, grazing and ear/tail motion.
             float speedNow = move.sqrMagnitude > 0.01f ? speed : 0f;
-            if (visual != null)
+            Animate(Time.deltaTime, speedNow);
+        }
+
+        void Animate(float dt, float speedNow)
+        {
+            if (visual == null) return;
+            if (rig == null) { visual.localPosition = Vector3.zero; return; }
+            float sb = rig.Seed;
+            bool rabbit = Species == "Rabbit";
+            float stride = rabbit ? 0.4f : Species == "Deer" ? 1.3f : Species == "Wolf" ? 0.95f : 1.15f;
+            moveBlend = Mathf.MoveTowards(moveBlend, speedNow > 0.15f ? 1f : 0f, dt * 4.5f);
+            if (moveBlend > 0.01f) cycle += dt * Mathf.Max(0.6f, speedNow) / stride * Mathf.PI * 2f;
+            float run = Mathf.InverseLerp(WalkSpeed * 1.6f, RunSpeed, speedNow);
+            float amp = Mathf.Lerp(0.32f, 0.62f, run) * moveBlend;
+            float kneeAmp = Mathf.Lerp(0.45f, 0.9f, run) * moveBlend;
+            // Trot: diagonal pairs move together. A rabbit bounds with both hind legs.
+            float[] phase = rabbit ? new[] { 0f, 0f, 1.0f, 1.0f } : new[] { 0f, Mathf.PI, Mathf.PI, 0f };
+            for (int i = 0; i < rig.Legs.Length && i < 4; i++)
             {
-                float amp = Species == "Rabbit" ? 0.06f : Species == "Bear" ? 0.035f : 0.045f;
-                visual.localPosition = new Vector3(0, Mathf.Abs(Mathf.Sin(Time.time * (3f + speedNow * 1.7f) + bobSeed)) * amp * (speedNow > 0.1f ? 1f : 0.15f), 0);
-                visual.localRotation = Quaternion.Euler(Mathf.Sin(Time.time * 9f + bobSeed) * (speedNow > 4f ? 2.5f : 0.5f), 0, 0);
+                if (rig.Legs[i] == null) continue;
+                float s = Mathf.Sin(cycle + phase[i]);
+                rig.Legs[i].localRotation = Quaternion.Euler(-s * amp, 0f, 0f);
+                if (rig.Knees[i] != null)
+                {
+                    float bend = Mathf.Max(0f, Mathf.Sin(cycle + phase[i] + 0.8f)) * kneeAmp + 0.05f * moveBlend;
+                    rig.Knees[i].localRotation = Quaternion.Euler(bend, 0f, 0f);
+                }
             }
+            // Body bounce, pitch and roll follow the stride.
+            float bobAmp = rabbit ? 0.09f : Species == "Bear" ? 0.025f : 0.035f;
+            float bob = (rabbit ? Mathf.Abs(Mathf.Sin(cycle)) : Mathf.Abs(Mathf.Sin(cycle + 0.6f))) * bobAmp * moveBlend;
+            visual.localPosition = new Vector3(0f, bob, 0f);
+            visual.localRotation = Quaternion.Euler(
+                (rabbit ? Mathf.Sin(cycle) * 5f : Mathf.Sin(cycle * 2f + 0.4f) * 1.8f) * moveBlend,
+                0f,
+                (rabbit ? 0f : Mathf.Sin(cycle) * 2.2f) * moveBlend);
+
+            float t = Time.time + sb;
+            // Grazing when calm and idle: a slow cycle lowers the head to the grass.
+            float wave = Mathf.Sin(t * 0.42f) * 0.5f + 0.5f;
+            float graze = moveBlend < 0.05f && !Hostile ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.62f, 0.92f, wave)) : 0f;
+            grazeBlend = Mathf.MoveTowards(grazeBlend, graze, dt * 1.5f);
+
+            if (rig.Neck != null)
+            {
+                float grazeNeck = Species == "Deer" ? 80f : Species == "Rabbit" ? 10f : Species == "Bear" ? 16f : 24f;
+                float neckX = rig.NeckRestEuler.x + Mathf.Sin(t * 0.63f + 0.7f) * 2.5f + Mathf.Sin(cycle * 2f) * 2.5f * moveBlend + grazeBlend * grazeNeck;
+                rig.Neck.localRotation = Quaternion.Euler(neckX, Mathf.Sin(t * 0.37f) * 4f * (1f - grazeBlend), 0f);
+            }
+            if (rig.Head != null)
+            {
+                float grazeHead = Species == "Deer" ? -64f : Species == "Rabbit" ? -6f : Species == "Bear" ? -14f : -20f;
+                float headX = rig.HeadRestEuler.x - Mathf.Sin(cycle * 2f + 0.3f) * 2f * moveBlend + grazeBlend * grazeHead + Mathf.Sin(t * 0.9f) * 1.5f * (1f - moveBlend);
+                float lookYaw = Mathf.Sin(t * 0.31f) * 10f * (1f - moveBlend) * (1f - grazeBlend);
+                rig.Head.localRotation = Quaternion.Euler(headX, lookYaw, 0f);
+            }
+            if (rig.Jaw != null)
+                rig.Jaw.localRotation = Quaternion.Euler(Mathf.Sin(t * 6.5f) * 7f * grazeBlend, 0f, 0f);
+            if (rig.Tail != null)
+            {
+                float sway = Species == "Wolf" ? 16f : Species == "Deer" ? 10f : Species == "Rabbit" ? 6f : 4f;
+                float wag = Mathf.Sin(t * (Species == "Wolf" ? 2.6f : 1.8f)) * sway * (0.35f + 0.65f * moveBlend);
+                rig.Tail.localRotation = Quaternion.Euler(rig.TailRestEuler.x + Mathf.Sin(cycle * 2f) * 4f * moveBlend, rig.TailRestEuler.y + wag, rig.TailRestEuler.z);
+            }
+            float twitch = Mathf.Max(0f, Mathf.Sin(t * 2.7f + sb)) * Mathf.Max(0f, Mathf.Sin(t * 9.3f)) * 14f;
+            if (rig.EarL != null) rig.EarL.localRotation = Quaternion.Euler(rig.EarLRestEuler.x - twitch * 0.6f, rig.EarLRestEuler.y, rig.EarLRestEuler.z - twitch);
+            if (rig.EarR != null) rig.EarR.localRotation = Quaternion.Euler(rig.EarRRestEuler.x - twitch * 0.3f, rig.EarRRestEuler.y, rig.EarRRestEuler.z + twitch * 0.8f);
         }
 
         Vector3 DirectionTo(Vector3 target)
@@ -170,5 +234,16 @@ namespace Vanlife
             if (visual != null) visual.localRotation = Quaternion.Euler(0, 0, 88f);
             Destroy(gameObject, 0.15f);
         }
+    }
+
+    /// <summary>Moving parts of an animal model (see VisualFactory.CreateAnimalVisual).</summary>
+    public class AnimalRig : MonoBehaviour
+    {
+        public string Species = "Deer";
+        public float Seed;
+        public Transform Neck, Head, Jaw, Tail, EarL, EarR;
+        public Transform[] Legs = new Transform[0];
+        public Transform[] Knees = new Transform[0];
+        public Vector3 NeckRestEuler, HeadRestEuler, TailRestEuler, EarLRestEuler, EarRRestEuler;
     }
 }

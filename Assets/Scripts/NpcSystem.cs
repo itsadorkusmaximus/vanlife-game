@@ -33,6 +33,8 @@ namespace Vanlife
         float wanderTimer, verticalVel, seed, yaw;
         float downTimer, shoveTimer;
         Transform visual;
+        NpcRig rig;
+        float walkPhase, walkBlend, headYaw;
         Vector3 visualHome;
         Quaternion visualRot = Quaternion.identity;
 
@@ -51,6 +53,7 @@ namespace Vanlife
             cc = gameObject.AddComponent<CharacterController>();
             cc.height = 1.78f; cc.radius = 0.3f; cc.center = new Vector3(0f, 0.89f, 0f); cc.stepOffset = 0.35f; cc.slopeLimit = 40f;
             visual = BuildVisual(transform, Style).transform;
+            rig = visual.GetComponent<NpcRig>();
             visualHome = visual.localPosition; visualRot = visual.localRotation;
             wanderTarget = pos; wanderTimer = Random.Range(3f, 7f);
         }
@@ -120,7 +123,51 @@ namespace Vanlife
             }
             cc.Move(step);
             transform.rotation = Quaternion.Euler(0f, yaw, 0f);
-            if (visual != null) visual.localPosition = new Vector3(0f, Mathf.Abs(Mathf.Sin(Time.time * 1.5f + seed)) * 0.012f, 0f);
+            Animate(dt, move.sqrMagnitude > 0.01f && speed > 0.05f, to, dist);
+        }
+
+        /// <summary>Walk cycle, idle breathing and head turn toward the player.</summary>
+        void Animate(float dt, bool walking, Vector3 toPlayer, float dist)
+        {
+            if (rig == null || dt <= 0f) return;
+            walkBlend = Mathf.MoveTowards(walkBlend, walking ? 1f : 0f, dt * 5f);
+            if (walking || walkBlend > 0.01f) walkPhase += dt * 7.6f;
+            float t = Time.time + seed;
+            float swing = Mathf.Sin(walkPhase) * 0.45f * walkBlend;
+            if (rig.LegL != null) rig.LegL.localRotation = Quaternion.Euler(-swing, 0f, 0f);
+            if (rig.LegR != null) rig.LegR.localRotation = Quaternion.Euler(swing, 0f, 0f);
+            if (rig.ShinL != null) rig.ShinL.localRotation = Quaternion.Euler(Mathf.Max(0f, Mathf.Sin(walkPhase + 0.7f)) * 0.6f * walkBlend + 0.03f * walkBlend, 0f, 0f);
+            if (rig.ShinR != null) rig.ShinR.localRotation = Quaternion.Euler(Mathf.Max(0f, Mathf.Sin(walkPhase + Mathf.PI + 0.7f)) * 0.6f * walkBlend + 0.03f * walkBlend, 0f, 0f);
+            if (rig.Body != null)
+            {
+                float bob = Mathf.Abs(Mathf.Sin(walkPhase)) * 0.035f * walkBlend;
+                float breathe = Mathf.Sin(t * 1.7f) * 0.006f * (1f - walkBlend);
+                float shift = Mathf.Sin(t * 0.55f) * 0.012f * (1f - walkBlend);
+                rig.Body.localPosition = new Vector3(shift, bob + breathe, 0f);
+                rig.Body.localRotation = Quaternion.Euler(4f * walkBlend, 0f, Mathf.Sin(t * 0.55f) * 1.2f * (1f - walkBlend));
+            }
+            float armAmp = 0.38f * walkBlend;
+            float idleSway = Mathf.Sin(t * 1.2f) * 0.035f * (1f - walkBlend);
+            // An angry villager lifts both arms when the player is close.
+            float raise = Angry && dist < 2f ? 0.55f + Mathf.Sin(t * 9f) * 0.2f : 0f;
+            if (rig.ArmL != null) rig.ArmL.localRotation = Quaternion.Euler(swing * armAmp + idleSway - raise, 0f, -7f - raise * 35f);
+            if (rig.ArmR != null) rig.ArmR.localRotation = Quaternion.Euler(-swing * armAmp - idleSway - raise, 0f, 7f + raise * 35f);
+            float elbow = 0.14f + 0.22f * walkBlend + Mathf.Sin(walkPhase * 2f) * 0.05f * walkBlend;
+            if (rig.ForeL != null) rig.ForeL.localRotation = Quaternion.Euler(-elbow, 0f, 0f);
+            if (rig.ForeR != null) rig.ForeR.localRotation = Quaternion.Euler(-elbow - Mathf.Max(0f, -swing) * 0.3f, 0f, 0f);
+            if (rig.Head != null)
+            {
+                float targetYaw = 0f;
+                if (dist < 5.5f && dist > 0.01f)
+                {
+                    float a = Mathf.Atan2(toPlayer.x, toPlayer.z) * Mathf.Rad2Deg;
+                    targetYaw = Mathf.Clamp(Mathf.DeltaAngle(yaw, a), -52f, 52f);
+                }
+                float idleYaw = Mathf.Sin(t * 0.33f) * 9f * (dist >= 5.5f ? 1f : 0.25f);
+                headYaw = Mathf.LerpAngle(headYaw, targetYaw + idleYaw, dt * 5f);
+                float nod = Mathf.Sin(t * 0.8f) * 2.2f;
+                rig.Head.localRotation = Quaternion.Euler(nod, headYaw, 0f);
+            }
         }
 
         void PickWanderTarget()
@@ -270,66 +317,170 @@ namespace Vanlife
         }
 
         // ------------------------------------------------------------------------------------
-        // Visual: a rounded humanoid, about 1.78 m tall
+        // Visual: a jointed humanoid, about 1.78 m tall, with a face, hair and clothing details
         // ------------------------------------------------------------------------------------
         static GameObject BuildVisual(Transform parent, string style)
         {
             AssetLibrary.EnsureReady();
             var root = new GameObject("Visual_" + style); root.transform.SetParent(parent, false);
+            var rig = root.AddComponent<NpcRig>();
             Material skin = AssetLibrary.Skin;
-            Material pants, shirt, jacket, hair, hat = null!, boots = AssetLibrary.Leather;
-            bool cap = false, scarf = false, apron = false;
+            Material pants, shirt, jacket, hair, boots = AssetLibrary.Leather;
+            Material shirtAccent = AssetLibrary.FabricLight;
+            bool cap = false, beanie = false, scarf = false, apron = false, overalls = false, coat = false, rolledSleeves = false;
             switch (style)
             {
-                case "trader": pants = AssetLibrary.FabricDark; shirt = AssetLibrary.FabricLight; jacket = AssetLibrary.AccentTeal; hair = AssetLibrary.WoodDark; scarf = true; apron = true; break;
-                case "mechanic": pants = AssetLibrary.BluePlastic; shirt = AssetLibrary.FabricLight; jacket = AssetLibrary.BluePlastic; hair = AssetLibrary.MetalDark; hat = AssetLibrary.MetalDark; cap = true; break;
-                default: pants = AssetLibrary.FabricDark; shirt = AssetLibrary.AccentRed; jacket = AssetLibrary.Cream; hair = AssetLibrary.WoodTrim; apron = true; break;
+                case "trader": pants = AssetLibrary.FabricDark; shirt = AssetLibrary.FabricLight; jacket = AssetLibrary.AccentTeal; hair = AssetLibrary.WoodDark; scarf = true; apron = true; rolledSleeves = true; break;
+                case "mechanic": pants = AssetLibrary.BluePlastic; shirt = AssetLibrary.FabricLight; jacket = AssetLibrary.BluePlastic; hair = AssetLibrary.MetalDark; cap = true; overalls = true; break;
+                default: pants = AssetLibrary.FabricDark; shirt = AssetLibrary.AccentRed; jacket = AssetLibrary.Cream; hair = AssetLibrary.WoodTrim; apron = true; beanie = true; coat = true; rolledSleeves = true; break;
             }
             float vs = style == "settler" ? 0.94f : 1f;
+            float hipY = 0.94f;
+            var t = root.transform;
 
-            VisualFactory.Round(root.transform, "BootsL", new Vector3(-0.115f * vs, 0.06f, 0.03f), new Vector3(0.135f, 0.12f, 0.27f), 0.045f, boots);
-            VisualFactory.Round(root.transform, "BootsR", new Vector3(0.115f * vs, 0.06f, 0.03f), new Vector3(0.135f, 0.12f, 0.27f), 0.045f, boots);
-            VisualFactory.Round(root.transform, "LegL", new Vector3(-0.115f * vs, 0.46f, 0f), new Vector3(0.155f, 0.78f, 0.175f), 0.065f, pants);
-            VisualFactory.Round(root.transform, "LegR", new Vector3(0.115f * vs, 0.46f, 0f), new Vector3(0.155f, 0.78f, 0.175f), 0.065f, pants);
-            VisualFactory.Round(root.transform, "Hips", new Vector3(0f, 0.89f, 0f), new Vector3(0.37f * vs, 0.22f, 0.23f), 0.08f, pants);
-            VisualFactory.Round(root.transform, "Belt", new Vector3(0f, 0.99f, 0f), new Vector3(0.385f * vs, 0.065f, 0.245f), 0.03f, AssetLibrary.WoodDark);
-            VisualFactory.Round(root.transform, "Torso", new Vector3(0f, 1.2f, 0f), new Vector3(0.4f * vs, 0.46f, 0.24f), 0.09f, shirt);
-            if (apron) VisualFactory.Round(root.transform, "Apron", new Vector3(0f, 1.08f, 0.1f), new Vector3(0.3f * vs, 0.56f, 0.07f), 0.03f, jacket);
-            else VisualFactory.Round(root.transform, "Coat", new Vector3(0f, 1.17f, -0.01f), new Vector3(0.43f * vs, 0.5f, 0.27f), 0.09f, jacket);
-            // Shoulders and arms
-            VisualFactory.Round(root.transform, "Shoulders", new Vector3(0f, 1.39f, 0f), new Vector3(0.47f * vs, 0.14f, 0.24f), 0.06f, style == "mechanic" ? jacket : shirt);
+            // ---- Legs: hip pivot, thigh, knee pivot, shin, boot and sole ----
             for (int side = -1; side <= 1; side += 2)
             {
-                float ax = side * 0.275f * vs;
-                VisualFactory.Round(root.transform, "Arm", new Vector3(ax, 1.17f, 0f), new Vector3(0.115f, 0.52f, 0.135f), 0.05f, style == "mechanic" ? shirt : (apron ? shirt : jacket), new Vector3(0f, 0f, side * -5f));
-                VisualFactory.Round(root.transform, "Hand", new Vector3(ax + side * 0.02f, 0.87f, 0.02f), new Vector3(0.09f, 0.12f, 0.1f), 0.04f, skin);
+                var hip = new GameObject(side < 0 ? "LegL" : "LegR"); hip.transform.SetParent(t, false);
+                hip.transform.localPosition = new Vector3(side * 0.105f * vs, hipY, 0f);
+                VisualFactory.Round(hip.transform, "Thigh", new Vector3(0f, -0.22f, 0f), new Vector3(0.165f * vs, 0.47f, 0.185f), 0.075f, pants);
+                if (overalls) VisualFactory.Round(hip.transform, "ThighPatch", new Vector3(0f, -0.3f, 0.07f), new Vector3(0.13f, 0.16f, 0.08f), 0.03f, jacket);
+                var knee = new GameObject("Knee"); knee.transform.SetParent(hip.transform, false);
+                knee.transform.localPosition = new Vector3(0f, -0.45f, 0f);
+                VisualFactory.Round(knee.transform, "Shin", new Vector3(0f, -0.2f, 0f), new Vector3(0.14f * vs, 0.43f, 0.16f), 0.062f, pants);
+                VisualFactory.Round(knee.transform, "Boot", new Vector3(0f, -0.4f, 0.035f), new Vector3(0.145f, 0.14f, 0.28f), 0.05f, boots);
+                VisualFactory.Round(knee.transform, "BootSole", new Vector3(0f, -0.465f, 0.035f), new Vector3(0.15f, 0.04f, 0.29f), 0.015f, AssetLibrary.Rubber);
+                VisualFactory.Round(knee.transform, "BootToe", new Vector3(0f, -0.43f, 0.12f), new Vector3(0.14f, 0.075f, 0.12f), 0.03f, boots);
+                if (side < 0) { rig.LegL = hip.transform; rig.ShinL = knee.transform; } else { rig.LegR = hip.transform; rig.ShinR = knee.transform; }
             }
-            VisualFactory.Round(root.transform, "Neck", new Vector3(0f, 1.47f, 0f), new Vector3(0.115f, 0.1f, 0.115f), 0.04f, skin);
-            // Head, face, hair or cap
-            VisualFactory.Round(root.transform, "Head", new Vector3(0f, 1.63f, 0f), new Vector3(0.235f, 0.28f, 0.25f), 0.1f, skin);
-            VisualFactory.Round(root.transform, "Nose", new Vector3(0f, 1.6f, 0.125f), new Vector3(0.05f, 0.065f, 0.055f), 0.02f, skin);
-            for (int side = -1; side <= 1; side += 2)
+
+            // ---- Body group: hips, belt, torso, clothes ----
+            var body = new GameObject("Body"); body.transform.SetParent(t, false);
+            body.transform.localPosition = new Vector3(0f, hipY, 0f);
+            rig.Body = body.transform;
+            var b = body.transform;
+            VisualFactory.Round(b, "Hips", new Vector3(0f, 0.02f, 0f), new Vector3(0.37f * vs, 0.24f, 0.24f), 0.085f, pants);
+            VisualFactory.Round(b, "Belt", new Vector3(0f, 0.11f, 0f), new Vector3(0.39f * vs, 0.065f, 0.255f), 0.03f, AssetLibrary.Leather);
+            VisualFactory.Round(b, "Buckle", new Vector3(0f, 0.11f, 0.13f), new Vector3(0.06f, 0.055f, 0.025f), 0.012f, AssetLibrary.Chrome);
+            if (apron) VisualFactory.Round(b, "ApronSkirt", new Vector3(0f, -0.06f, 0.115f), new Vector3(0.3f * vs, 0.4f, 0.045f), 0.025f, jacket, new Vector3(4f, 0f, 0f));
+            if (coat) VisualFactory.Round(b, "CoatSkirt", new Vector3(0f, -0.08f, -0.005f), new Vector3(0.39f * vs, 0.36f, 0.27f), 0.085f, jacket);
+            VisualFactory.Round(b, "Torso", new Vector3(0f, 0.32f, 0f), new Vector3(0.4f * vs, 0.44f, 0.245f), 0.09f, shirt);
+            if (overalls)
             {
-                VisualFactory.Prim(root.transform, PrimitiveType.Sphere, "Eye", new Vector3(side * 0.052f, 1.66f, 0.108f), Vector3.one * 0.03f, AssetLibrary.FabricDark, default, false, -1, false);
-                if (style == "settler") VisualFactory.Round(root.transform, "HairLock", new Vector3(side * 0.1f, 1.48f, 0.02f), new Vector3(0.07f, 0.36f, 0.16f), 0.035f, hair);
+                VisualFactory.Round(b, "Bib", new Vector3(0f, 0.34f, 0.105f), new Vector3(0.27f * vs, 0.3f, 0.07f), 0.035f, jacket);
+                for (int side = -1; side <= 1; side += 2)
+                    VisualFactory.Round(b, "Strap", new Vector3(side * 0.105f * vs, 0.46f, 0.06f), new Vector3(0.06f, 0.28f, 0.17f), 0.022f, jacket, new Vector3(0f, 0f, side * 6f));
+                VisualFactory.Round(b, "BibPocket", new Vector3(0f, 0.33f, 0.142f), new Vector3(0.16f, 0.11f, 0.02f), 0.01f, AssetLibrary.BluePlastic);
+                VisualFactory.Box(b, "PocketPen", new Vector3(0.04f, 0.36f, 0.154f), new Vector3(0.018f, 0.07f, 0.012f), AssetLibrary.AccentRed);
             }
-            if (cap)
+            if (apron)
             {
-                VisualFactory.Round(root.transform, "Cap", new Vector3(0f, 1.76f, 0.01f), new Vector3(0.265f, 0.1f, 0.28f), 0.05f, hat);
-                VisualFactory.Round(root.transform, "CapBrim", new Vector3(0f, 1.72f, 0.16f), new Vector3(0.22f, 0.03f, 0.13f), 0.02f, hat, new Vector3(8f, 0f, 0f));
+                VisualFactory.Round(b, "ApronBib", new Vector3(0f, 0.34f, 0.118f), new Vector3(0.27f * vs, 0.36f, 0.055f), 0.03f, jacket);
+                VisualFactory.Round(b, "ApronPocket", new Vector3(0f, 0.2f, 0.142f), new Vector3(0.17f, 0.11f, 0.022f), 0.01f, AssetLibrary.AccentTeal);
+                VisualFactory.Box(b, "ApronTag", new Vector3(0f, 0.34f, 0.15f), new Vector3(0.075f, 0.03f, 0.012f), AssetLibrary.Cream);
+                for (int side = -1; side <= 1; side += 2)
+                    VisualFactory.Round(b, "ApronTie", new Vector3(side * 0.14f * vs, 0.1f, 0.09f), new Vector3(0.045f, 0.035f, 0.09f), 0.015f, jacket, new Vector3(0f, side * -30f, 0f));
+            }
+            if (coat)
+            {
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    VisualFactory.Round(b, "CoatFront", new Vector3(side * 0.155f * vs, 0.33f, 0.1f), new Vector3(0.13f, 0.46f, 0.075f), 0.03f, jacket);
+                    VisualFactory.Round(b, "Lapel", new Vector3(side * 0.08f * vs, 0.45f, 0.125f), new Vector3(0.075f, 0.2f, 0.035f), 0.018f, AssetLibrary.Cream, new Vector3(0f, 0f, side * -14f));
+                }
+                for (int i = 0; i < 3; i++) VisualFactory.Prim(b, PrimitiveType.Sphere, "Button", new Vector3(0f, 0.24f + i * 0.085f, 0.14f), Vector3.one * 0.028f, AssetLibrary.WoodDark);
             }
             else
             {
-                VisualFactory.Round(root.transform, "Hair", new Vector3(0f, 1.735f, -0.005f), new Vector3(0.255f, 0.11f, 0.27f), 0.05f, hair);
-                VisualFactory.Round(root.transform, "HairBack", new Vector3(0f, 1.6f, -0.1f), new Vector3(0.245f, 0.27f, 0.09f), 0.04f, hair);
+                for (int side = -1; side <= 1; side += 2)
+                    VisualFactory.Round(b, "Collar", new Vector3(side * 0.055f * vs, 0.52f, 0.075f), new Vector3(0.09f, 0.06f, 0.085f), 0.025f, shirtAccent, new Vector3(18f, 0f, side * -18f));
+                VisualFactory.Box(b, "Zip", new Vector3(0f, 0.33f, 0.124f), new Vector3(0.016f, 0.36f, 0.012f), AssetLibrary.MetalDark);
+            }
+            VisualFactory.Round(b, "Shoulders", new Vector3(0f, 0.49f, 0f), new Vector3(0.46f * vs, 0.15f, 0.235f), 0.07f, coat ? jacket : shirt);
+
+            // ---- Arms: shoulder pivot, upper arm, elbow pivot, forearm, cuff, hand ----
+            for (int side = -1; side <= 1; side += 2)
+            {
+                Material sleeve = style == "mechanic" ? jacket : (coat ? jacket : shirt);
+                var arm = new GameObject(side < 0 ? "ArmL" : "ArmR"); arm.transform.SetParent(b, false);
+                arm.transform.localPosition = new Vector3(side * 0.255f * vs, 0.47f, 0f);
+                arm.transform.localRotation = Quaternion.Euler(0f, 0f, side * 7f);   // arms hang a little away from the body
+                VisualFactory.Round(arm.transform, "UpperArm", new Vector3(0f, -0.14f, 0f), new Vector3(0.12f * vs, 0.3f, 0.14f), 0.05f, sleeve);
+                var fore = new GameObject("Fore"); fore.transform.SetParent(arm.transform, false);
+                fore.transform.localPosition = new Vector3(0f, -0.27f, 0f);
+                VisualFactory.Round(fore.transform, "ForeArm", new Vector3(0f, -0.12f, 0f), new Vector3(0.098f * vs, 0.27f, 0.112f), 0.045f, rolledSleeves ? skin : sleeve);
+                VisualFactory.Round(fore.transform, "Cuff", new Vector3(0f, -0.01f, 0f), new Vector3(0.128f * vs, 0.055f, 0.145f), 0.022f, sleeve);
+                VisualFactory.Round(fore.transform, "Hand", new Vector3(0f, -0.28f, 0.01f), new Vector3(0.085f, 0.115f, 0.095f), 0.04f, skin);
+                VisualFactory.Round(fore.transform, "Thumb", new Vector3(side * -0.035f, -0.265f, 0.045f), new Vector3(0.032f, 0.07f, 0.035f), 0.014f, skin, new Vector3(20f, 0f, side * 20f));
+                if (side < 0) { rig.ArmL = arm.transform; rig.ForeL = fore.transform; } else { rig.ArmR = arm.transform; rig.ForeR = fore.transform; }
+            }
+
+            // ---- Neck and head ----
+            VisualFactory.Round(b, "Neck", new Vector3(0f, 0.55f, 0f), new Vector3(0.115f, 0.12f, 0.115f), 0.04f, skin);
+            var head = new GameObject("Head"); head.transform.SetParent(b, false);
+            head.transform.localPosition = new Vector3(0f, 0.58f, 0.005f);
+            rig.Head = head.transform;
+            var h = head.transform;
+            VisualFactory.Round(h, "Head", new Vector3(0f, 0.13f, 0f), new Vector3(0.235f, 0.28f, 0.25f), 0.1f, skin);
+            VisualFactory.Round(h, "Jaw", new Vector3(0f, 0.035f, 0.035f), new Vector3(0.18f, 0.11f, 0.19f), 0.05f, skin);
+            VisualFactory.Round(h, "Nose", new Vector3(0f, 0.115f, 0.128f), new Vector3(0.05f, 0.078f, 0.06f), 0.022f, skin);
+            VisualFactory.Round(h, "NoseTip", new Vector3(0f, 0.095f, 0.152f), new Vector3(0.042f, 0.03f, 0.03f), 0.014f, skin);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                VisualFactory.Round(h, "Ear", new Vector3(side * 0.122f, 0.13f, 0f), new Vector3(0.03f, 0.078f, 0.052f), 0.014f, skin);
+                // Eye: white, iris, pupil, upper lid and brow
+                VisualFactory.Prim(h, PrimitiveType.Sphere, "EyeWhite", new Vector3(side * 0.05f, 0.16f, 0.108f), new Vector3(0.036f, 0.028f, 0.022f), AssetLibrary.EyeWhite, default, false, -1, false);
+                VisualFactory.Prim(h, PrimitiveType.Sphere, "Iris", new Vector3(side * 0.05f, 0.159f, 0.118f), Vector3.one * 0.02f, AssetLibrary.IrisAmber, default, false, -1, false);
+                VisualFactory.Prim(h, PrimitiveType.Sphere, "Pupil", new Vector3(side * 0.05f, 0.159f, 0.127f), Vector3.one * 0.011f, AssetLibrary.Pupil, default, false, -1, false);
+                VisualFactory.Round(h, "Lid", new Vector3(side * 0.05f, 0.176f, 0.11f), new Vector3(0.045f, 0.012f, 0.03f), 0.006f, hair, new Vector3(0f, 0f, side * -5f));
+                VisualFactory.Round(h, "Brow", new Vector3(side * 0.052f, 0.202f, 0.112f), new Vector3(0.066f, 0.017f, 0.026f), 0.007f, hair, new Vector3(0f, 0f, side * -8f));
+                VisualFactory.Round(h, "Cheek", new Vector3(side * 0.062f, 0.09f, 0.1f), new Vector3(0.065f, 0.05f, 0.035f), 0.02f, skin);
+            }
+            VisualFactory.Round(h, "Mouth", new Vector3(0f, 0.062f, 0.113f), new Vector3(0.078f, 0.02f, 0.03f), 0.009f, AssetLibrary.Lips);
+            VisualFactory.Round(h, "LowerLip", new Vector3(0f, 0.048f, 0.11f), new Vector3(0.06f, 0.018f, 0.028f), 0.008f, skin);
+
+            // ---- Hair or headwear ----
+            if (cap)
+            {
+                VisualFactory.Round(h, "Cap", new Vector3(0f, 0.262f, 0f), new Vector3(0.268f, 0.12f, 0.285f), 0.055f, AssetLibrary.MetalDark);
+                VisualFactory.Round(h, "CapBand", new Vector3(0f, 0.222f, 0f), new Vector3(0.27f, 0.04f, 0.287f), 0.018f, AssetLibrary.BlackPlastic);
+                VisualFactory.Round(h, "CapBrim", new Vector3(0f, 0.222f, 0.165f), new Vector3(0.22f, 0.026f, 0.14f), 0.012f, AssetLibrary.MetalDark, new Vector3(9f, 0f, 0f));
+                VisualFactory.Prim(h, PrimitiveType.Sphere, "CapButton", new Vector3(0f, 0.322f, 0f), Vector3.one * 0.03f, AssetLibrary.MetalDark);
+                for (int side = -1; side <= 1; side += 2)
+                    VisualFactory.Round(h, "Sideburn", new Vector3(side * 0.108f, 0.17f, 0.01f), new Vector3(0.04f, 0.11f, 0.1f), 0.02f, hair);
+            }
+            else if (beanie)
+            {
+                VisualFactory.Round(h, "Beanie", new Vector3(0f, 0.278f, 0f), new Vector3(0.272f, 0.15f, 0.288f), 0.065f, AssetLibrary.AccentRed);
+                VisualFactory.Round(h, "BeanieCuff", new Vector3(0f, 0.228f, 0f), new Vector3(0.278f, 0.06f, 0.294f), 0.028f, AssetLibrary.FabricDark);
+                VisualFactory.Prim(h, PrimitiveType.Sphere, "BeanieBobble", new Vector3(0f, 0.37f, 0f), Vector3.one * 0.075f, AssetLibrary.FabricLight);
+                VisualFactory.Round(h, "HairBack", new Vector3(0f, 0.14f, -0.095f), new Vector3(0.25f, 0.28f, 0.1f), 0.045f, hair);
+                for (int side = -1; side <= 1; side += 2)
+                    VisualFactory.Round(h, "HairLock", new Vector3(side * 0.105f, 0.14f, 0.015f), new Vector3(0.06f, 0.3f, 0.11f), 0.028f, hair);
+            }
+            else
+            {
+                VisualFactory.Round(h, "Hair", new Vector3(0f, 0.252f, -0.005f), new Vector3(0.26f, 0.12f, 0.275f), 0.055f, hair);
+                VisualFactory.Round(h, "HairBack", new Vector3(0f, 0.14f, -0.1f), new Vector3(0.248f, 0.28f, 0.1f), 0.04f, hair);
+                VisualFactory.Round(h, "Fringe", new Vector3(0f, 0.222f, 0.1f), new Vector3(0.215f, 0.055f, 0.055f), 0.022f, hair, new Vector3(12f, 0f, 0f));
+                VisualFactory.Prim(h, PrimitiveType.Sphere, "HairBun", new Vector3(0f, 0.2f, -0.155f), new Vector3(0.12f, 0.12f, 0.1f), hair);
+                for (int side = -1; side <= 1; side += 2)
+                    VisualFactory.Round(h, "HairStrand", new Vector3(side * 0.115f, 0.14f, 0.02f), new Vector3(0.04f, 0.22f, 0.09f), 0.02f, hair);
             }
             if (scarf)
             {
-                VisualFactory.Round(root.transform, "Scarf", new Vector3(0f, 1.5f, 0f), new Vector3(0.3f, 0.1f, 0.27f), 0.045f, AssetLibrary.AccentRed);
-                VisualFactory.Round(root.transform, "ScarfEnd", new Vector3(0.09f, 1.38f, 0.11f), new Vector3(0.09f, 0.26f, 0.06f), 0.03f, AssetLibrary.AccentRed, new Vector3(8f, 0f, -8f));
+                VisualFactory.Round(b, "Scarf", new Vector3(0f, 0.53f, 0.005f), new Vector3(0.3f, 0.11f, 0.275f), 0.05f, AssetLibrary.AccentRed);
+                VisualFactory.Round(b, "ScarfEnd", new Vector3(0.09f, 0.4f, 0.125f), new Vector3(0.085f, 0.28f, 0.055f), 0.025f, AssetLibrary.AccentRed, new Vector3(6f, 0f, -8f));
+                VisualFactory.Round(b, "ScarfStripe", new Vector3(0.09f, 0.36f, 0.152f), new Vector3(0.088f, 0.035f, 0.02f), 0.008f, AssetLibrary.Cream, new Vector3(6f, 0f, -8f));
             }
             return root;
         }
+    }
+
+    /// <summary>Moving parts of a villager model.</summary>
+    public class NpcRig : MonoBehaviour
+    {
+        public Transform Body, Head, ArmL, ArmR, ForeL, ForeR, LegL, LegR, ShinL, ShinR;
     }
 
     /// <summary>The villagers that live in the valley, with their stalls and goods.</summary>

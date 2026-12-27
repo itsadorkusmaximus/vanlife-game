@@ -45,8 +45,11 @@ namespace Vanlife
 
             var t = root.transform;
             var bodyMat = rv ? AssetLibrary.BodyWhite : AssetLibrary.BodyTeal;
+            var upperMat = rv ? AssetLibrary.BodyWhite : AssetLibrary.BodyCream;   // two-tone paint: cream top over teal
             var stripeMat = rv ? AssetLibrary.BodyStripe : AssetLibrary.WoodFurniture;
             var trimMat = AssetLibrary.MetalDark;
+            var lensMat = AssetLibrary.HeadlightOn;
+            var tailMat = AssetLibrary.TailLightOn;
 
             vh.Configure(def, id, staticWorld, floorTop);
 
@@ -104,7 +107,7 @@ namespace Vanlife
             VisualFactory.Box(t, "StepTread", new Vector3((doorX0 + doorX1) * 0.5f, 0.345f, rearZ - 0.2f), new Vector3(doorW + 0.06f, 0.02f, 0.3f), AssetLibrary.MetalLight);
 
             // ---- Roof ----------------------------------------------------------------------------
-            VisualFactory.Box(t, "Roof", new Vector3(0, ceiling + 0.08f, 0f), new Vector3(W + 0.06f, 0.16f, L + 0.08f), bodyMat, default, true, Layers.Structure);
+            VisualFactory.Box(t, "Roof", new Vector3(0, ceiling + 0.08f, 0f), new Vector3(W + 0.06f, 0.16f, L + 0.08f), upperMat, default, true, Layers.Structure);
             VisualFactory.Box(t, "Headliner", new Vector3(0, ceiling - 0.02f, (rearInner + frontInner) * 0.5f), new Vector3(innerHalf * 2f + 0.02f, 0.035f, frontInner - rearInner + 0.02f), AssetLibrary.Cream);
             // roof rails
             for (int s = -1; s <= 1; s += 2)
@@ -135,7 +138,7 @@ namespace Vanlife
                 float xInner = s * (outerHalf - wallT - 0.008f);
                 // lower band, upper band
                 VisualFactory.Box(t, "WallLower", new Vector3(xOuter, floorTop + sillH * 0.5f, livingCenter), new Vector3(wallT, sillH, livingLen), bodyMat, default, true, Layers.Structure);
-                VisualFactory.Box(t, "WallUpper", new Vector3(xOuter, ceiling - topBand * 0.5f, livingCenter), new Vector3(wallT, topBand, livingLen), bodyMat, default, true, Layers.Structure);
+                VisualFactory.Box(t, "WallUpper", new Vector3(xOuter, ceiling - topBand * 0.5f, livingCenter), new Vector3(wallT, topBand, livingLen), upperMat, default, true, Layers.Structure);
                 // interior liners
                 VisualFactory.Box(t, "Wainscot", new Vector3(xInner, floorTop + sillH * 0.5f, livingCenter), new Vector3(0.018f, sillH - 0.01f, livingLen - 0.02f), AssetLibrary.InteriorWood);
                 VisualFactory.Box(t, "UpperLiner", new Vector3(xInner, ceiling - topBand * 0.5f, livingCenter), new Vector3(0.018f, topBand - 0.01f, livingLen - 0.02f), AssetLibrary.Cream);
@@ -201,7 +204,11 @@ namespace Vanlife
                 rearDoor.IsOpen = !derelict;                  // a wreck waits with its rear door shut behind the boards
                 // tail lights
                 for (int s = -1; s <= 1; s += 2)
-                    VisualFactory.Round(t, "TailLight", new Vector3(s * (outerHalf - 0.16f), floorTop + 0.36f, rearZ - 0.008f), new Vector3(0.18f, 0.3f, 0.035f), 0.03f, AssetLibrary.AccentRed);
+                {
+                    VisualFactory.Round(t, "TailLightBezel", new Vector3(s * (outerHalf - 0.16f), floorTop + 0.36f, rearZ - 0.002f), new Vector3(0.22f, 0.34f, 0.03f), 0.03f, AssetLibrary.Chrome);
+                    VisualFactory.Round(t, "TailLight", new Vector3(s * (outerHalf - 0.16f), floorTop + 0.36f, rearZ - 0.014f), new Vector3(0.17f, 0.28f, 0.035f), 0.03f, tailMat);
+                    VisualFactory.Round(t, "TailIndicator", new Vector3(s * (outerHalf - 0.16f), floorTop + 0.2f, rearZ - 0.014f), new Vector3(0.13f, 0.07f, 0.032f), 0.025f, AssetLibrary.IndicatorAmber);
+                }
             }
 
             // ---- Front living wall (separates the cab). Plain and flush: nothing sticks into the living space. ----
@@ -219,10 +226,16 @@ namespace Vanlife
             VisualFactory.Round(t, "Grille", new Vector3(0, floorTop + 0.28f, frontZ + 0.04f), new Vector3(0.86f, 0.28f, 0.03f), 0.025f, AssetLibrary.BlackPlastic);
             for (int i = -1; i <= 1; i++)
                 VisualFactory.Box(t, "GrilleBar", new Vector3(0, floorTop + 0.28f + i * 0.07f, frontZ + 0.06f), new Vector3(0.8f, 0.022f, 0.02f), AssetLibrary.Chrome);
+            VisualFactory.Round(t, "GrilleBadge", new Vector3(0, floorTop + 0.28f, frontZ + 0.075f), new Vector3(0.15f, 0.085f, 0.03f), 0.02f, AssetLibrary.Chrome);
+            VisualFactory.Round(t, "GrilleBadgeInset", new Vector3(0, floorTop + 0.28f, frontZ + 0.088f), new Vector3(0.09f, 0.045f, 0.02f), 0.01f, AssetLibrary.AccentTeal);
             for (int s = -1; s <= 1; s += 2)
             {
-                VisualFactory.Round(t, "Headlight", new Vector3(s * (outerHalf - 0.28f), floorTop + 0.31f, frontZ + 0.045f), new Vector3(0.32f, 0.16f, 0.065f), 0.065f, AssetLibrary.TrimWhite);
-                VisualFactory.Round(t, "FogLight", new Vector3(s * (outerHalf - 0.28f), floorTop - 0.05f, frontZ + 0.115f), new Vector3(0.15f, 0.075f, 0.04f), 0.035f, AssetLibrary.MetalLight);
+                VisualFactory.Round(t, "HeadlightBezel", new Vector3(s * (outerHalf - 0.28f), floorTop + 0.31f, frontZ + 0.03f), new Vector3(0.37f, 0.21f, 0.045f), 0.075f, AssetLibrary.Chrome);
+                VisualFactory.Round(t, "Headlight", new Vector3(s * (outerHalf - 0.28f), floorTop + 0.31f, frontZ + 0.05f), new Vector3(0.31f, 0.155f, 0.065f), 0.065f, lensMat);
+                VisualFactory.Round(t, "HeadlightInner", new Vector3(s * (outerHalf - 0.28f), floorTop + 0.31f, frontZ + 0.075f), new Vector3(0.15f, 0.09f, 0.03f), 0.03f, AssetLibrary.WhitePlastic);
+                VisualFactory.Round(t, "Indicator", new Vector3(s * (outerHalf - 0.07f), floorTop + 0.31f, frontZ + 0.05f), new Vector3(0.09f, 0.15f, 0.06f), 0.045f, AssetLibrary.IndicatorAmber);
+                VisualFactory.Round(t, "FogLightBezel", new Vector3(s * (outerHalf - 0.28f), floorTop - 0.05f, frontZ + 0.11f), new Vector3(0.2f, 0.105f, 0.04f), 0.04f, AssetLibrary.BlackPlastic);
+                VisualFactory.Round(t, "FogLight", new Vector3(s * (outerHalf - 0.28f), floorTop - 0.05f, frontZ + 0.125f), new Vector3(0.14f, 0.065f, 0.035f), 0.03f, AssetLibrary.HeadlightOn);
                 // Cab door: panel below the window, tinted glass and a top band up to the roof.
                 AddPanel(t, "CabDoorLower", s * (outerHalf - wallT * 0.5f), wallT, livingFrontZ, doorEndZ, floorTop, floorTop + 0.96f, bodyMat, Layers.Structure);
                 AddPanel(t, "CabDoorUpper", s * (outerHalf - wallT * 0.5f), wallT, livingFrontZ, doorEndZ, floorTop + 1.54f, cabRoofY - 0.05f, bodyMat, Layers.Structure);
@@ -242,7 +255,8 @@ namespace Vanlife
             }
             // Windshield
             VisualFactory.Round(t, "Windshield", new Vector3(0, floorTop + 1.115f, windshieldZ), new Vector3(W - 0.26f, 1.3f, 0.055f), 0.07f, AssetLibrary.ScreenOff, new Vector3(-34f, 0, 0));
-            VisualFactory.Round(t, "CabRoof", new Vector3(0, cabRoofY, livingFrontZ + cabLen * 0.5f), new Vector3(W - 0.12f, 0.13f, cabLen * 0.82f), 0.06f, bodyMat);
+            VisualFactory.Round(t, "CabRoof", new Vector3(0, cabRoofY, livingFrontZ + cabLen * 0.5f), new Vector3(W - 0.12f, 0.13f, cabLen * 0.82f), 0.06f, upperMat);
+            VisualFactory.Round(t, "CabRoofCap", new Vector3(0, cabRoofY + 0.075f, livingFrontZ + cabLen * 0.5f - 0.02f), new Vector3(W - 0.08f, 0.09f, cabLen * 0.92f), 0.04f, upperMat);
             VisualFactory.Box(t, "CabLowerSideTrim", new Vector3(0, floorTop + 0.02f, cabCenter.z), new Vector3(W - 0.02f, 0.06f, cabLen), trimMat);
 
             if (rv)
@@ -260,6 +274,64 @@ namespace Vanlife
                 // A small roof spoiler over the cab
                 VisualFactory.Round(t, "CabSpoiler", new Vector3(0, cabRoofY + 0.09f, livingFrontZ + 0.02f), new Vector3(W - 0.1f, 0.09f, 0.3f), 0.04f, bodyMat);
             }
+
+            // ---- Realism details: rounded roof cap, corner posts, trim, curtains, wipers, antenna, hitch ----
+            VisualFactory.Round(t, "RoofShell", new Vector3(0, ceiling + 0.1f, 0f), new Vector3(W + 0.1f, 0.16f, L + 0.12f), 0.075f, upperMat);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                float xs = s * (outerHalf + 0.02f);
+                // Drip rail along the roof edge and chrome belt line under the windows.
+                VisualFactory.Round(t, "DripRail", new Vector3(xs, ceiling + 0.035f, 0f), new Vector3(0.04f, 0.04f, L + 0.04f), 0.015f, AssetLibrary.MetalLight);
+                VisualFactory.Box(t, "BeltLine", new Vector3(s * (outerHalf + 0.008f), bandBottom - 0.035f, livingCenter), new Vector3(0.022f, 0.028f, livingLen), AssetLibrary.Chrome);
+                // Amber side markers and a red rear reflector.
+                VisualFactory.Round(t, "SideMarkerFront", new Vector3(s * (outerHalf + 0.01f), floorTop + 0.14f, frontZ - 0.32f), new Vector3(0.022f, 0.055f, 0.11f), 0.018f, AssetLibrary.IndicatorAmber);
+                VisualFactory.Round(t, "SideMarkerRear", new Vector3(s * (outerHalf + 0.01f), floorTop + 0.14f, rearZ + 0.32f), new Vector3(0.022f, 0.055f, 0.11f), 0.018f, AssetLibrary.IndicatorAmber);
+                VisualFactory.Round(t, "RearReflector", new Vector3(s * (outerHalf - 0.09f), floorTop - 0.19f, rearZ - 0.012f), new Vector3(0.12f, 0.045f, 0.025f), 0.018f, AssetLibrary.AccentRed);
+                // Rounded corner posts on the living box soften the hard corners.
+                for (int e = 0; e < 2; e++)
+                {
+                    float cz = e == 0 ? rearZ + 0.04f : livingFrontZ - 0.04f;
+                    VisualFactory.Round(t, "CornerLower", new Vector3(s * (outerHalf - 0.04f), floorTop + sillH * 0.5f + 0.01f, cz), new Vector3(0.135f, sillH + 0.03f, 0.135f), 0.06f, bodyMat);
+                    VisualFactory.Round(t, "CornerUpper", new Vector3(s * (outerHalf - 0.04f), (bandTop + ceiling) * 0.5f, cz), new Vector3(0.135f, ceiling - bandTop + 0.03f, 0.135f), 0.06f, upperMat);
+                }
+                // Mirrors: chrome face on the back of the mirror head.
+                VisualFactory.Round(t, "MirrorGlass", new Vector3(s * (outerHalf + 0.19f), floorTop + 1.23f, livingFrontZ + 0.203f), new Vector3(0.125f, 0.21f, 0.02f), 0.02f, AssetLibrary.Chrome);
+                // Round fuel cap on the driver side (non-RV) or both sides (RV).
+                if (rv || s < 0)
+                    VisualFactory.Prim(t, PrimitiveType.Cylinder, "FuelCap", new Vector3(s * (outerHalf + 0.002f), floorTop + 0.22f, livingCenter + 1.15f), new Vector3(0.17f, 0.012f, 0.17f), AssetLibrary.Chrome, new Vector3(0f, 0f, 90f));
+
+                // Curtains: a gathered panel at each window edge and a soft valance over the top, inside the glass.
+                for (int wi = 0; wi < windows.Length; wi++)
+                {
+                    float a = windows[wi].x, b = windows[wi].y;
+                    float gap = b - a, midZ = rearZ + (a + b) * 0.5f;
+                    float cy = bandBottom + bandH * 0.5f;
+                    VisualFactory.Round(t, "CurtainRear", new Vector3(s * (innerHalf - 0.055f), cy, rearZ + a + 0.1f), new Vector3(0.05f, bandH + 0.06f, Mathf.Min(0.2f, gap * 0.32f)), 0.02f, AssetLibrary.Curtain);
+                    VisualFactory.Round(t, "CurtainFront", new Vector3(s * (innerHalf - 0.055f), cy, rearZ + b - 0.1f), new Vector3(0.05f, bandH + 0.06f, Mathf.Min(0.2f, gap * 0.32f)), 0.02f, AssetLibrary.Curtain);
+                    VisualFactory.Round(t, "CurtainValance", new Vector3(s * (innerHalf - 0.05f), bandTop - 0.07f, midZ), new Vector3(0.05f, 0.17f, gap - 0.02f), 0.02f, AssetLibrary.Curtain);
+                    VisualFactory.Box(t, "CurtainRod", new Vector3(s * (innerHalf - 0.055f), bandTop + 0.035f, midZ), new Vector3(0.02f, 0.02f, gap + 0.04f), AssetLibrary.Chrome);
+                }
+            }
+            // Windshield wipers, antenna and exhaust.
+            Vector3 glassC = new Vector3(0f, floorTop + 1.115f, windshieldZ);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Vector3 wp = glassC + new Vector3(s * 0.3f, -0.35f, 0.29f);
+                VisualFactory.Box(t, "WiperBlade", wp, new Vector3(0.032f, 0.56f, 0.028f), AssetLibrary.BlackPlastic, new Vector3(-34f, 0f, s * 38f), false, -1, false);
+                VisualFactory.Box(t, "WiperArm", glassC + new Vector3(s * 0.48f, -0.5f, 0.33f), new Vector3(0.028f, 0.26f, 0.028f), AssetLibrary.MetalDark, new Vector3(-34f, 0f, s * 20f), false, -1, false);
+            }
+            VisualFactory.Prim(t, PrimitiveType.Cylinder, "Antenna", new Vector3(outerHalf - 0.16f, hoodTop + 0.42f, frontZ - 0.5f), new Vector3(0.012f, 0.42f, 0.012f), AssetLibrary.MetalDark, new Vector3(-8f, 0f, 6f));
+            VisualFactory.Prim(t, PrimitiveType.Sphere, "AntennaBase", new Vector3(outerHalf - 0.16f, hoodTop + 0.02f, frontZ - 0.5f), Vector3.one * 0.05f, AssetLibrary.BlackPlastic);
+            VisualFactory.Prim(t, PrimitiveType.Cylinder, "Exhaust", new Vector3(0.58f, floorTop - 0.36f, rearZ - 0.13f), new Vector3(0.065f, 0.14f, 0.065f), AssetLibrary.MetalDark, new Vector3(90f, 0f, 0f));
+            VisualFactory.Prim(t, PrimitiveType.Cylinder, "ExhaustTip", new Vector3(0.58f, floorTop - 0.36f, rearZ - 0.275f), new Vector3(0.075f, 0.03f, 0.075f), AssetLibrary.Chrome, new Vector3(90f, 0f, 0f));
+            VisualFactory.Round(t, "TowHitch", new Vector3(0f, floorTop - 0.35f, rearZ - 0.11f), new Vector3(0.13f, 0.1f, 0.24f), 0.02f, AssetLibrary.MetalDark);
+            VisualFactory.Prim(t, PrimitiveType.Sphere, "TowBall", new Vector3(0f, floorTop - 0.33f, rearZ - 0.25f), Vector3.one * 0.075f, AssetLibrary.Chrome);
+            VisualFactory.Round(t, "ThirdBrakeLight", new Vector3(0f, ceiling + 0.06f, rearZ - 0.065f), new Vector3(0.36f, 0.04f, 0.035f), 0.015f, tailMat, default, false);
+            VisualFactory.Round(t, "FrontSpoiler", new Vector3(0f, floorTop - 0.385f, frontZ + 0.06f), new Vector3(W - 0.14f, 0.095f, 0.16f), 0.03f, AssetLibrary.BlackPlastic);
+            // Rolled awning case on the passenger side.
+            VisualFactory.Round(t, "AwningCase", new Vector3(outerHalf + 0.07f, ceiling - 0.085f, livingCenter + 0.15f), new Vector3(0.12f, 0.14f, livingLen * 0.66f), 0.045f, AssetLibrary.WhitePlastic);
+            for (int e = -1; e <= 1; e += 2)
+                VisualFactory.Round(t, "AwningCap", new Vector3(outerHalf + 0.07f, ceiling - 0.085f, livingCenter + 0.15f + e * (livingLen * 0.33f)), new Vector3(0.135f, 0.155f, 0.04f), 0.02f, AssetLibrary.MetalLight);
 
             // ---- Free-asset helpers for the wreck and the upgrade parts ---------------------------------
             // Poly Haven models (toolbox, cardboard boxes) are placed on a small holder so their base sits on it.
@@ -284,7 +356,10 @@ namespace Vanlife
                     { AssetLibrary.MetalLight, AssetLibrary.RustMetal }, { AssetLibrary.TrimWhite, AssetLibrary.FadedPaint },
                     { AssetLibrary.Cream, AssetLibrary.GrimePaint }, { AssetLibrary.InteriorWood, AssetLibrary.DirtWood },
                     { AssetLibrary.WoodFloor, AssetLibrary.DirtFloor }, { AssetLibrary.WoodTrim, AssetLibrary.DirtWood },
-                    { AssetLibrary.WhitePlastic, AssetLibrary.FadedPaint },
+                    { AssetLibrary.WhitePlastic, AssetLibrary.FadedPaint }, { AssetLibrary.BodyCream, AssetLibrary.FadedPaint },
+                    { AssetLibrary.HeadlightOn, AssetLibrary.FadedPaint }, { AssetLibrary.TailLightOn, AssetLibrary.BrokenGlass },
+                    { AssetLibrary.IndicatorAmber, AssetLibrary.FadedPaint }, { AssetLibrary.Curtain, AssetLibrary.GrimePaint },
+                    { AssetLibrary.BrakeDisc, AssetLibrary.RustMetal },
                 };
                 foreach (var rend in root.GetComponentsInChildren<MeshRenderer>(true))
                 {
@@ -390,13 +465,30 @@ namespace Vanlife
             Transform p = pivot.transform;
             // Tyre: cylinder axis along X (the child rotation lays the cylinder down; the pivot spins around X).
             VisualFactory.Prim(p, PrimitiveType.Cylinder, "Tyre", Vector3.zero, new Vector3(radius * 2f, width * 0.5f, radius * 2f), AssetLibrary.Rubber, new Vector3(0, 0, 90));
-            // Alloy rim flush with the outer tyre face, dark hub cap and five spokes on top of the rim.
+            // Sidewall ring: a slightly narrower, lighter black band that reads as the tyre shoulder.
+            VisualFactory.Prim(p, PrimitiveType.Cylinder, "Sidewall", Vector3.zero, new Vector3(radius * 1.94f, width * 0.47f, radius * 1.94f), AssetLibrary.Rubber, new Vector3(0, 0, 90));
+            // Tread lugs around the outer circumference (staggered for a chevron look).
+            for (int i = 0; i < 22; i++)
+            {
+                float a = i / 22f * 360f;
+                float rad = a * Mathf.Deg2Rad;
+                float r = radius + 0.006f;
+                VisualFactory.Box(p, "Tread", new Vector3((i % 2 == 0 ? -1f : 1f) * width * 0.22f, Mathf.Sin(rad) * r, Mathf.Cos(rad) * r), new Vector3(width * 0.46f, 0.022f, 0.065f), AssetLibrary.Rubber, new Vector3(90f - a, 0f, 0f));
+            }
+            // Brake disc inboard of the rim, alloy rim, raised chrome lip and dark hub.
+            VisualFactory.Prim(p, PrimitiveType.Cylinder, "BrakeDisc", new Vector3(side * (width * 0.1f), 0, 0), new Vector3(radius * 1.0f, width * 0.03f, radius * 1.0f), AssetLibrary.BrakeDisc, new Vector3(0, 0, 90));
             VisualFactory.Prim(p, PrimitiveType.Cylinder, "Rim", new Vector3(side * (width * 0.43f), 0, 0), new Vector3(radius * 1.36f, width * 0.07f, radius * 1.36f), AssetLibrary.MetalLight, new Vector3(0, 0, 90));
-            VisualFactory.Prim(p, PrimitiveType.Cylinder, "Hub", new Vector3(side * (width * 0.47f), 0, 0), new Vector3(radius * 0.5f, width * 0.06f, radius * 0.5f), AssetLibrary.MetalDark, new Vector3(0, 0, 90));
+            VisualFactory.Prim(p, PrimitiveType.Cylinder, "RimLip", new Vector3(side * (width * 0.495f), 0, 0), new Vector3(radius * 1.42f, width * 0.025f, radius * 1.42f), AssetLibrary.Chrome, new Vector3(0, 0, 90));
+            VisualFactory.Prim(p, PrimitiveType.Cylinder, "RimWell", new Vector3(side * (width * 0.505f), 0, 0), new Vector3(radius * 1.26f, width * 0.02f, radius * 1.26f), AssetLibrary.MetalDark, new Vector3(0, 0, 90));
+            VisualFactory.Prim(p, PrimitiveType.Cylinder, "Hub", new Vector3(side * (width * 0.52f), 0, 0), new Vector3(radius * 0.5f, width * 0.05f, radius * 0.5f), AssetLibrary.MetalLight, new Vector3(0, 0, 90));
+            VisualFactory.Prim(p, PrimitiveType.Sphere, "HubCap", new Vector3(side * (width * 0.55f), 0, 0), Vector3.one * radius * 0.24f, AssetLibrary.Chrome);
             for (int i = 0; i < 5; i++)
             {
                 float a = i * 72f * Mathf.Deg2Rad;
-                VisualFactory.Box(p, "RimSpoke", new Vector3(side * (width * 0.485f), Mathf.Sin(a) * radius * 0.36f, Mathf.Cos(a) * radius * 0.36f), new Vector3(0.022f, radius * 0.78f, 0.085f), AssetLibrary.MetalDark, new Vector3(i * 72f, 0, 0));
+                float sx = Mathf.Sin(a), cz = Mathf.Cos(a);
+                VisualFactory.Box(p, "RimSpoke", new Vector3(side * (width * 0.495f), sx * radius * 0.36f, cz * radius * 0.36f), new Vector3(0.022f, radius * 0.78f, 0.085f), AssetLibrary.MetalDark, new Vector3(i * 72f, 0, 0));
+                VisualFactory.Box(p, "SpokeWindow", new Vector3(side * (width * 0.512f), Mathf.Sin(a + 0.63f) * radius * 0.34f, Mathf.Cos(a + 0.63f) * radius * 0.34f), new Vector3(0.02f, radius * 0.5f, 0.075f), AssetLibrary.Chrome, new Vector3(i * 72f + 36f, 0, 0));
+                VisualFactory.Prim(p, PrimitiveType.Sphere, "LugNut", new Vector3(side * (width * 0.56f), sx * radius * 0.2f, cz * radius * 0.2f), Vector3.one * radius * 0.09f, AssetLibrary.MetalDark);
             }
             return p;
         }

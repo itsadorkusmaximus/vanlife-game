@@ -23,7 +23,9 @@ namespace Vanlife
         public static Material GhostGreen, GhostRed, GridLine;
         // Abandoned vehicle wrecks and their upgrades
         public static Material RustBody, RustStripe, RustMetal, BrokenGlass, FadedPaint, GrimePaint, DirtWood, DirtFloor, TarpCloth, SolarPanel;
-        public static Texture2D GrassTex, DirtTex, SandTex, RockTex, WoodSidingTex, WoodFloorTex, RoofTex, BarkTex, FabricTex, ConcreteTex, PlasterTex;
+        // Lifelike details: faces, fur, vehicle paint and lamps
+        public static Material EyeWhite, IrisAmber, Pupil, Lips, BodyCream, HeadlightOn, TailLightOn, IndicatorAmber, BrakeDisc, Curtain;
+        public static Texture2D GrassTex, DirtTex, SandTex, RockTex, WoodSidingTex, WoodFloorTex, RoofTex, BarkTex, FabricTex, ConcreteTex, PlasterTex, FurTex;
 
         static readonly string LitShader = "Universal Render Pipeline/Lit";
 
@@ -120,6 +122,15 @@ namespace Vanlife
             {
                 float w = ((x / 2 + y / 2) % 2 == 0 ? 0.88f : 1f) * (0.93f + Hash(x, y) * 0.1f);
                 return new Color(w, w, w, 1f);
+            });
+            // Fur coat: fine strands flowing down the body with soft clumps.
+            FurTex = MakeTex(128, 128, (x, y) =>
+            {
+                float strand = Mathf.PerlinNoise(x * 0.62f + 3f, y * 0.08f + 1f);
+                float clump = Mathf.PerlinNoise(x * 0.14f + 8f, y * 0.14f + 4f);
+                float tip = Mathf.PerlinNoise(x * 0.45f, y * 0.45f);
+                float v = 0.7f + strand * 0.24f + clump * 0.14f - tip * 0.08f;
+                return new Color(v, v, v, 1f);
             });
         }
 
@@ -291,6 +302,18 @@ namespace Vanlife
             TarpCloth = Make("TarpCloth", new Color(0.24f, 0.38f, 0.35f), 0f, 0.12f, FabricTex);
             SolarPanel = Make("SolarPanel", new Color(0.03f, 0.07f, 0.2f), 0.6f, 0.86f, null);
             Skin = Make("Skin", new Color(0.8f, 0.6f, 0.47f), 0f, 0.28f, null);
+
+            // Lifelike details: eyes, lips, two-tone camper paint, lamps and brakes.
+            EyeWhite = Make("EyeWhite", new Color(0.89f, 0.87f, 0.83f), 0f, 0.8f);
+            IrisAmber = Make("IrisAmber", new Color(0.4f, 0.23f, 0.08f), 0f, 0.82f);
+            Pupil = Make("Pupil", new Color(0.015f, 0.012f, 0.01f), 0f, 0.9f);
+            Lips = Make("Lips", new Color(0.52f, 0.3f, 0.27f), 0f, 0.42f);
+            BodyCream = Make("BodyCream", new Color(0.86f, 0.83f, 0.75f), 0.1f, 0.72f, white);
+            BrakeDisc = Make("BrakeDisc", new Color(0.43f, 0.44f, 0.46f), 0.85f, 0.5f, ConcreteTex);
+            Curtain = Make("Curtain", new Color(0.74f, 0.68f, 0.56f), 0f, 0.08f, FabricTex);
+            HeadlightOn = Emissive("HeadlightOn", new Color(1f, 0.96f, 0.88f), new Color(1f, 0.93f, 0.78f), 1.4f, null, 0.85f);
+            TailLightOn = Emissive("TailLightOn", new Color(0.78f, 0.06f, 0.05f), new Color(1f, 0.08f, 0.04f), 1.2f, null, 0.75f);
+            IndicatorAmber = Emissive("IndicatorAmber", new Color(0.92f, 0.5f, 0.06f), new Color(1f, 0.45f, 0.03f), 0.85f, null, 0.75f);
         }
 
         public static Material Get(string name) => cache.TryGetValue(name, out var m) ? m : null;
