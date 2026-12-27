@@ -17,7 +17,7 @@ namespace Vanlife
         public static Material FoliageBerry, Flower;
         // Furniture / devices
         public static Material FabricDark, FabricLight, Leather, AccentRed, AccentTeal, BedSheet, BedBlanket, PotCeramic, Soil,
-            WoodFurniture, WoodDark, StoneTop, Cream, BodyTeal, BodyWhite, BodyStripe, InteriorWood, Rubber, Copper, BluePlastic, WhitePlastic;
+            WoodFurniture, WoodDark, StoneTop, Cream, BodyTeal, BodyWhite, BodyStripe, InteriorWood, Rubber, Copper, BluePlastic, WhitePlastic, Skin;
         public static Material ScreenOff, LampOff, LampOn, RgbOn, RgbDim, StoveOn, StoveOff, FanOn, FanOff;
         public static Material[] ScreenOn;
         public static Material GhostGreen, GhostRed, GridLine;
@@ -290,6 +290,7 @@ namespace Vanlife
             DirtFloor = Make("DirtFloor", new Color(0.56f, 0.47f, 0.36f), 0f, 0.18f, WoodFloorTex);
             TarpCloth = Make("TarpCloth", new Color(0.24f, 0.38f, 0.35f), 0f, 0.12f, FabricTex);
             SolarPanel = Make("SolarPanel", new Color(0.03f, 0.07f, 0.2f), 0.6f, 0.86f, null);
+            Skin = Make("Skin", new Color(0.8f, 0.6f, 0.47f), 0f, 0.28f, null);
         }
 
         public static Material Get(string name) => cache.TryGetValue(name, out var m) ? m : null;

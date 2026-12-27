@@ -34,6 +34,12 @@ namespace Vanlife
     }
 
     [Serializable]
+    public class NpcRecord
+    {
+        public string id; public int trades; public bool questDone;
+    }
+
+    [Serializable]
     public class SaveData
     {
         public int version = 2;
@@ -45,6 +51,7 @@ namespace Vanlife
         public List<PlacedRecord> placed = new List<PlacedRecord>();
         public List<VehicleRecord> vehicles = new List<VehicleRecord>();
         public List<NodeRecord> nodes = new List<NodeRecord>();
+        public List<NpcRecord> npcs = new List<NpcRecord>();
         public int nextVehicleId = 1;
     }
 
@@ -258,6 +265,12 @@ namespace Vanlife
             if (Ui != null && vehicle != null) Ui.OpenRestore(vehicle);
         }
 
+        /// <summary>Opens the talk window of a villager.</summary>
+        public void OpenNpc(NpcController npc)
+        {
+            if (Ui != null && npc != null) Ui.OpenNpc(npc);
+        }
+
         public void SleepAtBed(PlayerController p, Vector3 bedPos)
         {
             const float wake = 6.5f;
@@ -329,6 +342,7 @@ namespace Vanlife
             Player.ResetStats();
             Player.Teleport(SpawnPos(), 18f, 2f);
             foreach (var v in Vehicles) if (v != null && v.StaticWorld) { v.ResetToHome(); v.ResetRestore(); }
+            if (World != null) foreach (var n in World.Npcs) if (n != null) { n.QuestDone = false; n.TradesDone = 0; }
             NextVehicleId = 1;
             Started = true;
             if (Ui != null) Ui.OnGameStarted();
@@ -367,6 +381,11 @@ namespace Vanlife
                     if (n == null || !n.Saveable) continue;
                     data.nodes.Add(new NodeRecord { id = n.NodeId, remaining = n.Remaining });
                 }
+                foreach (var n in World.Npcs)
+                {
+                    if (n == null) continue;
+                    data.npcs.Add(new NpcRecord { id = n.NpcId, trades = n.TradesDone, questDone = n.QuestDone });
+                }
                 data.nextVehicleId = NextVehicleId;
                 string json = JsonUtility.ToJson(data, true);
                 string tmp = SavePath + ".tmp";
@@ -396,6 +415,13 @@ namespace Vanlife
             if (Ui != null) Ui.CloseAllModals();
             ClearDynamicWorld();
 
+            // Villagers: trades done and finished requests. Missing records mean a fresh start.
+            foreach (var n in World.Npcs) if (n != null) { n.QuestDone = false; n.TradesDone = 0; }
+            foreach (var nr in data.npcs)
+            {
+                foreach (var n in World.Npcs)
+                    if (n != null && n.NpcId == nr.id) { n.QuestDone = nr.questDone; n.TradesDone = nr.trades; break; }
+            }
             // Vehicles first so interior furniture can be parented to them.
             foreach (var vr in data.vehicles)
             {

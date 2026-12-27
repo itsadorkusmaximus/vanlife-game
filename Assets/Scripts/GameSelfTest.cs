@@ -147,6 +147,7 @@ namespace Vanlife
             Check(gm.World.Vehicles.Count == 3, "starter camper and two abandoned wrecks exist: " + gm.World.Vehicles.Count);
             Check(gm.World.Vehicles.FindAll(v => v != null && v.Restorable && !v.Restored).Count == 2, "both wrecks start abandoned");
             Check(gm.World.Animals.Count >= 6, "wildlife spawned: " + gm.World.Animals.Count);
+            Check(gm.World.Npcs.Count == 3, "villagers spawned: " + gm.World.Npcs.Count);
             Check(gm.World.StaticPieces.Count >= 40, "abandoned hamlet structures exist: " + gm.World.StaticPieces.Count);
             Check(gm.Inventory.Count(ItemId.Axe) == 1 && gm.Inventory.Count(ItemId.Wood) >= 30, "starter inventory");
             Safe(LogDiagnostics, "lighting diagnostics");
@@ -483,12 +484,25 @@ namespace Vanlife
                 yield return restoreChecks.Current;
             }
 
+            // Vehicle interior rotation, climbing onto roofs, and the villagers (their state is kept for the save test)
+            IEnumerator climbNpcChecks = ClimbNpcChecks();
+            while (true)
+            {
+                bool more;
+                try { more = climbNpcChecks.MoveNext(); }
+                catch (Exception ex) { Check(false, "climb and villager checks exception: " + ex.GetType().Name + ": " + ex.Message + " @ " + ex.StackTrace); break; }
+                if (!more) break;
+                yield return climbNpcChecks.Current;
+            }
+
             // Save and load round trip
             Vector3 camperPosBefore = driveCamper != null ? driveCamper.transform.position : Vector3.zero; float camperYawBefore = driveCamper != null ? driveCamper.transform.eulerAngles.y : 0f;
             int structuresBefore = 0, placedBefore = 0, camperItemsBefore = 0, dynamicVehiclesBefore = 0, woodBefore = 0, chestScrapBefore = 0;
             bool pcOnBefore = false, tripleOnBefore = false, singleOnBefore = false, laptopOnBefore = false, lanternOnBefore = false, lampOnBefore = false, saved = false;
+            float timeBefore = 0f;
             Safe(() =>
             {
+                timeBefore = gm.TimeOfDay;
                 structuresBefore = gm.Build.DynamicPieces.Count;
                 placedBefore = gm.PlacedObjects.FindAll(o => o != null && !o.IsStaticWorld).Count;
                 camperItemsBefore = gm.PlacedObjects.FindAll(o => o != null && o.VehicleId == 1000).Count;
@@ -522,7 +536,7 @@ namespace Vanlife
             Check(gm.PlacedObjects.FindAll(o => o != null && !o.IsStaticWorld).Count == placedBefore, "load restores placed objects: " + gm.PlacedObjects.FindAll(o => o != null && !o.IsStaticWorld).Count + "/" + placedBefore);
             Check(gm.Vehicles.FindAll(v => v != null && !v.StaticWorld).Count == dynamicVehiclesBefore, "load restores vehicles");
             Check(gm.Inventory.Count(ItemId.Wood) == woodBefore, "load restores inventory: wood " + gm.Inventory.Count(ItemId.Wood) + "/" + woodBefore);
-            Check(Mathf.Abs(gm.TimeOfDay - 10.5f) < 0.2f, "load restores time of day: " + gm.TimeOfDay.ToString("0.0"));
+            Check(Mathf.Abs(gm.TimeOfDay - timeBefore) < 0.05f, "load restores time of day: " + gm.TimeOfDay.ToString("0.00") + "/" + timeBefore.ToString("0.00"));
             var chestAfter = FindDyn("chest", 0);
             Check(chestAfter != null && StorageCount(chestAfter, ItemId.Scrap) == chestScrapBefore, "load restores chest storage: " + (chestAfter != null ? StorageCount(chestAfter, ItemId.Scrap) : -1) + "/" + chestScrapBefore);
             Check(gm.PlacedObjects.FindAll(o => o != null && o.VehicleId == 1000).Count == camperItemsBefore && camperItemsBefore >= 6, "camper furniture stays parented after load: " + gm.PlacedObjects.FindAll(o => o != null && o.VehicleId == 1000).Count + "/" + camperItemsBefore);
@@ -549,6 +563,11 @@ namespace Vanlife
                 "load restores the restored camper and its upgrades: stage " + (wreckAfter != null ? wreckAfter.RestoreStage.ToString() : "-") + " upgrades " + (wreckAfter != null ? wreckAfter.Upgrades : -1));
             Check(rvAfter != null && rvAfter.RestoreStage == 0 && rvAfter.Upgrades == 0 && !rvAfter.Restored && rvAfter.transform.Find("WreckDebris")!.gameObject.activeSelf,
                 "load keeps the untouched RV wreck abandoned");
+            var maraAfter = gm.World.Npcs.Find(n => n != null && n.NpcId == "mara");
+            var benAfter = gm.World.Npcs.Find(n => n != null && n.NpcId == "ben");
+            var lenaAfter = gm.World.Npcs.Find(n => n != null && n.NpcId == "lena");
+            Check(maraAfter != null && maraAfter.TradesDone == 1 && lenaAfter != null && lenaAfter.QuestDone && benAfter != null && benAfter.QuestDone,
+                "load restores villager trades and finished requests: trades " + (maraAfter != null ? maraAfter.TradesDone : -1) + " lena " + (lenaAfter != null && lenaAfter.QuestDone) + " ben " + (benAfter != null && benAfter.QuestDone));
             Check(gm.Started && !gm.Player.IsDead, "game is playable after load");
 
             // Final view after load: outside the house, to show the restored building
@@ -874,6 +893,165 @@ namespace Vanlife
         // ------------------------------------------------------------------------------------
         // Abandoned vehicle restoration and upgrades (wreck 1001 = camper at camp, 1002 = RV at hamlet)
         // ------------------------------------------------------------------------------------
+        // ------------------------------------------------------------------------------------
+        // Vehicle-interior rotation, climbing onto roofs, and the villagers
+        // ------------------------------------------------------------------------------------
+        IEnumerator ClimbNpcChecks()
+        {
+            var p = gm.Player; var b = gm.Build; var inv = gm.Inventory;
+
+            // 1) Furniture inside a rotated vehicle: the ghost and the placed item follow the vehicle's own angle.
+            var camper = gm.FindVehicle(1001);
+            if (camper != null)
+            {
+                Transform ct = camper.transform; float f = camper.FloorTop; float vyaw = ct.eulerAngles.y;
+                Vector3 feet = ct.TransformPoint(new Vector3(0.1f, f + 0.08f, 1.5f));
+                Vector3 aim = ct.TransformPoint(new Vector3(0f, f, -0.3f));
+                Stand(feet, aim);
+                yield return null;
+                b.BeginPlacement(PlaceableCatalog.Get("dining_chair"));
+                CallPrivate(b, "UpdateGhostPose");
+                float rel0 = Mathf.DeltaAngle(vyaw, b.GhostYaw);
+                bool valid0 = b.GhostHasSurface && b.GhostValid;
+                Log("VEHROT vehYaw=" + vyaw.ToString("0.0") + " ghostYaw=" + b.GhostYaw.ToString("0.0") + " rel=" + rel0.ToString("0.0") + " valid=" + valid0 + " reason=" + b.GhostReason + " pos=" + b.GhostPosition.ToString("0.00") + " p=" + p.transform.position.ToString("0.00"));
+                Check(valid0, "chair ghost is valid on the restored camper floor: " + (b.GhostHasSurface ? b.GhostReason : "no surface"));
+                Check(Mathf.Abs(Mathf.DeltaAngle(rel0, Mathf.Round(rel0 / 45f) * 45f)) < 0.6f, "camper interior ghost yaw follows the vehicle: veh " + vyaw.ToString("0.0") + " ghost " + b.GhostYaw.ToString("0.0"));
+                if (valid0)
+                {
+                    CallPrivate(b, "TryPlaceGhost");
+                    PlacedObject? chair = gm.PlacedObjects.Find(o => o != null && o.Def.Id == "dining_chair" && o.VehicleId == camper.Id && o.transform.parent == ct);
+                    float ly = chair != null ? Mathf.DeltaAngle(0f, chair.transform.localEulerAngles.y) : 999f;
+                    Log("VEHROT placed=" + (chair != null) + " localYaw=" + ly.ToString("0.0"));
+                    Check(chair != null, "chair is placed on the camper floor and parented to the vehicle");
+                    Check(chair != null && Mathf.Abs(Mathf.DeltaAngle(ly, Mathf.Round(ly / 45f) * 45f)) < 0.6f, "placed chair is straight in the camper's own space: local yaw " + ly.ToString("0.0"));
+                    if (chair != null)
+                    {
+                        SetField(b, "ghostYaw", b.GhostYaw + 45f);
+                        CallPrivate(b, "UpdateGhostPose");
+                        float rel1 = Mathf.DeltaAngle(vyaw, b.GhostYaw);
+                        Check(b.GhostHasSurface && Mathf.Abs(Mathf.DeltaAngle(rel1, Mathf.Round(rel1 / 45f) * 45f)) < 0.6f && Mathf.Abs(Mathf.DeltaAngle(rel1, rel0 + 45f)) < 0.6f,
+                            "rotating inside the camper turns 45 degrees in vehicle space: rel " + rel0.ToString("0.0") + " -> " + rel1.ToString("0.0"));
+                    }
+                }
+                b.CancelPlacement(true);
+            }
+            else Check(false, "restored camper found for the interior rotation check");
+
+            // 2) Climb onto the camper roof.
+            if (camper != null && p.Driving == null)
+            {
+                Transform ct = camper.transform;
+                float roofTop = ct.position.y + 2.66f;
+                Vector3 side = ct.TransformPoint(new Vector3(1.45f, 0f, 0.4f)); side.y = WorldBuilder.HeightAt(side.x, side.z) + 0.12f;
+                Vector3 look = ct.TransformPoint(new Vector3(0f, 1.5f, 0.4f));
+                Stand(side, look);
+                yield return null;
+                Vector3 fwd = ct.position - side; fwd.y = 0f; fwd.Normalize();
+                bool started = p.TryClimbUp(fwd);
+                Log("CLIMB camper started=" + started + " feet=" + p.transform.position.ToString("0.00") + " roofTop=" + roofTop.ToString("0.00") + " side=" + side.ToString("0.00"));
+                yield return new WaitForSecondsRealtime(1.0f);
+                float fy = p.transform.position.y;
+                Check(started && p.CC.enabled && !p.IsClimbing && Mathf.Abs(fy - (roofTop + 0.06f)) < 0.2f, "player climbs onto the camper roof: feet y " + fy.ToString("0.00") + " roof " + roofTop.ToString("0.00"));
+                yield return new WaitForSecondsRealtime(0.4f);
+                Check(p.CC.enabled && p.CC.isGrounded && p.transform.position.y > roofTop - 0.05f, "player stands on the camper roof: grounded=" + p.CC.isGrounded + " y=" + p.transform.position.y.ToString("0.00"));
+                Stand(p.transform.position, ct.TransformPoint(new Vector3(-6f, 2.2f, -5f)));
+                yield return new WaitForSecondsRealtime(0.25f);
+                yield return Shot("17_on_camper_roof.png");
+            }
+
+            // 3) Climb the three-story lookout cabin at the camp, floor by floor, up to its roof.
+            float gy = WorldBuilder.HeightAt(-10f, -32f);
+            // Slab tops, measured from the ground: wall base +0.45; story 1 floor top +3.65; story 2 floor top +6.85; roof top +10.07.
+            Stand(new Vector3(-4.5f, WorldBuilder.HeightAt(-4.5f, -42.5f) + 0.12f, -42.5f), new Vector3(-14f, gy + 5.2f, -34f));
+            yield return new WaitForSecondsRealtime(0.5f);
+            yield return Shot("18_lookout_cabin.png");
+
+            Stand(new Vector3(-9.4f, WorldBuilder.HeightAt(-9.4f, -32f) + 0.12f, -32f), new Vector3(-14f, gy + 1.3f, -32f));
+            yield return null;
+            bool c1 = p.TryClimbUp(new Vector3(-1f, 0f, 0f));
+            yield return new WaitForSecondsRealtime(1.0f);
+            float y1 = p.transform.position.y;
+            Log("CLIMB cabin1 started=" + c1 + " feet=" + p.transform.position.ToString("0.00"));
+            Check(c1 && p.CC.enabled && !p.IsClimbing && Mathf.Abs(y1 - (gy + 3.71f)) < 0.25f, "player climbs onto the second-story floor from the ground: y " + y1.ToString("0.00") + " expected " + (gy + 3.71f).ToString("0.00"));
+
+            Stand(new Vector3(-17.5f, gy + 3.71f, -32f), new Vector3(-18f, gy + 4.95f, -32f));
+            yield return null;
+            bool c2 = p.TryClimbUp(new Vector3(-1f, 0f, 0f));
+            yield return new WaitForSecondsRealtime(1.0f);
+            float y2 = p.transform.position.y;
+            Log("CLIMB cabin2 started=" + c2 + " feet=" + p.transform.position.ToString("0.00"));
+            Check(c2 && p.CC.enabled && !p.IsClimbing && Mathf.Abs(y2 - (gy + 6.91f)) < 0.25f, "player climbs onto the third-story floor from the second: y " + y2.ToString("0.00") + " expected " + (gy + 6.91f).ToString("0.00"));
+
+            Stand(new Vector3(-17.5f, gy + 6.91f, -32f), new Vector3(-18f, gy + 8.15f, -32f));
+            yield return null;
+            bool c3 = p.TryClimbUp(new Vector3(-1f, 0f, 0f));
+            yield return new WaitForSecondsRealtime(1.0f);
+            float y3 = p.transform.position.y;
+            Log("CLIMB cabin3 started=" + c3 + " feet=" + p.transform.position.ToString("0.00"));
+            Check(c3 && p.CC.enabled && !p.IsClimbing && Mathf.Abs(y3 - (gy + 10.13f)) < 0.25f, "player climbs onto the lookout cabin roof: y " + y3.ToString("0.00") + " expected " + (gy + 10.13f).ToString("0.00"));
+            yield return new WaitForSecondsRealtime(0.4f);
+            Check(p.CC.isGrounded && p.transform.position.y > gy + 9.9f, "player stands on the lookout cabin roof: grounded=" + p.CC.isGrounded + " y=" + p.transform.position.y.ToString("0.00"));
+            Stand(p.transform.position, new Vector3(0f, gy + 1f, -38f));
+            yield return new WaitForSecondsRealtime(0.25f);
+            yield return Shot("18b_on_cabin_roof.png");
+
+            // 4) Villagers: aiming prompt, talk window, a trade and the two requests.
+            var mara = gm.World.Npcs.Find(n => n != null && n.NpcId == "mara");
+            var ben = gm.World.Npcs.Find(n => n != null && n.NpcId == "ben");
+            var lena = gm.World.Npcs.Find(n => n != null && n.NpcId == "lena");
+            Check(mara != null && ben != null && lena != null, "villagers mara, ben and lena exist");
+            if (mara != null)
+            {
+                Vector3 mp = mara.transform.position;
+                Vector3 feet = new Vector3(mp.x - 0.9f, WorldBuilder.HeightAt(mp.x - 0.9f, mp.z - 1.9f) + 0.12f, mp.z - 1.9f);
+                Stand(feet, mp + Vector3.up * 1.3f);
+                yield return new WaitForSecondsRealtime(0.7f);
+                Log("NPCVIEW mara=" + mp.ToString("0.00") + " player=" + p.transform.position.ToString("0.00") + " prompt=\"" + p.PromptText + "\" hint=\"" + p.TargetHint + "\"");
+                Check(p.PromptText.Contains("Talk to Mara"), "aiming at Mara shows the talk prompt: \"" + p.PromptText + "\"");
+                yield return Shot("16_villager_trader.png");
+                gm.OpenNpc(mara);
+                yield return new WaitForSecondsRealtime(0.25f);
+                Check(gm.Ui.NpcPanelOpen && gm.Ui.ModalOpen, "talking to Mara opens the villager window");
+                yield return Shot("16b_villager_talk.png");
+                gm.Ui.CloseAnyOpenPanel();
+                yield return null;
+                Check(!gm.Ui.NpcPanelOpen && !gm.Ui.ModalOpen, "the villager window closes");
+            }
+
+            // Make room in the backpack so the trade reward and the quest rewards fit.
+            inv.Remove(ItemId.Stone, inv.Count(ItemId.Stone));
+            inv.Remove(ItemId.Fiber, inv.Count(ItemId.Fiber));
+            inv.Remove(ItemId.Herb, inv.Count(ItemId.Herb));
+            inv.Remove(ItemId.Food, inv.Count(ItemId.Food));
+            inv.Remove(ItemId.Water, inv.Count(ItemId.Water));
+            if (mara != null)
+            {
+                inv.Add(ItemId.Wood, 8);
+                int wood0 = inv.Count(ItemId.Wood), scrap0 = inv.Count(ItemId.Scrap);
+                bool ok = mara.TryOffer(0, inv, out string m1);
+                Check(ok && inv.Count(ItemId.Wood) == wood0 - 8 && inv.Count(ItemId.Scrap) == scrap0 + 3 && mara.TradesDone == 1, "Mara trades 8 wood for 3 scrap: \"" + m1 + "\"");
+                bool ok2 = mara.TryOffer(1, inv, out string m2);
+                Check(!ok2 && m2.Contains("Missing") && mara.TradesDone == 1, "Mara refuses a trade when the materials are missing: \"" + m2 + "\"");
+            }
+            if (lena != null)
+            {
+                inv.Add(ItemId.Meal, 3);
+                int meal0 = inv.Count(ItemId.Meal), band0 = inv.Count(ItemId.Bandage), water0 = inv.Count(ItemId.CleanWater);
+                bool ok = lena.TryCompleteQuest(inv, out string m1);
+                Check(ok && inv.Count(ItemId.Meal) == meal0 - 3 && inv.Count(ItemId.Bandage) == band0 + 2 && inv.Count(ItemId.CleanWater) == water0 + 2 && lena.QuestDone, "Lena's request takes 3 hot meals and pays 2 bandages and 2 clean water: \"" + m1 + "\"");
+                bool again = lena.TryCompleteQuest(inv, out string m2);
+                Check(!again && lena.QuestDone, "Lena's request can only be done once: \"" + m2 + "\"");
+            }
+            if (ben != null)
+            {
+                inv.Add(ItemId.Scrap, 8);
+                int scrap0 = inv.Count(ItemId.Scrap), el0 = inv.Count(ItemId.Electronics), fuel0 = inv.Count(ItemId.Fuel);
+                bool ok = ben.TryCompleteQuest(inv, out string m1);
+                Check(ok && inv.Count(ItemId.Scrap) == scrap0 - 8 && inv.Count(ItemId.Electronics) == el0 + 2 && inv.Count(ItemId.Fuel) == fuel0 + 1 && ben.QuestDone, "Ben's request takes 8 scrap and pays 2 electronics and 1 fuel: \"" + m1 + "\"");
+            }
+            Log("CLIMBNPC done trades=" + (mara != null ? mara.TradesDone : -1) + " lena=" + (lena != null && lena.QuestDone) + " ben=" + (ben != null && ben.QuestDone));
+        }
+
         IEnumerator VehicleRestoreChecks()
         {
             var inv = gm.Inventory; var p = gm.Player; var b = gm.Build;

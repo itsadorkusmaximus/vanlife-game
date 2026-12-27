@@ -21,8 +21,9 @@ namespace Vanlife
         public readonly List<ResourceNode> Nodes = new List<ResourceNode>();
         public readonly List<PlacedObject> StaticPlaced = new List<PlacedObject>();
         public readonly List<AnimalAI> Animals = new List<AnimalAI>();
+        public readonly List<NpcController> Npcs = new List<NpcController>();
 
-        Transform terrainRoot, natureRoot, townRoot, resourcesRoot, animalsRoot;
+        Transform terrainRoot, natureRoot, townRoot, resourcesRoot, animalsRoot, npcsRoot;
 
         public static float HeightAt(float x, float z)
         {
@@ -52,7 +53,7 @@ namespace Vanlife
         public void Build()
         {
             AssetLibrary.EnsureReady();
-            terrainRoot = Child("Terrain"); natureRoot = Child("Nature"); townRoot = Child("Hamlet"); resourcesRoot = Child("Resources"); animalsRoot = Child("Animals");
+            terrainRoot = Child("Terrain"); natureRoot = Child("Nature"); townRoot = Child("Hamlet"); resourcesRoot = Child("Resources"); animalsRoot = Child("Animals"); npcsRoot = Child("Villagers");
             BuildTerrain();
             BuildWater();
             BuildRoads();
@@ -64,6 +65,7 @@ namespace Vanlife
             BuildHamlet();
             BuildWrecks();
             SpawnAnimals();
+            NpcRoster.SpawnAll(npcsRoot, Npcs);
         }
 
         Transform Child(string name)
@@ -305,6 +307,7 @@ namespace Vanlife
                 float h = HeightAt(x, z); if (h < 0.2f) continue;
                 if (Dist2(x, z, TownCenter.x, TownCenter.z) < 28f) continue;
                 if (Dist2(x, z, LakeCenter.x, LakeCenter.y) < 26f) continue;
+                if (Dist2(x, z, -14f, -34f) < 8f) continue;   // keep the lookout cabin clear
                 if (NearRoad(x, z)) continue;
                 bool berry = fiber % 3 == 2;
                 CreateShrub(new Vector3(x, h, z), fiber, berry, rng);
@@ -376,6 +379,10 @@ namespace Vanlife
             // Immediate loot near the spawn so scavenging can be tried at once.
             SpawnLoot("Scavenge_Toolbox_Camp", "metal_toolbox", 0.6f, new Vector3(8.6f, CampHeight, -37.6f), 17f, 20, 1, "Toolbox");
             SpawnLoot("Scavenge_Box_Camp", "cardboard_box_01", 0.64f, new Vector3(8.3f, CampHeight, -45.0f), -14f, 20, 2, "Supply box");
+
+            // A three-story lookout cabin on the west side of the camp. Climb floor by floor or build stairs.
+            BuildHouse(3, new List<Vector2Int> { new Vector2Int(-4, -8), new Vector2Int(-3, -8), new Vector2Int(-4, -9), new Vector2Int(-3, -9) },
+                new Vector3Int(-3, -8, 0), 0, 3, CampHeight);
         }
 
         // --------------------------------------------------------------------------------------
@@ -387,9 +394,10 @@ namespace Vanlife
             var cellsA = new List<Vector2Int> { new Vector2Int(8, 5), new Vector2Int(9, 5), new Vector2Int(10, 5), new Vector2Int(8, 6), new Vector2Int(9, 6), new Vector2Int(10, 6) };
             var cellsB = new List<Vector2Int> { new Vector2Int(11, 10), new Vector2Int(12, 10), new Vector2Int(11, 11), new Vector2Int(12, 11) };
             var cellsC = new List<Vector2Int> { new Vector2Int(7, 10), new Vector2Int(8, 10), new Vector2Int(7, 11), new Vector2Int(8, 11) };
-            BuildHouse(0, cellsA, new Vector3Int(9, 5, -1), 2, 0);
-            BuildHouse(1, cellsB, new Vector3Int(11, 10, -1), 2, 1);
-            BuildHouse(2, cellsC, new Vector3Int(8, 10, -1), 3, 2);
+            // Two-story houses, and one three-story house at the end of the street.
+            BuildHouse(0, cellsA, new Vector3Int(9, 5, -1), 2, 2);
+            BuildHouse(1, cellsB, new Vector3Int(11, 10, -1), 2, 2);
+            BuildHouse(2, cellsC, new Vector3Int(8, 10, -1), 3, 3);
 
             float top = 4.052f;
             SpawnStaticPlaced("sofa", new Vector3(32.1f, top, 24.7f), 180f);
@@ -445,9 +453,10 @@ namespace Vanlife
 
         struct Edge { public Vector3 pos; public float yaw; public Vector2Int cell; public int side; public long key; }
 
-        void BuildHouse(int houseIndex, List<Vector2Int> cells, Vector3Int doorCellSide, int ruinGaps, int unused)
+        /// <summary>Builds a fixed world building with one or more stories. Each story adds 3.2 m (3 m walls + 20 cm floor).</summary>
+        void BuildHouse(int houseIndex, List<Vector2Int> cells, Vector3Int doorCellSide, int ruinGaps, int stories = 1, float groundY = TownHeight)
         {
-            float groundY = TownHeight; float floorTop = groundY + 0.25f; float wallBase = floorTop + 0.20f; float wallTop = wallBase + 3f; float roofBase = wallTop;
+            float floorTop = groundY + 0.25f; float wallBase0 = floorTop + 0.20f; const float storyStep = 3.2f;
             var foundation = PlaceableCatalog.Get("foundation"); var floor = PlaceableCatalog.Get("floor"); var roof = PlaceableCatalog.Get("roof");
             var wall = PlaceableCatalog.Get("wall"); var door = PlaceableCatalog.Get("door"); var window = PlaceableCatalog.Get("window");
             var set = new HashSet<Vector2Int>(cells);
@@ -458,7 +467,7 @@ namespace Vanlife
                 StaticPieces.Add(VisualFactory.CreateStructureVisual(floor, new Vector3(c.x * 4f, floorTop, c.y * 4f), 0f, townRoot, true));
             }
 
-            // Determine the perimeter edges, deterministically sorted.
+            // Determine the perimeter edges (x/z only, the story sets the height), deterministically sorted.
             var edges = new List<Edge>();
             foreach (var c in cells)
             {
@@ -467,10 +476,10 @@ namespace Vanlife
                     Vector2Int d = side == 0 ? Vector2Int.down : side == 1 ? Vector2Int.right : side == 2 ? Vector2Int.up : Vector2Int.left;
                     if (set.Contains(c + d)) continue;
                     Vector3 p; float yaw;
-                    if (side == 0) { p = new Vector3(c.x * 4f, wallBase, c.y * 4f - 2f); yaw = 0f; }
-                    else if (side == 2) { p = new Vector3(c.x * 4f, wallBase, c.y * 4f + 2f); yaw = 0f; }
-                    else if (side == 3) { p = new Vector3(c.x * 4f - 2f, wallBase, c.y * 4f); yaw = 90f; }
-                    else { p = new Vector3(c.x * 4f + 2f, wallBase, c.y * 4f); yaw = 90f; }
+                    if (side == 0) { p = new Vector3(c.x * 4f, 0f, c.y * 4f - 2f); yaw = 0f; }
+                    else if (side == 2) { p = new Vector3(c.x * 4f, 0f, c.y * 4f + 2f); yaw = 0f; }
+                    else if (side == 3) { p = new Vector3(c.x * 4f - 2f, 0f, c.y * 4f); yaw = 90f; }
+                    else { p = new Vector3(c.x * 4f + 2f, 0f, c.y * 4f); yaw = 90f; }
                     edges.Add(new Edge { pos = p, yaw = yaw, cell = c, side = side });
                 }
             }
@@ -496,23 +505,38 @@ namespace Vanlife
                 if (idx != doorIndex) skip.Add(idx);
             }
 
-            for (int i = 0; i < edges.Count; i++)
+            stories = Mathf.Max(1, stories);
+            for (int s = 0; s < stories; s++)
             {
-                if (i == doorIndex) { StaticPieces.Add(VisualFactory.CreateStructureVisual(door, edges[i].pos, edges[i].yaw, townRoot, true)); continue; }
-                if (skip.Contains(i)) continue;
-                var def = (i % 4 == 2) ? window : wall;
-                StaticPieces.Add(VisualFactory.CreateStructureVisual(def, edges[i].pos, edges[i].yaw, townRoot, true));
-            }
-
-            for (int ci = 0; ci < cells.Count; ci++)
-            {
-                var c = cells[ci];
-                bool missing;
-                if (houseIndex == 0) missing = (ci == 4);
-                else if (houseIndex == 1) missing = (ci == 1);
-                else missing = (ci % 2 == 1);
-                if (missing) continue;
-                StaticPieces.Add(VisualFactory.CreateStructureVisual(roof, new Vector3(c.x * 4f, roofBase, c.y * 4f), 0f, townRoot, true));
+                float wb = wallBase0 + s * storyStep;
+                // Walls around this story; the door is on the ground story only.
+                for (int i = 0; i < edges.Count; i++)
+                {
+                    Vector3 wp = new Vector3(edges[i].pos.x, wb, edges[i].pos.z);
+                    if (i == doorIndex && s == 0) { StaticPieces.Add(VisualFactory.CreateStructureVisual(door, wp, edges[i].yaw, townRoot, true)); continue; }
+                    if (skip.Contains(i)) continue;
+                    var def = (i % 4 == 2) ? window : wall;
+                    StaticPieces.Add(VisualFactory.CreateStructureVisual(def, wp, edges[i].yaw, townRoot, true));
+                }
+                // Slab on top of this story: a floor for the next story, or the roof on the top story.
+                float slabBase = wb + 3f;
+                bool topStory = s == stories - 1;
+                for (int ci = 0; ci < cells.Count; ci++)
+                {
+                    var c = cells[ci];
+                    if (!topStory)
+                    {
+                        StaticPieces.Add(VisualFactory.CreateStructureVisual(floor, new Vector3(c.x * 4f, slabBase, c.y * 4f), 0f, townRoot, true));
+                        continue;
+                    }
+                    bool missing;
+                    if (ruinGaps == 0) missing = false;
+                    else if (houseIndex == 0) missing = (ci == 4);
+                    else if (houseIndex == 1) missing = (ci == 1);
+                    else missing = (ci % 2 == 1);
+                    if (missing) continue;
+                    StaticPieces.Add(VisualFactory.CreateStructureVisual(roof, new Vector3(c.x * 4f, slabBase, c.y * 4f), 0f, townRoot, true));
+                }
             }
         }
 

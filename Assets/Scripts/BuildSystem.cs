@@ -342,7 +342,9 @@ namespace Vanlife
                     local.z = Mathf.Round((local.z - 0.005f) * 8f) / 8f;
                     ghostWorld = vh.transform.TransformPoint(local);
                     ghostWorld.y = p.y + 0.004f;
-                    ghostYaw = Mathf.Round(ghostYaw);
+                    // Rotate in the vehicle's own space (45 degree steps, 15 with Shift) so furniture
+                    // lines up with the walls even when the vehicle is parked at an angle.
+                    ghostYaw = SnapYawToSurface(vh.transform.eulerAngles.y, ghostYaw);
                 }
                 else
                 {
@@ -463,6 +465,14 @@ namespace Vanlife
 
         static Vector3 SnapHorizontal(Vector3 hit)
             => new Vector3(Mathf.Round(hit.x / 4f) * 4f, hit.y, Mathf.Round(hit.z / 4f) * 4f);
+
+        /// <summary>Rounds a yaw to the nearest step measured from a surface's own facing direction.</summary>
+        static float SnapYawToSurface(float surfaceYaw, float yaw)
+        {
+            float step = Input.GetKey(KeyCode.LeftShift) ? 15f : 45f;
+            float rel = Mathf.Round(Mathf.DeltaAngle(surfaceYaw, yaw) / step) * step;
+            return Mathf.Repeat(surfaceYaw + rel, 360f);
+        }
 
         Vector3 SnapHorizontalNearPlayer(Vector3 hit, bool biasToPlayer)
         {

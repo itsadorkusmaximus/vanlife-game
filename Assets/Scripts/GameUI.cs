@@ -46,15 +46,17 @@ namespace Vanlife
         PlaceCategory catalogCategory = PlaceCategory.Structure;
         PlacedObject? activeStorage;
         VehicleHome? restoreVehicle;
+        NpcController? activeNpc;
         // Menu pages: 0 = main buttons, 1 = settings, 2 = controls.
         int titlePage, pausePage;
         string savedNote = ""; float savedNoteUntil;
 
         public bool PauseMenuOpen => paused && game != null && game.Started;
-        public bool ModalOpen => !game.Started || buildCatalogOpen || invOpen || activeStorage != null || restoreVehicle != null || paused;
-        public bool AnyModalOpen => buildCatalogOpen || invOpen || activeStorage != null || restoreVehicle != null;
-        bool LocalModalOpen => buildCatalogOpen || invOpen || activeStorage != null || restoreVehicle != null;
+        public bool ModalOpen => !game.Started || buildCatalogOpen || invOpen || activeStorage != null || restoreVehicle != null || activeNpc != null || paused;
+        public bool AnyModalOpen => buildCatalogOpen || invOpen || activeStorage != null || restoreVehicle != null || activeNpc != null;
+        bool LocalModalOpen => buildCatalogOpen || invOpen || activeStorage != null || restoreVehicle != null || activeNpc != null;
         public bool RestorePanelOpen => restoreVehicle != null;
+        public bool NpcPanelOpen => activeNpc != null;
 
         // virtual canvas is 1920 x 1080, scaled to screen height
         float vw = 1920f; const float VH = 1080f;
@@ -87,38 +89,45 @@ namespace Vanlife
         public void OpenStorage(PlacedObject storage)
         {
             activeStorage = storage;
-            buildCatalogOpen = false; invOpen = false; restoreVehicle = null;
+            buildCatalogOpen = false; invOpen = false; restoreVehicle = null; activeNpc = null;
         }
 
         /// <summary>Opens the restore-and-upgrade list of an abandoned camper or RV.</summary>
         public void OpenRestore(VehicleHome vehicle)
         {
             restoreVehicle = vehicle;
-            buildCatalogOpen = false; invOpen = false; activeStorage = null;
+            buildCatalogOpen = false; invOpen = false; activeStorage = null; activeNpc = null;
+        }
+
+        /// <summary>Opens the talk window of a villager.</summary>
+        public void OpenNpc(NpcController npc)
+        {
+            activeNpc = npc;
+            buildCatalogOpen = false; invOpen = false; activeStorage = null; restoreVehicle = null;
         }
 
         public void OnGameStarted()
         {
-            buildCatalogOpen = false; invOpen = false; paused = false; activeStorage = null; restoreVehicle = null;
+            buildCatalogOpen = false; invOpen = false; paused = false; activeStorage = null; restoreVehicle = null; activeNpc = null;
             titlePage = 0; pausePage = 0; savedNote = "";
             UpdateCursor();
         }
 
         public void CloseAllModals()
         {
-            buildCatalogOpen = false; invOpen = false; paused = false; activeStorage = null; restoreVehicle = null;
+            buildCatalogOpen = false; invOpen = false; paused = false; activeStorage = null; restoreVehicle = null; activeNpc = null;
             UpdateCursor();
         }
 
         public void CloseAnyOpenPanel()
         {
-            buildCatalogOpen = false; invOpen = false; activeStorage = null; restoreVehicle = null;
+            buildCatalogOpen = false; invOpen = false; activeStorage = null; restoreVehicle = null; activeNpc = null;
         }
 
         public void QuitToTitle()
         {
             if (game.Build != null && game.Build.IsBusy) game.Build.CancelPlacement(true);
-            buildCatalogOpen = false; invOpen = false; activeStorage = null; restoreVehicle = null; paused = false;
+            buildCatalogOpen = false; invOpen = false; activeStorage = null; restoreVehicle = null; activeNpc = null; paused = false;
             titlePage = 0; pausePage = 0;
             game.Started = false;
             UpdateCursor();
@@ -155,15 +164,15 @@ namespace Vanlife
 
             if (Input.GetKeyDown(KeyCode.B))
             {
-                if (game.Build != null && game.Build.IsBusy) { game.Build.CancelPlacement(true); buildCatalogOpen = true; invOpen = false; activeStorage = null; restoreVehicle = null; }
+                if (game.Build != null && game.Build.IsBusy) { game.Build.CancelPlacement(true); buildCatalogOpen = true; invOpen = false; activeStorage = null; restoreVehicle = null; activeNpc = null; }
                 else if (buildCatalogOpen) buildCatalogOpen = false;
-                else { buildCatalogOpen = true; invOpen = false; activeStorage = null; restoreVehicle = null; }
+                else { buildCatalogOpen = true; invOpen = false; activeStorage = null; restoreVehicle = null; activeNpc = null; }
             }
             if (Input.GetKeyDown(KeyCode.Tab) || Input.GetKeyDown(KeyCode.I))
             {
                 if (game.Build != null && game.Build.IsBusy) game.Build.CancelPlacement(true);
                 if (invOpen) invOpen = false;
-                else { invOpen = true; buildCatalogOpen = false; activeStorage = null; restoreVehicle = null; }
+                else { invOpen = true; buildCatalogOpen = false; activeStorage = null; restoreVehicle = null; activeNpc = null; }
             }
             UpdateCursor();
         }
@@ -274,6 +283,7 @@ namespace Vanlife
             else if (invOpen) DrawInventory();
             else if (activeStorage != null) DrawStorage();
             else if (restoreVehicle != null) DrawRestorePanel();
+            else if (activeNpc != null) DrawNpcPanel();
 
             GUI.matrix = old; GUI.color = oldColor;
         }
@@ -376,8 +386,8 @@ namespace Vanlife
             if (GUI.Button(new Rect(r.x + r.width - 170, r.y + 26, 140, 38), "Back [Esc]", buttonCenter)) SetPage(titleMenu, 0);
             string[,] left =
             {
-                { "W A S D", "Walk" }, { "Mouse", "Look around" }, { "Left Shift", "Sprint (uses stamina)" }, { "Space", "Jump" },
-                { "E", "Interact, open, use, enter or exit a vehicle, restore an abandoned vehicle, open or close a door" }, { "F", "Use the selected item (eat, drink, bandage)" },
+                { "W A S D", "Walk" }, { "Mouse", "Look around" }, { "Left Shift", "Sprint (uses stamina)" }, { "Space", "Jump. At a wall, vehicle or roof edge: climb up" },
+                { "E", "Interact, doors, vehicles, restore a vehicle, talk to villagers" }, { "F", "Use the selected item (eat, drink, bandage)" },
                 { "G", "Move or rotate the furniture you aim at" }, { "L", "Lock or unlock a door you aim at" },
                 { "Left mouse", "Swing the axe, or place the ghost while building" }, { "1 - 6", "Select a hotbar slot" },
             };
@@ -444,7 +454,7 @@ namespace Vanlife
 
             // quick controls, bottom-left
             DrawPanel(new Rect(24, VH - 150, 640, 126), panelSoft);
-            GUI.Label(new Rect(42, VH - 138, 610, 22), "WASD move · Shift sprint · Space jump · E interact · F use · G move furniture · L lock door", tiny);
+            GUI.Label(new Rect(42, VH - 138, 610, 22), "WASD move · Shift sprint · Space jump / climb · E interact · F use · G move · L lock door", tiny);
             GUI.Label(new Rect(42, VH - 114, 610, 22), "B build · Tab/I backpack · F5 save · F9 load · Esc menu · Settings and Controls are in the pause menu", tiny);
             var bld = game.Build;
             string line3 = bld != null && bld.IsBusy
@@ -863,6 +873,73 @@ namespace Vanlife
                 cy += 80f;
             }
             GUI.Label(new Rect(x + 30, y + h - 44, w - 60, 22), "Aim at an abandoned camper or RV and press [E] for this list. On a restored vehicle press [U] to come back for upgrades.", tiny);
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Villager talk window: trades and requests
+        // ------------------------------------------------------------------------------------
+        void DrawNpcPanel()
+        {
+            var npc = activeNpc; if (npc == null) return;
+            Fill(new Rect(0, 0, vw, VH), new Color(0.01f, 0.015f, 0.02f, 0.46f));
+            int offers = npc.HasOffers ? npc.OfferCosts.Length : 0;
+            float questH = npc.HasQuest ? 176f : 0f;
+            float w = 1000f, h = 240f + offers * 78f + questH, x = (vw - w) * 0.5f, y = (VH - h) * 0.5f;
+            DrawPanel(new Rect(x, y, w, h), panel);
+            GUI.Label(new Rect(x + 30, y + 20, w - 220, 46), (npc.DisplayName + " — " + npc.RoleName).ToUpperInvariant(), h1Build);
+            if (GUI.Button(new Rect(x + w - 196, y + 26, 166, 36), "Close [Esc]", buttonCenter)) { activeNpc = null; return; }
+            GUI.Label(new Rect(x + 32, y + 72, w - 64, 50), "\"" + npc.Greeting + "\"", MakeStyle(18, Text, TextAnchor.UpperLeft, true));
+
+            float rowX = x + 30f, rowW = w - 60f, cy = y + 134f;
+            var inv = game.Inventory;
+            if (offers > 0)
+            {
+                GUI.Label(new Rect(rowX, cy, rowW, 26), "TRADES", h3);
+                cy += 32f;
+                for (int i = 0; i < offers; i++)
+                {
+                    Rect r = new Rect(rowX, cy, rowW, 70f);
+                    bool afford = npc.CanAffordOffer(i, inv);
+                    DrawPanel(r, panelSoft);
+                    GUI.Label(new Rect(r.x + 18, r.y + 8, rowW - 220, 26), npc.OfferText[i], MakeStyle(19, Text, TextAnchor.MiddleLeft, false, true));
+                    GUI.Label(new Rect(r.x + 18, r.y + 36, rowW - 220, 22),
+                        "You give: " + NpcController.CostText(npc.OfferCosts[i]) + "     You get: " + NpcController.CostText(npc.OfferRewards[i]),
+                        MakeStyle(15, afford ? Accent : Bad, TextAnchor.MiddleLeft, false, true));
+                    Color old = GUI.backgroundColor; if (!afford) GUI.backgroundColor = new Color(0.72f, 0.55f, 0.55f, 1f);
+                    if (GUI.Button(new Rect(r.x + rowW - 180, r.y + 13, 162, 44), "Trade", buttonCenter))
+                    {
+                        npc.TryOffer(i, inv, out string msg);
+                        game.Notify(msg);
+                    }
+                    GUI.backgroundColor = old;
+                    cy += 78f;
+                }
+            }
+
+            if (npc.HasQuest)
+            {
+                cy += 6f;
+                Rect r = new Rect(rowX, cy, rowW, 152f);
+                DrawPanel(r, panelSoft);
+                if (npc.QuestDone) Fill(new Rect(r.x + 6, r.y + 3, rowW - 12, 3), Good);
+                GUI.Label(new Rect(r.x + 18, r.y + 8, rowW - 230, 26), "REQUEST — " + npc.QuestTitle, MakeStyle(19, npc.QuestDone ? Good : Text, TextAnchor.MiddleLeft, false, true));
+                GUI.Label(new Rect(r.x + 18, r.y + 38, rowW - 230, 40), npc.QuestDesc, MakeStyle(15, Muted, TextAnchor.UpperLeft, true));
+                GUI.Label(new Rect(r.x + 18, r.y + 86, rowW - 230, 20), "Bring: " + NpcController.CostText(npc.QuestCosts), MakeStyle(15, npc.QuestDone ? Muted : (inv.CanAfford(npc.QuestCosts) ? Accent : Bad), TextAnchor.MiddleLeft, false, true));
+                GUI.Label(new Rect(r.x + 18, r.y + 110, rowW - 230, 20), "Reward: " + NpcController.CostText(npc.QuestRewards) + (npc.QuestDone ? "  (paid)" : ""), MakeStyle(15, Muted, TextAnchor.MiddleLeft, false, true));
+                if (npc.QuestDone) GUI.Label(new Rect(r.x + rowW - 190, r.y + 56, 172, 36), "DONE", MakeStyle(18, Good, TextAnchor.MiddleCenter, false, true));
+                else
+                {
+                    bool afford = inv.CanAfford(npc.QuestCosts);
+                    Color old = GUI.backgroundColor; if (!afford) GUI.backgroundColor = new Color(0.72f, 0.55f, 0.55f, 1f);
+                    if (GUI.Button(new Rect(r.x + rowW - 190, r.y + 52, 172, 44), "Give items", buttonCenter))
+                    {
+                        npc.TryCompleteQuest(inv, out string msg);
+                        game.Notify(msg);
+                    }
+                    GUI.backgroundColor = old;
+                }
+            }
+            GUI.Label(new Rect(x + 30, y + h - 34, w - 60, 22), "Aim at a villager and press [E] to talk. Trades take materials from your backpack.", tiny);
         }
 
         // ------------------------------------------------------------------------------------

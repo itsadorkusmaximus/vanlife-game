@@ -34,6 +34,11 @@ namespace Vanlife
         InteractableBase? targetInteractable;
         PlacedObject? targetPlaced;
         VehicleHome? targetVehicle;
+        NpcController? targetNpc;
+        bool climbing;
+        float climbT, climbCooldown;
+        Vector3 climbFrom, climbTo;
+        const float ClimbTime = 0.42f, ClimbMax = 3.9f;
         const float DayLengthSeconds = 720f;
 
         public Vector3 EyePosition => Cam != null ? Cam.transform.position : transform.position + Vector3.up * 1.62f;
@@ -82,6 +87,7 @@ namespace Vanlife
         public void Teleport(Vector3 pos, float yaw, float pitch = 0f)
         {
             if (Driving != null) StopDriving(false);
+            climbing = false; climbCooldown = 0f; CC.enabled = true;
             bool was = CC.enabled; CC.enabled = false;
             transform.position = pos; Yaw = yaw; Pitch = pitch; verticalVel = 0f;
             transform.rotation = Quaternion.Euler(0, Yaw, 0); CamPivot.localRotation = Quaternion.Euler(Pitch, 0, 0);
@@ -112,9 +118,10 @@ namespace Vanlife
             DamageFlash = Mathf.Max(0f, DamageFlash - dt * 2.5f);
             UpdateSurvival(dt);
             if (IsDead) { if (Driving != null) StopDriving(false); PromptText = ""; TargetHint = ""; if (viewAxe != null) viewAxe.gameObject.SetActive(false); return; }
+            if (climbCooldown > 0f) climbCooldown -= dt;
             if (game.InputBlocked || game.Ui.AnyModalOpen)
             {
-                PromptText = ""; TargetHint = ""; targetInteractable = null; targetPlaced = null; targetVehicle = null;
+                PromptText = ""; TargetHint = ""; targetInteractable = null; targetPlaced = null; targetVehicle = null; targetNpc = null;
                 if (viewAxe != null) viewAxe.gameObject.SetActive(false);
                 return;
             }
@@ -127,7 +134,7 @@ namespace Vanlife
             // but interactions, eating and axe swings wait until placement ends.
             if (game.Build != null && game.Build.IsBusy)
             {
-                PromptText = ""; TargetHint = ""; targetInteractable = null; targetPlaced = null; targetVehicle = null;
+                PromptText = ""; TargetHint = ""; targetInteractable = null; targetPlaced = null; targetVehicle = null; targetNpc = null;
             }
             else
             {
@@ -195,6 +202,7 @@ namespace Vanlife
 
         void HandleMovement(float dt)
         {
+            if (climbing) { UpdateClimb(dt); return; }
             float h = Input.GetAxisRaw("Horizontal"), v = Input.GetAxisRaw("Vertical");
             Vector3 input = new Vector3(h, 0, v); if (input.sqrMagnitude > 1f) input.Normalize();
             Quaternion yawRot = Quaternion.Euler(0, Yaw, 0);
@@ -223,7 +231,9 @@ namespace Vanlife
 
             if (grounded && !IsSwimming && Input.GetKeyDown(KeyCode.Space) && Stamina > 8f)
             {
-                verticalVel = 6.6f; Stamina = Mathf.Max(0f, Stamina - 8f); grounded = false;
+                // Walking into a wall, vehicle side or roof edge and pressing Space climbs onto it.
+                if (v > 0.1f && climbCooldown <= 0f && Stamina > 14f && TryClimbUp(transform.forward)) { }
+                else { verticalVel = 6.6f; Stamina = Mathf.Max(0f, Stamina - 8f); grounded = false; }
             }
 
             if (IsSwimming)
@@ -315,11 +325,67 @@ namespace Vanlife
         }
 
         // ------------------------------------------------------------------------------------
+        // Climbing: walk into a wall, a vehicle side or the edge of a roof and press Space
+        // ------------------------------------------------------------------------------------
+        void UpdateClimb(float dt)
+        {
+            climbT += dt / ClimbTime;
+            float t = Mathf.Clamp01(climbT);
+            float k = t * t * (3f - 2f * t);
+            Vector3 p = Vector3.Lerp(climbFrom, climbTo, k);
+            p.y = Mathf.Lerp(climbFrom.y, climbTo.y, Mathf.Clamp01(k * 1.35f)); // up first, then over the edge
+            transform.position = p;
+            if (t >= 1f)
+            {
+                transform.position = climbTo; CC.enabled = true; climbing = false; verticalVel = 0f; climbCooldown = 0.25f;
+            }
+        }
+
+        /// <summary>True while the player is moving up onto a ledge.</summary>
+        public bool IsClimbing => climbing;
+
+        /// <summary>Starts a climb onto a roof, floor or other ledge straight ahead. Returns false when there is no ledge in reach.</summary>
+        public bool TryClimbUp(Vector3 forward)
+        {
+            if (climbing || IsDead) return false;
+            forward.y = 0f; if (forward.sqrMagnitude < 0.001f) forward = transform.forward; forward.Normalize();
+            int mask = Layers.StructureBit | Layers.PlacedBit | Layers.GroundBit | Layers.SurfaceBit;
+            Vector3 pos = transform.position;
+            // 1) A wall or vehicle side must be right ahead at chest height.
+            if (!Physics.Raycast(pos + Vector3.up * 1.05f, forward, out RaycastHit wall, 1.0f, mask, QueryTriggerInteraction.Ignore)) return false;
+            if (wall.normal.y > 0.4f) return false;
+            // 2) Find the ledge top near the wall face: just past it (outside a vehicle or house), or just
+            //    behind it (inside a building, the floor above is on the player's side of the wall).
+            int blockMask = Layers.StructureBit | Layers.PlacedBit;
+            for (int side = 0; side < 2; side++)
+            {
+                Vector3 probe = wall.point + forward * (side == 0 ? 0.30f : -0.28f);
+                if (!Physics.Raycast(new Vector3(probe.x, pos.y + ClimbMax + 0.3f, probe.z), Vector3.down, out RaycastHit top, ClimbMax + 0.6f, mask, QueryTriggerInteraction.Ignore)) continue;
+                float rise = top.point.y - pos.y;
+                if (rise < 0.55f || rise > ClimbMax) continue;
+                // 3) The landing spot must have room for the player; step away from the wall when it is in the way.
+                Vector3 land = top.point + Vector3.up * 0.06f;
+                if (!LandingFree(land, blockMask)) land += (side == 0 ? forward : -forward) * 0.45f;
+                if (!LandingFree(land, blockMask)) continue;
+                climbing = true; climbT = 0f; climbFrom = pos; climbTo = land;
+                CC.enabled = false; verticalVel = 0f;
+                Stamina = Mathf.Max(0f, Stamina - 14f);
+                Yaw = Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg;
+                transform.rotation = Quaternion.Euler(0f, Yaw, 0f);
+                return true;
+            }
+            return false;
+        }
+
+        static bool LandingFree(Vector3 feet, int mask)
+            => !Physics.CheckCapsule(feet + Vector3.up * 0.34f, feet + Vector3.up * 1.42f, 0.27f, mask, QueryTriggerInteraction.Ignore);
+
+        // ------------------------------------------------------------------------------------
         // Target and actions
         // ------------------------------------------------------------------------------------
         void UpdateTarget()
         {
-            PromptText = ""; TargetHint = ""; targetInteractable = null; targetPlaced = null; targetVehicle = null;
+            PromptText = ""; TargetHint = ""; targetInteractable = null; targetPlaced = null; targetVehicle = null; targetNpc = null;
             Ray ray = new Ray(Cam.transform.position, Cam.transform.forward);
             if (!Physics.Raycast(ray, out RaycastHit hit, 4.3f, Layers.InteractMask, QueryTriggerInteraction.Collide)) return;
             targetInteractable = hit.collider.GetComponentInParent<InteractableBase>();
@@ -350,6 +416,11 @@ namespace Vanlife
                             : vh.Def.Name + " — W/S drive, A/D steer, Space brake. Walk in at the rear to place furniture.";
                     }
                 }
+                var npc = hit.collider.GetComponentInParent<NpcController>();
+                if (npc != null)
+                {
+                    targetNpc = npc; PromptText = npc.Prompt; TargetHint = npc.Hint;
+                }
                 var ai = hit.collider.GetComponentInParent<AnimalAI>();
                 if (ai != null) TargetHint = ai.DisplayName + " — select the Stone Axe [1] and click to hunt.";
             }
@@ -378,6 +449,11 @@ namespace Vanlife
             if (Input.GetKeyDown(KeyCode.E) && interactCooldown <= 0f && targetInteractable != null)
             {
                 targetInteractable.Interact(this);
+                interactCooldown = 0.35f;
+            }
+            if (Input.GetKeyDown(KeyCode.E) && interactCooldown <= 0f && targetNpc != null && targetInteractable == null && targetVehicle == null)
+            {
+                game.OpenNpc(targetNpc);
                 interactCooldown = 0.35f;
             }
             if (Input.GetKeyDown(KeyCode.G) && targetPlaced != null)
