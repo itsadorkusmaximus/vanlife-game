@@ -1182,6 +1182,16 @@ namespace Vanlife
             if (species == "Boar") Ball(t, "DorsalStripe", new Vector3(0, by + bodyH * 0.46f, 0f), new Vector3(bodyW * 0.3f, bodyH * 0.22f, bodyLen * 0.8f), darkMat);
             if (species == "Deer") Ball(t, "NeckMane", new Vector3(0, by + bodyH * 0.44f, bodyLen * 0.3f), new Vector3(bodyW * 0.3f, bodyH * 0.3f, bodyLen * 0.2f), midMat);
             if (species == "Bear") Ball(t, "BackCape", new Vector3(0, by + bodyH * 0.42f, -bodyLen * 0.06f), new Vector3(bodyW * 0.62f, bodyH * 0.2f, bodyLen * 0.62f), midMat);
+            // Young deer keep pale spots on their back; most adults lose them.
+            if (species == "Deer" && Random.value < 0.4f)
+            {
+                for (int fs = 0; fs < 12; fs++)
+                {
+                    float row = (fs / 2) / 5f * 2f - 1f;
+                    float sideX = ((fs % 2) * 2 - 1) * bodyW * 0.21f * (1f - Mathf.Abs(row) * 0.35f);
+                    Ball(t, "FawnSpot", new Vector3(sideX, by + bodyH * (0.49f - Mathf.Abs(row) * 0.06f), -0.1f + row * bodyLen * 0.3f), new Vector3(bodyW * 0.085f, bodyH * 0.03f, bodyLen * 0.055f), lightMat);
+                }
+            }
 
             // ---- Legs: hip pivot, thigh, knee pivot, shin and hoof/paw ----
             string[] legNames = { "LegFL", "LegFR", "LegRL", "LegRR" };
@@ -1292,6 +1302,18 @@ namespace Vanlife
                 // White bib under the chin and a pale muzzle.
                 Ball(head.transform, "Bib", new Vector3(0, -hr * 0.62f, hr * 0.34f), new Vector3(hr * 0.7f, hr * 0.44f, hr * 0.8f), lightMat);
                 Ball(head.transform, "WhiskerPad", new Vector3(0, -hr * 0.2f, muzzleZ + hr * 0.12f), new Vector3(hr * 0.52f, hr * 0.3f, hr * 0.3f), lightMat);
+            }
+            // Fine whiskers on the muzzle of the furred hunters and the rabbit.
+            if (species == "Fox" || species == "Wolf" || species == "Rabbit" || species == "Bear")
+            {
+                float wl = hr * (species == "Bear" ? 0.6f : species == "Rabbit" ? 0.4f : 0.52f);
+                for (int sx = -1; sx <= 1; sx += 2)
+                    for (int w = 0; w < 3; w++)
+                    {
+                        Vector3 wp = new Vector3(sx * hr * 0.3f, -hr * 0.13f + w * hr * 0.035f, muzzleZ + hr * 0.2f);
+                        Vector3 wr = new Vector3(-14f + w * 10f, 0f, -sx * (72f + w * 9f));
+                        MeshObject(head.transform, "Whisker", MeshFactory.TaperedCylinder(0.0042f, 0.0012f, wl, 4), wp + new Vector3(sx * wl * 0.3f, 0f, 0f), Vector3.one, species == "Rabbit" ? hoofMat : lightMat, wr, false);
+                    }
             }
 
             var jaw = new GameObject("Jaw"); jaw.transform.SetParent(head.transform, false);

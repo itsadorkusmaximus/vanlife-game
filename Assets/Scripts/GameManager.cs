@@ -25,6 +25,7 @@ namespace Vanlife
     {
         public int id; public string def; public Vector3 pos; public float yaw;
         public int restoreStage; public int upgrades;   // abandoned vehicles: repair progress and installed upgrades
+        public float condition; public bool hasCondition;   // crash damage to the hull (0..100)
     }
 
     [Serializable]
@@ -345,6 +346,7 @@ namespace Vanlife
         void ResetWorldNodes()
         {
             foreach (var n in World.Nodes) if (n != null && n.Kind != ResourceKind.Water) n.ApplyRemaining(n.MaxRemaining);
+            if (World != null) foreach (var d in World.Destructibles) if (d != null) d.SetBrokenState(false);
         }
 
         public void StartFromMenu(bool loadExisting)
@@ -364,7 +366,7 @@ namespace Vanlife
             Player.ResetStats();
             Player.ResetGuns();
             Player.Teleport(SpawnPos(), 18f, 2f);
-            foreach (var v in Vehicles) if (v != null && v.StaticWorld) { v.ResetToHome(); v.ResetRestore(); }
+            foreach (var v in Vehicles) if (v != null && v.StaticWorld) { v.ResetToHome(); v.ResetRestore(); v.SetCondition(100f); v.Crashes = 0; }
             if (World != null) foreach (var n in World.Npcs) if (n != null) n.ResetState();
             NextVehicleId = 1;
             Started = true;
@@ -397,12 +399,18 @@ namespace Vanlife
                 foreach (var v in Vehicles)
                 {
                     if (v == null) continue;
-                    data.vehicles.Add(new VehicleRecord { id = v.Id, def = v.Def.Id, pos = v.transform.position, yaw = v.transform.eulerAngles.y, restoreStage = v.RestoreStage, upgrades = v.Upgrades });
+                    data.vehicles.Add(new VehicleRecord { id = v.Id, def = v.Def.Id, pos = v.transform.position, yaw = v.transform.eulerAngles.y, restoreStage = v.RestoreStage, upgrades = v.Upgrades, condition = v.Condition, hasCondition = true });
                 }
                 foreach (var n in World.Nodes)
                 {
                     if (n == null || !n.Saveable) continue;
                     data.nodes.Add(new NodeRecord { id = n.NodeId, remaining = n.Remaining });
+                }
+                // Broken fences, crates, barrels and logs are stored as node records (remaining 0 = broken).
+                foreach (var d in World.Destructibles)
+                {
+                    if (d == null || !d.Saveable) continue;
+                    data.nodes.Add(new NodeRecord { id = d.Id, remaining = d.Broken ? 0f : 1f });
                 }
                 foreach (var n in World.Npcs)
                 {
@@ -460,9 +468,10 @@ namespace Vanlife
             {
                 var def = PlaceableCatalog.Get(vr.def); if (def == null || !def.IsVehicle) continue;
                 // World vehicles (id 1000 and up) already exist: move the starter ones to their saved pose.
-                if (vr.id >= 1000) { var existing = FindVehicle(vr.id); if (existing != null) { existing.SetPose(vr.pos, vr.yaw); existing.SetRestoreState(vr.restoreStage, vr.upgrades); } continue; }
+                if (vr.id >= 1000) { var existing = FindVehicle(vr.id); if (existing != null) { existing.SetPose(vr.pos, vr.yaw); existing.SetRestoreState(vr.restoreStage, vr.upgrades); if (vr.hasCondition) existing.SetCondition(vr.condition); existing.CrashShake = 0f; } continue; }
                 int id = vr.id > 0 ? vr.id : NextVehicleId;
                 var vh = VehicleFactory.Create(def, vr.pos, vr.yaw, DynamicVehicleRoot, id, false);
+                if (vr.hasCondition) vh.SetCondition(vr.condition);
                 RegisterVehicle(vh, true);
             }
             // Structures
@@ -515,6 +524,13 @@ namespace Vanlife
                 if (n == null) continue;
                 if (nodeMap.TryGetValue(n.NodeId, out float rem)) n.ApplyRemaining(rem);
                 else if (n.Saveable) n.ApplyRemaining(n.MaxRemaining);
+            }
+            // Destructible props: broken ones stay broken, intact ones come back.
+            foreach (var d in World.Destructibles)
+            {
+                if (d == null) continue;
+                if (nodeMap.TryGetValue(d.Id, out float rem)) d.SetBrokenState(rem <= 0.5f);
+                else if (d.Saveable) d.SetBrokenState(false);
             }
 
             Inventory.LoadSlots(data.inventory);

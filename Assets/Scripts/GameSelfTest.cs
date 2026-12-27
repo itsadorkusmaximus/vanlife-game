@@ -23,6 +23,7 @@ namespace Vanlife
         readonly List<string> failures = new List<string>();
         readonly List<string> placeFailures = new List<string>();
         GameObject houseRoot = null!;
+        string brokenFenceForSave = "";
 
         public void Begin(GameManager manager, string[] args)
         {
@@ -625,6 +626,9 @@ namespace Vanlife
             var benAfter = gm.World.Npcs.Find(n => n != null && n.NpcId == "ben");
             var lenaAfter = gm.World.Npcs.Find(n => n != null && n.NpcId == "lena");
             Check(benAfter != null && benAfter.StockTotal() == 0 && !benAfter.Angry && !benAfter.KnockedOut, "load keeps the stolen stock empty and wakes the villager calm: stock " + (benAfter != null ? benAfter.StockTotal() : -1));
+            Check(camperAfter != null && Mathf.Abs(camperAfter.Condition - 77f) < 0.6f, "load restores the camper crash damage: condition " + (camperAfter != null ? camperAfter.Condition.ToString("0") : "-") + "%");
+            var fenceAfter = gm.World.Destructibles.Find(d => d != null && d.Id == brokenFenceForSave);
+            Check(fenceAfter != null && fenceAfter.Broken && fenceAfter.Health <= 0f, "load keeps a broken fence broken: " + (fenceAfter != null && fenceAfter.Broken));
             Check(maraAfter != null && maraAfter.TradesDone == 1 && lenaAfter != null && lenaAfter.QuestDone && benAfter != null && benAfter.QuestDone,
                 "load restores villager trades and finished requests: trades " + (maraAfter != null ? maraAfter.TradesDone : -1) + " lena " + (lenaAfter != null && lenaAfter.QuestDone) + " ben " + (benAfter != null && benAfter.QuestDone));
             Check(gm.Started && !gm.Player.IsDead, "game is playable after load");
@@ -2029,6 +2033,59 @@ namespace Vanlife
                 yield return Shot("28_furniture_lights_night.png");
                 gm.TimeOfDay = oldTime; gm.SetWeather(oldWeather);
             }
+
+            // Destructible environment: a timber fence breaks apart under a heavy hit, leaves debris and gives wood.
+            Safe(() =>
+            {
+                var fence = gm.World.Destructibles.Find(d => d != null && !d.Broken && d.Id.StartsWith("fence"));
+                if (fence == null) { Check(false, "fence found for the destructible check"); return; }
+                brokenFenceForSave = fence.Id;
+                int wood0 = inv.Count(ItemId.Wood), debris0 = DebrisFx.Spawned;
+                bool broke = fence.TakeDamage(999f, fence.transform.position + Vector3.right);
+                bool hidden = true;
+                foreach (var c in fence.GetComponentsInChildren<Collider>(true)) if (c != null && c.enabled) hidden = false;
+                bool woodOk = inv.Count(ItemId.Wood) == wood0 + 1;
+                bool debrisOk = DebrisFx.Spawned > debris0;
+                Check(broke && fence.Broken && hidden && woodOk && debrisOk,
+                    "destructible fence breaks apart: broken=" + fence.Broken + " colliders off=" + hidden + " wood +" + (inv.Count(ItemId.Wood) - wood0) + " debris " + (DebrisFx.Spawned - debris0));
+            }, "destructible prop check");
+
+            // Crash system: driving fast into a rock smashes the rock, hurts the camper and the driver, throws debris.
+            Safe(() =>
+            {
+                var rover = gm.FindVehicle(1000);
+                if (rover == null) { Check(false, "camper found for the crash check"); return; }
+                if (!FindOpenLane(26f, out Vector3 lane, out float laneYaw)) { Check(false, "open lane found for the crash check"); return; }
+                var rock = gm.World.Nodes.Find(n => n != null && n.Kind == ResourceKind.Stone && n.Remaining > 0 && n.GetComponent<Collider>() != null);
+                if (rock == null) { Check(false, "rock found for the crash check"); return; }
+                rover.ResetToHome(); rover.SetCondition(100f); rover.Crashes = 0; rover.BlockedFrames = 0;
+                rover.SetPose(lane, laneYaw);
+                Vector3 fwd = Quaternion.Euler(0f, laneYaw, 0f) * Vector3.forward;
+                Vector3 rockHome = rock.transform.position;
+                Vector3 rp = lane + fwd * 11f; rp.y = WorldBuilder.HeightAt(rp.x, rp.z);
+                rock.transform.position = rp; Physics.SyncTransforms();
+                gm.Player.Health = 100f;
+                int debris0 = DebrisFx.Spawned;
+                float hp0 = gm.Player.Health;
+                for (int i = 0; i < 300 && rover.Crashes == 0; i++) rover.DriveStep(1f / 60f, 1f, 0f, false);
+                bool rammed = rock.Remaining <= 0.001f;
+                bool crash = rover.Crashes > 0 && rover.LastCrashImpact >= VehicleHome.RamSpeed && rover.Condition < 100f && rover.CrashShake > 0f;
+                bool hurt = gm.Player.Health < hp0;
+                bool debrisOk = DebrisFx.Spawned > debris0;
+                Log("CRASH crashes=" + rover.Crashes + " impact=" + rover.LastCrashImpact.ToString("0.0") + " condition=" + rover.Condition.ToString("0") + " rockLeft=" + rock.Remaining.ToString("0.0") + " playerHp=" + gm.Player.Health.ToString("0.0") + " debris=" + (DebrisFx.Spawned - debris0));
+                Check(rammed && crash && hurt && debrisOk,
+                    "crash system: the camper smashes a rock at speed, the hull and the driver take damage and debris flies: rock broken=" + rammed + " crashes=" + rover.Crashes + " impact=" + rover.LastCrashImpact.ToString("0.0") + " m/s condition=" + rover.Condition.ToString("0") + "% hp " + hp0.ToString("0") + "->" + gm.Player.Health.ToString("0.0") + " debris " + (DebrisFx.Spawned - debris0));
+                gm.Player.Health = 100f;
+                // Scrap repairs the hull.
+                inv.Add(ItemId.Scrap, 2);
+                int scrap0 = inv.Count(ItemId.Scrap);
+                bool repaired = rover.Repair(inv, out string repMsg);
+                Check(repaired && rover.Condition > 93f && inv.Count(ItemId.Scrap) < scrap0, "crash repair: Scrap repairs the camper: \"" + repMsg + "\"");
+                // Put the rock back and leave the camper at a known 77% condition for the save test.
+                rock.transform.position = rockHome; rock.ApplyRemaining(rock.MaxRemaining);
+                foreach (var c in rock.GetComponentsInChildren<Collider>(true)) if (c != null) c.enabled = true;
+                rover.ResetToHome(); rover.SetCondition(77f); Physics.SyncTransforms();
+            }, "crash check");
         }
 
         static void attackCooldownReset(PlayerController p)

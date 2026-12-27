@@ -23,6 +23,7 @@ namespace Vanlife
         public readonly List<PlacedObject> StaticPlaced = new List<PlacedObject>();
         public readonly List<AnimalAI> Animals = new List<AnimalAI>();
         public readonly List<NpcController> Npcs = new List<NpcController>();
+        public readonly List<Destructible> Destructibles = new List<Destructible>();
 
         Transform terrainRoot, natureRoot, townRoot, resourcesRoot, animalsRoot, npcsRoot;
 
@@ -66,6 +67,8 @@ namespace Vanlife
             BuildStarterCamp();
             BuildHamlet();
             BuildWrecks();
+            BuildDestructibles();
+            BuildWildlifeAmbience();
             SpawnAnimals();
             NpcRoster.SpawnAll(npcsRoot, Npcs);
         }
@@ -249,6 +252,8 @@ namespace Vanlife
             root.transform.position = pos; root.transform.rotation = Quaternion.Euler(0, (float)rng.NextDouble() * 360f, 0); root.layer = Layers.Interact;
 
             var full = new GameObject("FullTree"); full.transform.SetParent(root.transform, false); full.transform.localScale = Vector3.one * scale;
+            // The crown sways a little in the wind.
+            var treeSway = full.AddComponent<WindSway>(); treeSway.Amp = 0.5f; treeSway.Freq = 0.5f;
             // Two tree kinds: tall dark conifers (pine) and wide broadleaf trees (oak and beech).
             bool pine = rng.NextDouble() < 0.42;
             float trunkH = pine ? 7.8f : 4.9f;
@@ -357,8 +362,9 @@ namespace Vanlife
                 bool tall = n > 0.6f;
                 var mesh = MeshFactory.GrassClump(tufts % 10, tall ? 9 : 7, tall ? 0.6f : 0.34f, tall ? 0.05f : 0.045f, tall ? 0.26f : 0.18f);
                 float sc = tall ? 0.9f + (float)rng.NextDouble() * 0.55f : 0.6f + (float)rng.NextDouble() * 0.5f;
-                VisualFactory.MeshObject(cover.transform, "Tuft_" + tufts, mesh, new Vector3(x, h - 0.02f, z), Vector3.one * sc,
+                var tuft = VisualFactory.MeshObject(cover.transform, "Tuft_" + tufts, mesh, new Vector3(x, h - 0.02f, z), Vector3.one * sc,
                     grassMats[tufts % grassMats.Length], new Vector3(0f, (float)rng.NextDouble() * 360f, 0f), false);
+                var tuftSway = tuft.gameObject.AddComponent<WindSway>(); tuftSway.Amp = tall ? 4.6f : 3.2f; tuftSway.Freq = 1.25f + (float)rng.NextDouble() * 0.65f;
                 tufts++;
             }
 
@@ -373,6 +379,7 @@ namespace Vanlife
                 Material fm = flowerMats[(int)(patch * 9f) % flowerMats.Length];
                 var root = new GameObject("Flower_" + flowers); root.transform.SetParent(cover.transform, false);
                 root.transform.position = new Vector3(x, h - 0.01f, z); root.transform.rotation = Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, 0f);
+                var flowerSway = root.AddComponent<WindSway>(); flowerSway.Amp = 3.6f; flowerSway.Freq = 1.5f;
                 for (int f = 0; f < 3; f++)
                 {
                     float ox = ((float)rng.NextDouble() - 0.5f) * 0.22f, oz = ((float)rng.NextDouble() - 0.5f) * 0.22f;
@@ -393,8 +400,9 @@ namespace Vanlife
                 float h = HeightAt(x, z);
                 if (h < WaterLevel - 0.28f || h > WaterLevel + 0.42f) continue;
                 var mesh = MeshFactory.GrassClump(30 + reeds % 5, 8, 1.25f, 0.034f, 0.2f);
-                VisualFactory.MeshObject(cover.transform, "Reeds_" + reeds, mesh, new Vector3(x, h - 0.05f, z), Vector3.one * (0.8f + (float)rng.NextDouble() * 0.5f),
+                var reed = VisualFactory.MeshObject(cover.transform, "Reeds_" + reeds, mesh, new Vector3(x, h - 0.05f, z), Vector3.one * (0.8f + (float)rng.NextDouble() * 0.5f),
                     AssetLibrary.ReedBlade, new Vector3(0f, (float)rng.NextDouble() * 360f, 0f), false);
+                var reedSway = reed.gameObject.AddComponent<WindSway>(); reedSway.Amp = 5.2f; reedSway.Freq = 1.05f;
                 reeds++;
             }
 
@@ -422,8 +430,13 @@ namespace Vanlife
                 if (!found) continue;
                 var root = new GameObject("FallenLog_" + l); root.transform.SetParent(cover.transform, false);
                 root.transform.position = new Vector3(x, h + 0.2f, z); root.transform.rotation = Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, 0f);
+                root.layer = Layers.Interact;
                 VisualFactory.MeshObject(root.transform, "Log", MeshFactory.TaperedCylinder(0.23f, 0.19f, 2.7f, 12), Vector3.zero, Vector3.one, AssetLibrary.Bark, new Vector3(0f, 0f, 90f));
                 VisualFactory.MeshObject(root.transform, "Moss", MeshFactory.NoisySphere(60 + l, 0.3f, 9, 5), new Vector3(0.1f, 0.16f, 0f), new Vector3(0.5f, 0.16f, 1.15f), AssetLibrary.Moss, new Vector3(l * 17f, l * 31f, 0f));
+                // Fallen logs are solid and break apart into wood when rammed or hit.
+                var logCol = root.AddComponent<BoxCollider>(); logCol.center = new Vector3(0f, 0f, 0f); logCol.size = new Vector3(2.75f, 0.46f, 0.46f);
+                var logBreak = root.AddComponent<Destructible>(); logBreak.Id = "log_" + l; logBreak.DisplayName = "Fallen log"; logBreak.Health = logBreak.MaxHealth = 24f; logBreak.WoodReward = 2;
+                Destructibles.Add(logBreak);
             }
         }
 
@@ -794,6 +807,151 @@ namespace Vanlife
             return node;
         }
 
+        // --------------------------------------------------------------------------------------
+        // Destructible environment: timber fences, crates, barrels and steel drums
+        // --------------------------------------------------------------------------------------
+        void BuildDestructibles()
+        {
+            AssetLibrary.EnsureReady();
+            var root = Child("Breakables");
+            // A rustic timber fence runs beside the camp-to-hamlet road. Every section can be smashed.
+            Vector3[] road = { new Vector3(2, 0, -45), new Vector3(2, 0, -28), new Vector3(11, 0, -16), new Vector3(23, 0, -4), new Vector3(31, 0, 9), new Vector3(36, 0, 21) };
+            int fenceIndex = 0;
+            for (int s = 0; s < road.Length - 1; s++)
+                for (float t = 0.2f; t < 0.8f; t += 0.3f)
+                {
+                    Vector3 a = road[s], b = road[s + 1];
+                    Vector3 p = Vector3.Lerp(a, b, t);
+                    Vector3 dir = (b - a).normalized;
+                    Vector3 side = new Vector3(dir.z, 0f, -dir.x);   // right-hand side of the road
+                    p += side * 4.3f;
+                    p.y = HeightAt(p.x, p.z);
+                    if (p.y < WaterLevel + 0.5f) continue;
+                    if (Dist2(p.x, p.z, CampCenter.x, CampCenter.z) < 13f) continue;
+                    if (Dist2(p.x, p.z, TownCenter.x, TownCenter.z) < 21f) continue;
+                    if (Physics.CheckSphere(p + Vector3.up * 0.8f, 1.3f, Layers.StructureBit | Layers.PlacedBit | Layers.InteractBit, QueryTriggerInteraction.Ignore)) continue;
+                    float yaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg + 90f;   // the rails run along the road
+                    CreateFence(root, p, yaw, fenceIndex++);
+                }
+
+            // Crates and barrels at the camp and in the hamlet.
+            Vector3[] crates = { new Vector3(-6.6f, 0f, -42.6f), new Vector3(-7.6f, 0f, -45.0f), new Vector3(36.4f, 0f, 37.4f) };
+            for (int i = 0; i < crates.Length; i++)
+            {
+                Vector3 p = crates[i]; p.y = HeightAt(p.x, p.z);
+                CreateBreakableCrate(root, p, -18f + i * 22f, i);
+            }
+            Vector3[] barrels = { new Vector3(9.4f, 0f, -41.4f), new Vector3(37.2f, 0f, 29.0f) };
+            for (int i = 0; i < barrels.Length; i++)
+            {
+                Vector3 p = barrels[i]; p.y = HeightAt(p.x, p.z);
+                CreateBreakableBarrel(root, p, 20f + i * 35f, i);
+            }
+        }
+
+        void CreateFence(Transform parent, Vector3 pos, float yaw, int index)
+        {
+            var root = new GameObject("Fence_" + index); root.transform.SetParent(parent, false);
+            root.transform.position = pos; root.transform.rotation = Quaternion.Euler(0f, yaw, 0f); root.layer = Layers.Interact;
+            Transform t = root.transform;
+            VisualFactory.Round(t, "PostL", new Vector3(-1.1f, 0.55f, 0f), new Vector3(0.11f, 1.15f, 0.11f), 0.02f, AssetLibrary.WoodDark);
+            VisualFactory.Round(t, "PostR", new Vector3(1.1f, 0.55f, 0f), new Vector3(0.11f, 1.15f, 0.11f), 0.02f, AssetLibrary.WoodDark);
+            VisualFactory.Round(t, "RailTop", new Vector3(0f, 0.86f, 0f), new Vector3(2.3f, 0.1f, 0.05f), 0.018f, AssetLibrary.WoodTrim, new Vector3(0f, 0f, 2f));
+            VisualFactory.Round(t, "RailMid", new Vector3(0f, 0.52f, 0f), new Vector3(2.3f, 0.1f, 0.05f), 0.018f, AssetLibrary.WoodTrim, new Vector3(0f, 0f, -1.5f));
+            VisualFactory.Round(t, "RailLow", new Vector3(0f, 0.22f, 0f), new Vector3(2.3f, 0.085f, 0.05f), 0.016f, AssetLibrary.DirtWood, new Vector3(0f, 0f, 1f));
+            var bc = root.AddComponent<BoxCollider>(); bc.center = new Vector3(0f, 0.55f, 0f); bc.size = new Vector3(2.35f, 1.1f, 0.22f);
+            var d = root.AddComponent<Destructible>(); d.Id = "fence_" + index; d.DisplayName = "Wooden fence"; d.Health = d.MaxHealth = 16f; d.WoodReward = 1;
+            Destructibles.Add(d);
+        }
+
+        void CreateBreakableCrate(Transform parent, Vector3 pos, float yaw, int index)
+        {
+            var root = new GameObject("BreakCrate_" + index); root.transform.SetParent(parent, false);
+            root.transform.position = pos; root.transform.rotation = Quaternion.Euler(0f, yaw, 0f); root.layer = Layers.Interact;
+            Transform t = root.transform;
+            VisualFactory.Box(t, "CrateBase", new Vector3(0f, 0.34f, 0f), new Vector3(0.68f, 0.68f, 0.68f), AssetLibrary.WoodTrim);
+            VisualFactory.Box(t, "CrateLid", new Vector3(0f, 0.7f, 0f), new Vector3(0.75f, 0.08f, 0.75f), AssetLibrary.WoodDark);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                VisualFactory.Box(t, "SlatFront", new Vector3(0f, 0.32f, s * 0.35f), new Vector3(0.72f, 0.1f, 0.035f), AssetLibrary.WoodDark);
+                VisualFactory.Box(t, "SlatSide", new Vector3(s * 0.35f, 0.32f, 0f), new Vector3(0.035f, 0.1f, 0.72f), AssetLibrary.WoodDark);
+            }
+            VisualFactory.Box(t, "Brace", new Vector3(0f, 0.36f, 0.352f), new Vector3(0.09f, 0.84f, 0.03f), AssetLibrary.WoodDark, new Vector3(0f, 0f, 34f));
+            var bc = root.AddComponent<BoxCollider>(); bc.center = new Vector3(0f, 0.38f, 0f); bc.size = new Vector3(0.75f, 0.78f, 0.75f);
+            var d = root.AddComponent<Destructible>(); d.Id = "crate_" + index; d.DisplayName = "Wooden crate"; d.Health = d.MaxHealth = 14f; d.WoodReward = 2; d.ScrapReward = 1;
+            Destructibles.Add(d);
+        }
+
+        void CreateBreakableBarrel(Transform parent, Vector3 pos, float yaw, int index)
+        {
+            var root = new GameObject("BreakBarrel_" + index); root.transform.SetParent(parent, false);
+            root.transform.position = pos; root.transform.rotation = Quaternion.Euler(0f, yaw, 0f); root.layer = Layers.Interact;
+            Transform t = root.transform;
+            // Primitive cylinders are 2 units tall, so the 0.48 scale gives a 0.96 m drum.
+            VisualFactory.Prim(t, PrimitiveType.Cylinder, "Drum", new Vector3(0f, 0.48f, 0f), new Vector3(0.62f, 0.48f, 0.62f), AssetLibrary.RustMetal);
+            VisualFactory.Prim(t, PrimitiveType.Cylinder, "BandTop", new Vector3(0f, 0.84f, 0f), new Vector3(0.66f, 0.035f, 0.66f), AssetLibrary.MetalDark);
+            VisualFactory.Prim(t, PrimitiveType.Cylinder, "BandMid", new Vector3(0f, 0.48f, 0f), new Vector3(0.67f, 0.03f, 0.67f), AssetLibrary.MetalDark);
+            VisualFactory.Prim(t, PrimitiveType.Cylinder, "BandLow", new Vector3(0f, 0.14f, 0f), new Vector3(0.66f, 0.035f, 0.66f), AssetLibrary.MetalDark);
+            VisualFactory.Box(t, "Label", new Vector3(0f, 0.56f, 0.305f), new Vector3(0.2f, 0.14f, 0.02f), AssetLibrary.YellowFlower);
+            var bc = root.AddComponent<BoxCollider>(); bc.center = new Vector3(0f, 0.48f, 0f); bc.size = new Vector3(0.67f, 0.96f, 0.67f);
+            var d = root.AddComponent<Destructible>(); d.Id = "barrel_" + index; d.DisplayName = "Steel barrel"; d.Health = d.MaxHealth = 30f; d.ScrapReward = 3; d.MetalDebris = true;
+            Destructibles.Add(d);
+        }
+
+        // --------------------------------------------------------------------------------------
+        // Small living things: butterflies over the grass and birds circling high above
+        // --------------------------------------------------------------------------------------
+        void BuildWildlifeAmbience()
+        {
+            AssetLibrary.EnsureReady();
+            var root = Child("Critters");
+            var rng = new System.Random(5150);
+            Material[] wingMats = { AssetLibrary.YellowFlower, AssetLibrary.WhiteFlower, AssetLibrary.Flower };
+            for (int b = 0; b < 12; b++)
+            {
+                float ang = (float)rng.NextDouble() * Mathf.PI * 2f;
+                bool campSide = b < 7;
+                float rad = campSide ? 14f + (float)rng.NextDouble() * 12f : 24f + (float)rng.NextDouble() * 10f;
+                float cx = (campSide ? CampCenter.x : TownCenter.x) + Mathf.Cos(ang) * rad;
+                float cz = (campSide ? CampCenter.z : TownCenter.z) + Mathf.Sin(ang) * rad;
+                float h = HeightAt(cx, cz);
+                if (h < WaterLevel + 0.4f) continue;
+                var go = new GameObject("Butterfly_" + b); go.transform.SetParent(root, false);
+                go.transform.position = new Vector3(cx, h + 0.5f, cz);
+                Material wm = wingMats[b % wingMats.Length];
+                var wl = VisualFactory.Prim(go.transform, PrimitiveType.Sphere, "WingL", new Vector3(-0.04f, 0f, 0f), new Vector3(0.085f, 0.008f, 0.06f), wm, default, false, -1, false);
+                var wr = VisualFactory.Prim(go.transform, PrimitiveType.Sphere, "WingR", new Vector3(0.04f, 0f, 0f), new Vector3(0.085f, 0.008f, 0.06f), wm, default, false, -1, false);
+                VisualFactory.Prim(go.transform, PrimitiveType.Sphere, "Body", Vector3.zero, new Vector3(0.014f, 0.014f, 0.065f), AssetLibrary.Pupil, default, false, -1, false);
+                var bf = go.AddComponent<Butterfly>();
+                bf.WingL = wl; bf.WingR = wr; bf.WingLScale = wl.localScale; bf.WingRScale = wr.localScale;
+                bf.Anchor = new Vector3(cx, h, cz); bf.FlyHeight = 0.35f + (float)rng.NextDouble() * 0.55f;
+                bf.Radius = 1.1f + (float)rng.NextDouble() * 1.4f; bf.Speed = 0.4f + (float)rng.NextDouble() * 0.5f;
+                bf.Phase = (float)rng.NextDouble() * 9f; bf.Seed = b;
+            }
+            // Two small flocks circle high above the valley.
+            Vector3[] centers = { new Vector3(-6f, 30f, 2f), new Vector3(40f, 34f, 26f) };
+            for (int f = 0; f < centers.Length; f++)
+            {
+                var flockGo = new GameObject("BirdFlock_" + f); flockGo.transform.SetParent(root, false);
+                flockGo.transform.position = centers[f];
+                var flock = flockGo.AddComponent<BirdFlock>(); flock.Center = centers[f]; flock.OrbitSpeed = f == 0 ? 9f : 7f;
+                var wings = new List<Transform>();
+                for (int k = 0; k < 5; k++)
+                {
+                    float ang = k * 72f + f * 20f;
+                    float rad = 18f + (k % 3) * 6f, hgt = (k % 2) * 3.5f - 1.5f;
+                    var bird = new GameObject("Bird_" + k); bird.transform.SetParent(flockGo.transform, false);
+                    bird.transform.localPosition = new Vector3(Mathf.Cos(ang * Mathf.Deg2Rad) * rad, hgt, Mathf.Sin(ang * Mathf.Deg2Rad) * rad);
+                    bird.transform.localRotation = Quaternion.Euler(0f, Mathf.Atan2(-Mathf.Sin(ang * Mathf.Deg2Rad), Mathf.Cos(ang * Mathf.Deg2Rad)) * Mathf.Rad2Deg, 0f);
+                    VisualFactory.Prim(bird.transform, PrimitiveType.Sphere, "Body", Vector3.zero, new Vector3(0.13f, 0.1f, 0.48f), AssetLibrary.MetalDark, default, false, -1, false);
+                    var bwL = VisualFactory.Prim(bird.transform, PrimitiveType.Sphere, "WingL", new Vector3(-0.32f, 0.02f, 0f), new Vector3(0.62f, 0.02f, 0.2f), AssetLibrary.MetalDark, default, false, -1, false);
+                    var bwR = VisualFactory.Prim(bird.transform, PrimitiveType.Sphere, "WingR", new Vector3(0.32f, 0.02f, 0f), new Vector3(0.62f, 0.02f, 0.2f), AssetLibrary.MetalDark, default, false, -1, false);
+                    wings.Add(bwL); wings.Add(bwR);
+                }
+                flock.Wings = wings.ToArray();
+            }
+        }
+
         void SpawnAnimals()
         {
             var rng = new System.Random(808);
@@ -810,6 +968,43 @@ namespace Vanlife
             float h = HeightAt(x, z); if (h < 0.2f) { h = 0.2f; }
             var go = new GameObject(species + "_Wild"); go.transform.SetParent(animalsRoot, false); go.transform.position = new Vector3(x, h + 0.08f, z);
             var ai = go.AddComponent<AnimalAI>(); ai.Initialize(species, go.transform.position); Animals.Add(ai);
+        }
+    }
+
+    /// <summary>A butterfly that flutters in a small loop over the grass and flaps its wings.</summary>
+    public class Butterfly : MonoBehaviour
+    {
+        public Transform WingL = null!, WingR = null!;
+        public Vector3 WingLScale, WingRScale;
+        public Vector3 Anchor; public float FlyHeight, Radius, Speed, Phase; public int Seed;
+
+        void Update()
+        {
+            float t = Time.time * Speed + Phase;
+            Vector3 p = Anchor + new Vector3(
+                Mathf.Cos(t * 1.3f + Seed) * Radius + Mathf.Sin(t * 2.1f) * 0.35f,
+                FlyHeight + Mathf.Sin(t * 2.7f + Seed * 0.7f) * 0.28f,
+                Mathf.Sin(t * 1.1f + Seed * 0.5f) * Radius + Mathf.Cos(t * 1.9f) * 0.3f);
+            transform.position = p;
+            transform.rotation = Quaternion.Euler(Mathf.Sin(t * 2.2f) * 12f, t * 40f, 0f);
+            // Flap by squashing the wings sideways while tipping them up and down.
+            float flap = Mathf.Sin(Time.time * 23f + Phase * 3f) * 0.7f;
+            if (WingL != null) { WingL.localScale = new Vector3(WingLScale.x * (0.55f + 0.45f * Mathf.Abs(flap)), WingLScale.y, WingLScale.z); WingL.localRotation = Quaternion.Euler(0f, 0f, flap * 40f); }
+            if (WingR != null) { WingR.localScale = new Vector3(WingRScale.x * (0.55f + 0.45f * Mathf.Abs(flap)), WingRScale.y, WingRScale.z); WingR.localRotation = Quaternion.Euler(0f, 0f, -flap * 40f); }
+        }
+    }
+
+    /// <summary>A flock of birds that slowly circles above the valley with flapping wings.</summary>
+    public class BirdFlock : MonoBehaviour
+    {
+        public Vector3 Center = Vector3.zero; public float OrbitSpeed = 8f;
+        public Transform[] Wings = System.Array.Empty<Transform>();
+
+        void Update()
+        {
+            transform.RotateAround(Center, Vector3.up, OrbitSpeed * Time.deltaTime);
+            for (int i = 0; i < Wings.Length; i++)
+                if (Wings[i] != null) Wings[i].localRotation = Quaternion.Euler(0f, 0f, (i % 2 == 0 ? 1f : -1f) * Mathf.Sin(Time.time * 7f + i * 1.7f) * 34f);
         }
     }
 

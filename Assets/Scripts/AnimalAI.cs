@@ -17,7 +17,7 @@ namespace Vanlife
         CharacterController cc;
         Transform visual;
         AnimalRig rig;
-        Vector3 home, wanderTarget;
+        Vector3 home, wanderTarget, fleeDir;
         float wanderTimer, attackCooldown, fleeTimer, alertTimer, alertBlend;
         bool dead;
         float bobSeed;
@@ -36,7 +36,26 @@ namespace Vanlife
                 var a = all[i];
                 if (a == null) continue;
                 Vector3 d = a.transform.position - source; d.y = 0f;
-                if (d.sqrMagnitude <= radius * radius) a.fleeTimer = Mathf.Max(a.fleeTimer, 4.5f);
+                if (d.sqrMagnitude <= radius * radius)
+                {
+                    a.fleeTimer = Mathf.Max(a.fleeTimer, 4.5f);
+                    if (d.sqrMagnitude > 0.05f) a.fleeDir = d.normalized;   // run straight away from the noise
+                }
+            }
+        }
+
+        /// <summary>A moving vehicle scares animals near its path into running clear of it.</summary>
+        public static void ScareFromTraffic(Vector3 source, float radius, float speed)
+        {
+            if (speed < 3.2f) return;
+            for (int i = 0; i < all.Count; i++)
+            {
+                var a = all[i];
+                if (a == null || a.Hostile) continue;
+                Vector3 d = a.transform.position - source; d.y = 0f;
+                if (d.sqrMagnitude > radius * radius || d.sqrMagnitude < 0.05f) continue;
+                a.fleeDir = d.normalized;
+                a.fleeTimer = Mathf.Max(a.fleeTimer, 2.2f);
             }
         }
 
@@ -118,14 +137,17 @@ namespace Vanlife
             }
             else if (!Hostile)
             {
-                if (dist < FleeRange && !player.IsDead)
+                if (dist < FleeRange && !player.IsDead && dist > 0.01f)
                 {
                     fleeTimer = 3f;
-                    move = -toPlayer.normalized; speed = RunSpeed;
+                    fleeDir = -toPlayer.normalized;
+                    move = fleeDir; speed = RunSpeed;
                 }
                 else if (fleeTimer > 0f)
                 {
-                    fleeTimer -= Time.deltaTime; move = DirectionTo(wanderTarget); speed = RunSpeed;
+                    // Keep running in the flee direction (away from the player, a shot or a vehicle).
+                    fleeTimer -= Time.deltaTime;
+                    move = fleeDir.sqrMagnitude > 0.01f ? fleeDir : DirectionTo(wanderTarget); speed = RunSpeed;
                 }
                 else if (dist < FleeRange * 1.7f && !player.IsDead && alertTimer < 0f && grazeBlend > 0.3f)
                 {
@@ -140,6 +162,8 @@ namespace Vanlife
                 else Patrol(ref move, ref speed);
             }
             alertBlend = Mathf.MoveTowards(alertBlend, alertTimer > 0f && move.sqrMagnitude < 0.01f ? 1f : 0f, Time.deltaTime * 3f);
+            // A badly hurt animal limps: it cannot run at full speed.
+            if (Health < MaxHealth * 0.45f && speed > WalkSpeed) speed *= 0.84f;
 
             // Gravity and simple terrain following.
             if (cc.isGrounded && verticalVel < 0) verticalVel = -2f;
@@ -178,6 +202,7 @@ namespace Vanlife
             if (visual == null) return;
             if (rig == null) { visual.localPosition = Vector3.zero; return; }
             float sb = rig.Seed;
+            float t = Time.time + sb;
             bool rabbit = Species == "Rabbit";
             float stride = rabbit ? 0.4f : Species == "Deer" ? 1.3f : Species == "Wolf" ? 0.95f : Species == "Fox" ? 0.72f : Species == "Boar" ? 0.85f : 1.15f;
             moveBlend = Mathf.MoveTowards(moveBlend, speedNow > 0.15f ? 1f : 0f, dt * 4.5f);
@@ -185,29 +210,36 @@ namespace Vanlife
             float run = Mathf.InverseLerp(WalkSpeed * 1.6f, RunSpeed, speedNow);
             float amp = Mathf.Lerp(0.32f, 0.62f, run) * moveBlend;
             float kneeAmp = Mathf.Lerp(0.45f, 0.9f, run) * moveBlend;
+            float limp = Health < MaxHealth * 0.45f ? 1f : 0f;   // a hurt animal favours its left legs
             // Trot: diagonal pairs move together. A rabbit bounds with both hind legs.
             float[] phase = rabbit ? new[] { 0f, 0f, 1.0f, 1.0f } : new[] { 0f, Mathf.PI, Mathf.PI, 0f };
             for (int i = 0; i < rig.Legs.Length && i < 4; i++)
             {
                 if (rig.Legs[i] == null) continue;
+                bool badLeg = limp > 0.5f && (i == 0 || i == 2);
                 float s = Mathf.Sin(cycle + phase[i]);
-                rig.Legs[i].localRotation = Quaternion.Euler(-s * amp, 0f, 0f);
+                rig.Legs[i].localRotation = Quaternion.Euler(-s * amp * (badLeg ? 0.55f : 1f), 0f, 0f);
                 if (rig.Knees[i] != null)
                 {
-                    float bend = Mathf.Max(0f, Mathf.Sin(cycle + phase[i] + 0.8f)) * kneeAmp + 0.05f * moveBlend;
+                    float bend = Mathf.Max(0f, Mathf.Sin(cycle + phase[i] + 0.8f)) * kneeAmp * (badLeg ? 0.4f : 1f) + 0.05f * moveBlend;
                     rig.Knees[i].localRotation = Quaternion.Euler(bend, 0f, 0f);
                 }
             }
-            // Body bounce, pitch and roll follow the stride.
+            // Body bounce, pitch and roll follow the stride. The body also leans with the hill under it,
+            // and breathes slowly when it stands still.
             float bobAmp = rabbit ? 0.09f : Species == "Bear" ? 0.025f : Species == "Boar" ? 0.03f : 0.035f;
             float bob = (rabbit ? Mathf.Abs(Mathf.Sin(cycle)) : Mathf.Abs(Mathf.Sin(cycle + 0.6f))) * bobAmp * moveBlend;
-            visual.localPosition = new Vector3(0f, bob, 0f);
+            float breathe = Mathf.Sin(t * 1.7f) * 0.0045f * (1f - moveBlend) * (1f - alertBlend * 0.5f);
+            visual.localPosition = new Vector3(0f, bob + breathe, 0f);
+            Vector3 fwd = transform.forward;
+            Vector3 wp = transform.position;
+            float aheadH = WorldBuilder.HeightAt(wp.x + fwd.x * 0.7f, wp.z + fwd.z * 0.7f);
+            float behindH = WorldBuilder.HeightAt(wp.x - fwd.x * 0.7f, wp.z - fwd.z * 0.7f);
+            float slopePitch = -Mathf.Clamp(Mathf.Atan2(aheadH - behindH, 1.4f) * Mathf.Rad2Deg, -24f, 24f);
             visual.localRotation = Quaternion.Euler(
-                (rabbit ? Mathf.Sin(cycle) * 5f : Mathf.Sin(cycle * 2f + 0.4f) * 1.8f) * moveBlend,
+                slopePitch + (rabbit ? Mathf.Sin(cycle) * 5f : Mathf.Sin(cycle * 2f + 0.4f) * 1.8f) * moveBlend,
                 0f,
-                (rabbit ? 0f : Mathf.Sin(cycle) * 2.2f) * moveBlend);
-
-            float t = Time.time + sb;
+                (rabbit ? 0f : Mathf.Sin(cycle) * 2.2f) * moveBlend + (limp > 0.5f && moveBlend > 0.05f ? Mathf.Sin(cycle) * 2.6f * moveBlend : 0f));
             // Grazing when calm and idle: a slow cycle lowers the head to the grass.
             float wave = Mathf.Sin(t * 0.42f) * 0.5f + 0.5f;
             float graze = moveBlend < 0.05f && !Hostile && alertBlend < 0.2f ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.62f, 0.92f, wave)) : 0f;
@@ -258,8 +290,11 @@ namespace Vanlife
         {
             if (dead) return;
             Health -= amount;
+            // A visible blood burst shows the hit.
+            AssetLibrary.EnsureReady();
+            DebrisFx.Burst(transform.position + Vector3.up * (Species == "Rabbit" ? 0.3f : 0.85f), AssetLibrary.AccentRed, 5, 0.05f, 1.6f);
             if (Hostile) fleeTimer = Mathf.Max(fleeTimer, 2.2f);
-            else fleeTimer = 4f;
+            else { fleeTimer = 4f; Vector3 awayDir = transform.position - from; awayDir.y = 0; fleeDir = awayDir.sqrMagnitude > 0.01f ? awayDir.normalized : Vector3.zero; }
             Vector3 away = transform.position - from; away.y = 0;
             if (away.sqrMagnitude > 0.01f && cc != null && cc.enabled) cc.Move(away.normalized * 0.45f + Vector3.up * 0.05f);
             if (Health <= 0f) Die();

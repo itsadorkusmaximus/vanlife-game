@@ -147,6 +147,16 @@ namespace Vanlife
         float runOverCooldown;
         const float MaxForwardSpeed = 11f, MaxReverseSpeed = 4.5f;
 
+        // Crash system: hitting a hard obstacle at speed hurts the vehicle and the driver.
+        public float Condition = 100f;         // hull health 0..100
+        public int Crashes;                    // crashes and smash-throughs so far
+        public float LastCrashImpact;          // speed (m/s) of the last crash
+        public float CrashShake;               // camera shake left after a crash, 0..1
+        float crashCooldown;
+        public bool Wrecked => Condition <= 0.01f;
+        public const float CrashSpeed = 3.6f;  // m/s: slower bumps do no damage
+        public const float RamSpeed = 4.4f;    // m/s: a tree, rock or breakable prop can be smashed at this speed
+
         public void Configure(PlaceableDef def, int id, bool staticWorld, float floorTop)
         {
             Def = def; Id = id; StaticWorld = staticWorld; FloorTop = floorTop;
@@ -248,6 +258,50 @@ namespace Vanlife
         }
 
         public void ResetToHome() => SetPose(HomePosition, HomeYaw);
+
+        /// <summary>Sets the hull condition (repair, load). 0 is wrecked.</summary>
+        public void SetCondition(float condition)
+        {
+            Condition = Mathf.Clamp(condition, 0f, 100f);
+        }
+
+        /// <summary>Repairs the hull with Scrap. Each Scrap repairs 25 points of the missing condition.</summary>
+        public bool Repair(InventorySystem inv, out string msg)
+        {
+            if (Condition >= 99.5f) { msg = "The " + Def.Name + " needs no repair."; return false; }
+            int scrap = ScrapForRepair(Condition);
+            int have = inv != null ? inv.Count(ItemId.Scrap) : 0;
+            if (have < scrap) { msg = "Repairing the " + Def.Name + " needs Scrap x" + scrap + " (you have " + have + "). Smash crates, barrels and fences for scrap."; return false; }
+            inv!.Remove(ItemId.Scrap, scrap);
+            Condition = Mathf.Min(100f, Condition + 25f * scrap);
+            if (Condition >= 99.5f) Condition = 100f;
+            msg = "Repaired the " + Def.Name + ": condition " + Mathf.RoundToInt(Condition) + "% (Scrap x" + scrap + ").";
+            return true;
+        }
+
+        /// <summary>Scrap needed to repair from the given condition back to a higher one.</summary>
+        public static int ScrapForRepair(float condition)
+            => Mathf.Clamp(Mathf.CeilToInt((100f - condition) / 25f), 1, 4);
+
+        /// <summary>Applies crash damage: hull condition, driver injury, camera shake, debris and a message.</summary>
+        public void Crash(float impact, string what, bool hard, Vector3 at)
+        {
+            impact = Mathf.Max(0f, impact);
+            Crashes++; LastCrashImpact = impact;
+            Condition = Mathf.Max(0f, Condition - impact * (hard ? 3.2f : 1.4f));
+            CrashShake = Mathf.Clamp01(impact / 9f);
+            var gm = GameManager.I;
+            if (gm == null) return;
+            if (gm.Player != null)
+            {
+                float dmg = Mathf.Clamp((impact - 3f) * (hard ? 2.2f : 1.2f), 0f, 32f);
+                if (dmg > 0.4f) gm.Player.TakeDamage(dmg, hard ? "a crash" : "a smash");
+            }
+            AssetLibrary.EnsureReady();
+            DebrisFx.Burst(at, hard ? AssetLibrary.Chrome : AssetLibrary.WoodTrim, hard ? 14 : 9, hard ? 0.1f : 0.13f, hard ? 3.4f : 2.4f);
+            string tail = Wrecked ? " The " + Def.Name + " is wrecked. Repair it with [Q] before driving." : " Condition " + Mathf.RoundToInt(Condition) + "%.";
+            gm.Notify((hard ? "Crash! " : "Smash! ") + "The " + Def.Name + " hit the " + what + " at " + impact.ToString("0") + " m/s." + tail, 4.5f);
+        }
 
         /// <summary>True when the vehicle fits here: on dry ground and clear of buildings, furniture and other vehicles.</summary>
         public bool VehicleSpotFree(Vector3 center, float yaw)
@@ -355,15 +409,23 @@ namespace Vanlife
         {
             if (dt <= 0f) return;
             runOverCooldown = Mathf.Max(0f, runOverCooldown - dt);
+            crashCooldown = Mathf.Max(0f, crashCooldown - dt);
+            CrashShake = Mathf.MoveTowards(CrashShake, 0f, dt * 1.6f);
+            if (Wrecked) { Speed = 0f; return; }   // a wrecked vehicle does not drive until it is repaired
+
+            // A damaged hull is slower: full speed at 100%, about half speed at 0%.
+            float hull = Mathf.Lerp(0.55f, 1f, Mathf.Clamp01(Condition / 100f));
+            float topSpeed = MaxSpeed * hull;
+            float reverseSpeed = MaxReverseSpeed * hull;
 
             // Throttle, brake and reverse
             float targetSpeed, rate;
             if (brake) { targetSpeed = 0f; rate = 16f; }
-            else if (fwd > 0.1f) { targetSpeed = MaxSpeed; rate = Speed < -0.1f ? 10f : 4.6f; }
+            else if (fwd > 0.1f) { targetSpeed = topSpeed; rate = Speed < -0.1f ? 10f : 4.6f; }
             else if (fwd < -0.1f)
             {
                 if (Speed > 0.4f) { targetSpeed = 0f; rate = 9f; }
-                else { targetSpeed = -MaxReverseSpeed; rate = 4.2f; }
+                else { targetSpeed = -reverseSpeed; rate = 4.2f; }
             }
             else { targetSpeed = 0f; rate = 3.2f; }
             Speed = Mathf.MoveTowards(Speed, targetSpeed, rate * dt);
@@ -392,8 +454,13 @@ namespace Vanlife
             float hRL = WorldBuilder.HeightAt(rl.x, rl.z), hRR = WorldBuilder.HeightAt(rr.x, rr.z);
             float lowest = Mathf.Min(Mathf.Min(hFL, hFR), Mathf.Min(hRL, hRR));
 
-            // Deep water, buildings, furniture, trees and big rocks stop the vehicle.
+            // Deep water, buildings, furniture, trees and big rocks stop the vehicle. A fast vehicle smashes
+            // trees, rocks, fences, crates and barrels to pieces and drives on, slower and damaged.
+            float speedAbs = Mathf.Abs(Speed);
+            Vector3 impactPoint = next + forward * (Mathf.Sign(Speed) * HalfLength) + Vector3.up * 0.8f;
             bool blocked = lowest < WorldBuilder.WaterLevel - 0.3f;
+            string blockerName = "deep water";
+            bool smashed = false; string smashedName = "";
             if (blocked) LastBlocker = "deep water";
             if (!blocked)
             {
@@ -403,16 +470,50 @@ namespace Vanlife
                 {
                     var c = hits[i];
                     if (c == null || c.transform.IsChildOf(transform)) continue;
+                    var node = c.GetComponentInParent<ResourceNode>();
+                    var breakable = c.GetComponentInParent<Destructible>();
+                    if (node != null && (node.Kind == ResourceKind.Plant || node.Kind == ResourceKind.Berry)) continue;   // soft plants never stop a vehicle
                     if (c.gameObject.layer == Layers.Interact)
                     {
-                        // Fiber plants, berry bushes and loot boxes do not stop a vehicle; trees and rock formations do.
-                        var node = c.GetComponentInParent<ResourceNode>();
-                        if (node == null || (node.Kind != ResourceKind.Wood && node.Kind != ResourceKind.Stone)) continue;
+                        // Loot boxes and water do not stop a vehicle; trees, rock formations and breakable props do.
+                        if (breakable == null && (node == null || (node.Kind != ResourceKind.Wood && node.Kind != ResourceKind.Stone))) continue;
+                        // A tree, a rock or a breakable prop is smashed by a fast vehicle.
+                        if (speedAbs >= RamSpeed)
+                        {
+                            string targetName = node != null ? node.DisplayName : breakable!.DisplayName;
+                            if (node != null) node.TakeDamage(speedAbs * 2.2f, transform.position, true);
+                            else breakable!.TakeDamage(speedAbs * 26f, transform.position, true);
+                            bool gone = (node != null && node.Remaining <= 0.001f) || (breakable != null && breakable.Broken);
+                            if (gone) { smashed = true; smashedName = targetName; continue; }
+                        }
                     }
-                    blocked = true; LastBlocker = c.name + " (layer " + c.gameObject.layer + ") at " + c.transform.position.ToString("0.0"); break;
+                    blocked = true;
+                    var bp = c.GetComponentInParent<BuildingPiece>();
+                    var po = c.GetComponentInParent<PlacedObject>();
+                    var vh = c.GetComponentInParent<VehicleHome>();
+                    blockerName = node != null ? node.DisplayName : breakable != null ? breakable.DisplayName
+                        : bp != null ? bp.Def.Name : po != null ? po.Def.Name : vh != null ? vh.Def.Name : "obstacle";
+                    LastBlocker = c.name + " (layer " + c.gameObject.layer + ") at " + c.transform.position.ToString("0.0");
+                    break;
                 }
             }
-            if (blocked) { BlockedFrames++; Speed = 0f; DriveYaw = newYaw; ApplyWheelPose(); return; }
+            if (blocked)
+            {
+                BlockedFrames++;
+                if (speedAbs >= CrashSpeed)
+                {
+                    // The vehicle slams into the obstacle: the hull and the driver take the hit.
+                    Crash(speedAbs, blockerName, true, impactPoint);
+                    crashCooldown = 0.5f;
+                }
+                Speed = 0f; DriveYaw = newYaw; ApplyWheelPose(); return;
+            }
+            if (smashed)
+            {
+                // Smashed through a tree, rock or breakable prop: the vehicle slows and takes light damage.
+                Speed *= 0.55f;
+                Crash(speedAbs * 0.6f, smashedName, false, impactPoint);
+            }
 
             DriveYaw = Mathf.Repeat(newYaw, 360f);
             float targetY = (hFL + hFR + hRL + hRR) * 0.25f;
@@ -427,6 +528,8 @@ namespace Vanlife
 
             wheelSpin = Mathf.Repeat(wheelSpin + Speed / Mathf.Max(0.1f, WheelRadius) * Mathf.Rad2Deg * dt, 360f);
             HasBeenDriven = true;
+            // A moving vehicle scares nearby wildlife into running clear of its path.
+            AnimalAI.ScareFromTraffic(new Vector3(next.x, pos.y, next.z), 13f, Mathf.Abs(Speed));
             ApplyWheelPose();
         }
 
@@ -566,6 +669,29 @@ namespace Vanlife
                     break;
             }
             ApplyRemaining(Remaining);
+        }
+
+        /// <summary>
+        /// Hurts the node with a vehicle, a bullet or a melee hit. Wood, stone, plants and berries break
+        /// apart at zero: the collider goes away, debris flies out and the node stays empty.
+        /// </summary>
+        public bool TakeDamage(float amount, Vector3 from, bool byVehicle = false)
+        {
+            if (Remaining <= 0.001f) return false;
+            if (Kind != ResourceKind.Wood && Kind != ResourceKind.Stone && Kind != ResourceKind.Plant && Kind != ResourceKind.Berry) return false;
+            Remaining = Mathf.Max(0f, Remaining - Mathf.Max(0.1f, amount));
+            bool broke = Remaining <= 0.001f;
+            ApplyRemaining(Remaining);
+            if (broke)
+            {
+                foreach (var c in GetComponentsInChildren<Collider>(true)) if (c != null) c.enabled = false;
+                AssetLibrary.EnsureReady();
+                Vector3 at = transform.position + Vector3.up * (Kind == ResourceKind.Wood ? 1.4f : Kind == ResourceKind.Stone ? 0.5f : 0.3f);
+                Material mat = Kind == ResourceKind.Wood ? AssetLibrary.WoodTrim : Kind == ResourceKind.Stone ? AssetLibrary.Rock : Kind == ResourceKind.Berry ? AssetLibrary.FoliageBerry : AssetLibrary.Foliage[0];
+                DebrisFx.Burst(at, mat, Kind == ResourceKind.Wood ? 16 : 10, Kind == ResourceKind.Wood ? 0.14f : 0.2f, 2.6f);
+                GameManager.I?.Notify($"{DisplayName} broke apart.", 3f);
+            }
+            return broke;
         }
 
         void AddLoot(InventorySystem inv, List<string> parts, ItemId item, int amount)
@@ -783,6 +909,130 @@ namespace Vanlife
             var list = new List<InvSlot>();
             foreach (var s in Storage) if (s.count > 0) list.Add(s);
             return list;
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Destructible environment: debris effects, breakable props and wind sway
+    // ---------------------------------------------------------------------------------------------
+    /// <summary>Small physics debris: splinters, stone chips, glass shards and leaves that fly out and fade away.</summary>
+    public static class DebrisFx
+    {
+        /// <summary>Total number of debris pieces thrown out so far (used by the self test).</summary>
+        public static int Spawned;
+        static Transform? root;
+
+        public static void Burst(Vector3 pos, Material mat, int count, float size, float force = 2.5f)
+        {
+            if (mat == null) return;
+            if (root == null) { var go = new GameObject("Debris"); root = go.transform; }
+            for (int i = 0; i < count; i++)
+            {
+                var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                var col = cube.GetComponent<Collider>(); if (col != null) Object.Destroy(col);
+                cube.name = "DebrisPiece";
+                cube.transform.SetParent(root, false);
+                cube.transform.position = pos + Random.insideUnitSphere * 0.18f;
+                cube.transform.rotation = Random.rotation;
+                cube.transform.localScale = new Vector3(size * Random.Range(0.5f, 1.4f), size * Random.Range(0.25f, 0.8f), size * Random.Range(0.5f, 1.6f));
+                var r = cube.GetComponent<MeshRenderer>(); r.sharedMaterial = mat; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                var rb = cube.AddComponent<Rigidbody>();
+                rb.mass = 0.15f;
+                Vector3 dir = Random.onUnitSphere; dir.y = Mathf.Abs(dir.y) * 0.9f + 0.35f;
+                rb.linearVelocity = dir.normalized * force * Random.Range(0.6f, 1.3f);
+                rb.angularVelocity = Random.insideUnitSphere * 9f;
+                Object.Destroy(cube, Random.Range(3.5f, 5.5f));
+                Spawned++;
+            }
+        }
+    }
+
+    /// <summary>Breakable world prop: fences, crates, barrels and logs. A vehicle smash, a bullet or a melee hit breaks it.</summary>
+    public class Destructible : MonoBehaviour
+    {
+        public string Id = "";
+        public string DisplayName = "Crate";
+        public float Health = 20f, MaxHealth = 20f;
+        public bool Broken;
+        public bool Saveable = true;
+        public bool StoneDebris;
+        public bool MetalDebris;
+        public int WoodReward, ScrapReward;
+        float shake;
+        Quaternion restRot = Quaternion.identity;
+
+        void Start() { restRot = transform.localRotation; }
+
+        /// <summary>Hurts the prop. Returns true when this hit breaks it.</summary>
+        public bool TakeDamage(float amount, Vector3 from, bool byVehicle = false)
+        {
+            if (Broken) return false;
+            Health -= Mathf.Max(0.1f, amount);
+            shake = 1f;
+            if (Health > 0f) return false;
+            Break();
+            return true;
+        }
+
+        void Break()
+        {
+            Broken = true; Health = 0f; shake = 0f;
+            Vector3 at = transform.position + Vector3.up * 0.5f;
+            SetActiveVisuals(false);
+            AssetLibrary.EnsureReady();
+            DebrisFx.Burst(at, StoneDebris ? AssetLibrary.Rock : MetalDebris ? AssetLibrary.MetalDark : AssetLibrary.WoodTrim, 12, 0.13f, 2.8f);
+            if (ScrapReward > 0 && !MetalDebris) DebrisFx.Burst(at, AssetLibrary.MetalDark, 3, 0.09f, 2.2f);
+            var gm = GameManager.I;
+            if (gm == null || gm.Inventory == null) return;
+            var parts = new List<string>();
+            if (WoodReward > 0) { int a = gm.Inventory.Add(ItemId.Wood, WoodReward); if (a > 0) parts.Add("Wood x" + a); }
+            if (ScrapReward > 0) { int a = gm.Inventory.Add(ItemId.Scrap, ScrapReward); if (a > 0) parts.Add("Scrap x" + a); }
+            gm.Notify("Broke the " + DisplayName + " apart." + (parts.Count > 0 ? " +" + string.Join(" +", parts) : ""), 3f);
+        }
+
+        void SetActiveVisuals(bool on)
+        {
+            foreach (var c in GetComponentsInChildren<Collider>(true)) if (c != null) c.enabled = on;
+            foreach (var r in GetComponentsInChildren<Renderer>(true)) if (r != null) r.enabled = on;
+        }
+
+        /// <summary>Restores the broken state on load: broken props stay gone, intact ones come back.</summary>
+        public void SetBrokenState(bool broken)
+        {
+            if (broken == Broken)
+            {
+                if (broken) { Health = 0f; SetActiveVisuals(false); }
+                return;
+            }
+            Broken = broken;
+            Health = broken ? 0f : MaxHealth;
+            SetActiveVisuals(!broken);
+        }
+
+        void Update()
+        {
+            // A small wobble shows a prop has been hit but is still standing.
+            if (Broken || shake <= 0f) return;
+            shake = Mathf.Max(0f, shake - Time.deltaTime * 4f);
+            transform.localRotation = Quaternion.Euler(Mathf.Sin(Time.time * 46f) * 3.5f * shake, 0f, Mathf.Cos(Time.time * 39f) * 2.5f * shake) * restRot;
+        }
+    }
+
+    /// <summary>Gently rocks grass, reeds, flowers and tree tops in the wind, with slow gusts.</summary>
+    public class WindSway : MonoBehaviour
+    {
+        public float Amp = 3f;
+        public float Freq = 1.4f;
+        Quaternion rest;
+        float phase;
+
+        void Start() { rest = transform.localRotation; phase = transform.position.x * 0.37f + transform.position.z * 0.61f; }
+
+        void Update()
+        {
+            float t = Time.time * Freq + phase;
+            float wind = 0.65f + 0.35f * Mathf.Sin(Time.time * 0.23f + phase * 0.1f);
+            transform.localRotation = rest * Quaternion.Euler(Mathf.Sin(t) * Amp * wind, 0f, Mathf.Sin(t * 0.83f + 1.3f) * Amp * 0.7f * wind);
         }
     }
 }

@@ -466,6 +466,7 @@ namespace Vanlife
         {
             if (vh == null || Driving != null || IsDead) return false;
             if (!vh.Restored) { game.Notify($"The {vh.Def.Name} is abandoned. Restore it first."); return false; }
+            if (vh.Wrecked) { game.Notify($"The {vh.Def.Name} is wrecked. Aim at it and press [Q] to repair it with Scrap.", 4f); return false; }
             if (game.Build != null && game.Build.IsBusy) return false;
             Driving = vh; vh.BeginDriving();
             CC.enabled = false; verticalVel = 0f; IsSwimming = false;
@@ -500,9 +501,10 @@ namespace Vanlife
             transform.position = new Vector3(vp.x, vp.y + 1f, vp.z);
             Yaw = vh.DriveYaw; Pitch = 0f;
             transform.rotation = Quaternion.Euler(0f, Yaw, 0f);
-            // Chase camera behind and above the vehicle
-            CamPivot.localPosition = new Vector3(0f, 3.7f, -8.4f);
-            CamPivot.localRotation = Quaternion.Euler(13f, 0f, 0f);
+            // Chase camera behind and above the vehicle. A recent crash shakes the view.
+            float shake = vh.CrashShake;
+            CamPivot.localPosition = new Vector3(Mathf.Sin(Time.time * 53f) * shake * 0.16f, 3.7f + Mathf.Sin(Time.time * 61f) * shake * 0.22f, -8.4f);
+            CamPivot.localRotation = Quaternion.Euler(13f + Mathf.Sin(Time.time * 47f) * shake * 4.5f, Mathf.Cos(Time.time * 39f) * shake * 4f, Mathf.Sin(Time.time * 43f) * shake * 5f);
             HideWeaponViews();
             // The bottom-left control panel switches to the driving keys while driving.
             TargetHint = "";
@@ -609,10 +611,14 @@ namespace Vanlife
                     }
                     else
                     {
-                        PromptText = $"[E] Drive {vh.Def.Name}" + (vh.Restorable && !vh.HasAllUpgrades ? "     [U] Upgrades" : "");
-                        TargetHint = vh.Restorable
+                        if (vh.Wrecked)
+                            PromptText = $"[Q] Repair {vh.Def.Name} (Scrap x{VehicleHome.ScrapForRepair(vh.Condition)})     [U] Upgrades";
+                        else
+                            PromptText = $"[E] Drive {vh.Def.Name}" + (vh.Restorable && !vh.HasAllUpgrades ? "     [U] Upgrades" : "");
+                        TargetHint = (vh.Restorable
                             ? vh.Def.Name + " — restored. [U] opens upgrades. W/S drive, A/D steer, Space brake."
-                            : vh.Def.Name + " — W/S drive, A/D steer, Space brake. Walk in at the rear to place furniture.";
+                            : vh.Def.Name + " — W/S drive, A/D steer, Space brake. Walk in at the rear to place furniture.")
+                            + (vh.Condition < 99.5f ? "  Condition " + Mathf.RoundToInt(vh.Condition) + "%" + (vh.Wrecked ? " (wrecked)" : "") + " — [Q] repair with Scrap." : "");
                     }
                 }
                 var npc = hit.collider.GetComponentInParent<NpcController>();
@@ -647,6 +653,13 @@ namespace Vanlife
                 aimedDoor.ToggleLock();
                 interactCooldown = 0.3f;
                 return;
+            }
+            if (Input.GetKeyDown(KeyCode.Q) && interactCooldown <= 0f && targetVehicle != null && targetVehicle.Condition < 99.5f && targetInteractable == null)
+            {
+                // Repair a damaged or wrecked vehicle with Scrap.
+                targetVehicle.Repair(Inventory, out string repairMsg);
+                game.Notify(repairMsg, 3.5f);
+                interactCooldown = 0.35f;
             }
             if (Input.GetKeyDown(KeyCode.E) && interactCooldown <= 0f && targetVehicle != null && targetInteractable == null)
             {
@@ -746,6 +759,12 @@ namespace Vanlife
                     if (npc != null) { npc.TakeHit(wd.Damage, this); break; }
                     var animal = hit.collider.GetComponentInParent<AnimalAI>();
                     if (animal != null) { animal.DamageFrom(wd.Damage, transform.position); break; }
+                    // Bullets break fences, crates, barrels and chop at trees and rocks.
+                    var breakable = hit.collider.GetComponentInParent<Destructible>();
+                    if (breakable != null) { breakable.TakeDamage(wd.Damage, transform.position); break; }
+                    var hitNode = hit.collider.GetComponentInParent<ResourceNode>();
+                    if (hitNode != null && (hitNode.Kind == ResourceKind.Wood || hitNode.Kind == ResourceKind.Stone || hitNode.Kind == ResourceKind.Plant || hitNode.Kind == ResourceKind.Berry))
+                    { hitNode.TakeDamage(wd.Damage * 0.5f, transform.position); break; }
                     // A wall, a vehicle, the ground or a carcass stops the bullet.
                     break;
                 }
@@ -768,6 +787,8 @@ namespace Vanlife
                 if (npc != null) { npc.TakeHit(wd.Damage, this); return; }
                 var animal = hit.collider.GetComponentInParent<AnimalAI>();
                 if (animal != null) { animal.DamageFrom(wd.Damage, transform.position); return; }
+                var breakable = hit.collider.GetComponentInParent<Destructible>();
+                if (breakable != null) { breakable.TakeDamage(wd.Damage, transform.position); return; }
                 var node = hit.collider.GetComponentInParent<ResourceNode>();
                 if (node != null)
                 {
