@@ -137,6 +137,33 @@ namespace Vanlife
             return bc;
         }
 
+        /// <summary>Prefab path of the realistic conifer from the free Asset Store pack "Conifers [BOTD]".</summary>
+        public const string ConiferResource = "AssetStore/Forst/Conifers [BOTD]/Render Pipeline Support/URP/Prefabs/PF Conifer Tall BOTD URP";
+
+        /// <summary>Instantiates the free Asset Store conifer, scaled to targetHeight metres in the parent's local space with its base at local y = 0. It keeps the pack's own URP materials and LODs. Returns false when the prefab is missing.</summary>
+        public static bool Conifer(Transform parent, float targetHeight)
+        {
+            var src = Resources.Load<GameObject>(ConiferResource);
+            if (src == null)
+            {
+                Debug.LogWarning("[Vanlife] Missing Asset Store conifer: " + ConiferResource);
+                return false;
+            }
+            var inst = Object.Instantiate(src, parent);
+            inst.name = "Conifer_BOTD";
+            inst.transform.localPosition = Vector3.zero;
+            inst.transform.localRotation = Quaternion.identity;
+            foreach (var c in inst.GetComponentsInChildren<Collider>(true)) { c.enabled = false; Object.Destroy(c); }
+            var rs = inst.GetComponentsInChildren<Renderer>(true);
+            if (rs.Length == 0) { Object.Destroy(inst); return false; }
+            Bounds b = GetLocalBounds(parent, rs);
+            if (b.size.y < 0.01f) { Object.Destroy(inst); return false; }
+            inst.transform.localScale = Vector3.one * (targetHeight / b.size.y);
+            b = GetLocalBounds(parent, rs);
+            inst.transform.localPosition = new Vector3(-b.center.x, -b.min.y, -b.center.z);
+            return true;
+        }
+
         static Bounds GetLocalBounds(Transform space, Renderer[] rends)
         {
             bool has = false; Bounds b = new Bounds();

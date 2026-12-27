@@ -142,6 +142,18 @@ namespace Vanlife
             Check(gm.Started, "game started");
             Check(gm.Player != null && gm.Player.Cam != null, "player and camera exist");
             Check(gm.World.Nodes.FindAll(n => n != null && n.Kind == ResourceKind.Wood).Count >= 50, "world has 50+ trees");
+            int coniferTrees = 0, coniferLeaves = 0;
+            foreach (var node in gm.World.Nodes)
+            {
+                if (node == null || node.Kind != ResourceKind.Wood) continue;
+                Transform ct = node.transform.Find("FullTree/Conifer_BOTD");
+                if (ct == null) continue;
+                coniferTrees++;
+                foreach (var cr in ct.GetComponentsInChildren<Renderer>(true))
+                    foreach (var cm in cr.sharedMaterials)
+                        if (cm != null && cm.name == "M Conifer Leaves URP" && cm.shader != null) coniferLeaves++;
+            }
+            Check(coniferTrees >= 50 && coniferLeaves >= coniferTrees, "forest trees use the free Asset Store conifer model and its URP leaf material: " + coniferTrees + " trees, " + coniferLeaves + " leaf materials");
             Check(gm.World.Nodes.FindAll(n => n != null && n.Kind == ResourceKind.Stone).Count >= 8, "world has rock resource nodes");
             Check(gm.World.Nodes.FindAll(n => n != null && n.Kind == ResourceKind.Loot).Count >= 5, "world has loot containers");
             Check(gm.World.Vehicles.Count == 3, "starter camper and two abandoned wrecks exist: " + gm.World.Vehicles.Count);
@@ -300,6 +312,29 @@ namespace Vanlife
             }, "view Asset Store hydrant");
             yield return new WaitForSecondsRealtime(0.5f);
             yield return Shot("22b_hydrant.png");
+
+            // 23: realistic Asset Store conifers in the forest (a tree well away from the camp and the hamlet)
+            Safe(() =>
+            {
+                ResourceNode shotTree = null; float best = 0f;
+                foreach (var n in gm.World.Nodes)
+                {
+                    if (n == null || n.Kind != ResourceKind.Wood || !n.name.StartsWith("Tree_")) continue;
+                    Vector3 p = n.transform.position;
+                    float dCamp = Vector3.Distance(new Vector3(p.x, 0f, p.z), new Vector3(WorldBuilder.CampCenter.x, 0f, WorldBuilder.CampCenter.z));
+                    float dTown = Vector3.Distance(new Vector3(p.x, 0f, p.z), new Vector3(WorldBuilder.TownCenter.x, 0f, WorldBuilder.TownCenter.z));
+                    if (dCamp < 34f || dCamp > 62f || dTown < 34f) continue;
+                    if (dCamp > best) { best = dCamp; shotTree = n; }
+                }
+                if (shotTree == null) return;
+                Vector3 tp = shotTree.transform.position;
+                Vector3 dir = new Vector3(WorldBuilder.CampCenter.x - tp.x, 0f, WorldBuilder.CampCenter.z - tp.z).normalized;
+                Vector3 feet = tp + dir * 11f; feet.y = WorldBuilder.HeightAt(feet.x, feet.z) + 0.2f;
+                Stand(feet, new Vector3(tp.x, feet.y + 5.5f, tp.z));
+                Log("CONIFERSHOT tree=" + tp.ToString("0.0") + " feet=" + feet.ToString("0.0"));
+            }, "view Asset Store conifers");
+            yield return new WaitForSecondsRealtime(0.5f);
+            yield return Shot("23_conifer_forest.png");
 
             // 05/06: furnish the cabin, start the workstation, view the interior
             int failuresBeforeFurnishing = placeFailures.Count;

@@ -248,28 +248,36 @@ namespace Vanlife
             root.transform.position = pos; root.transform.rotation = Quaternion.Euler(0, (float)rng.NextDouble() * 360f, 0); root.layer = Layers.Interact;
 
             var full = new GameObject("FullTree"); full.transform.SetParent(root.transform, false); full.transform.localScale = Vector3.one * scale;
-            VisualFactory.MeshObject(full.transform, "Trunk", MeshFactory.TaperedCylinder(0.44f, 0.22f, 4.9f, 10), new Vector3(0, 2.45f, 0), Vector3.one, AssetLibrary.Bark);
-            for (int b = 0; b < 4; b++)
+            // Free Asset Store pack "Conifers [BOTD]": a realistic conifer with its own URP leaf and bark materials and LODs.
+            // The code-built tree below is the fallback when the pack is missing.
+            bool conifer = VisualFactory.Conifer(full.transform, 10.5f);
+            if (!conifer)
             {
-                float ang = b * 1.57f + index * 0.7f; float tilt = 0.62f + (b % 2) * 0.15f;
-                Vector3 dir = new Vector3(Mathf.Cos(ang) * Mathf.Sin(tilt), Mathf.Cos(tilt), Mathf.Sin(ang) * Mathf.Sin(tilt)).normalized;
-                Vector3 center = new Vector3(0, 3.35f + b * 0.26f, 0) + dir * 0.95f;
-                VisualFactory.MeshObject(full.transform, "Branch", MeshFactory.TaperedCylinder(0.13f, 0.045f, 2.0f, 6), center, Vector3.one, AssetLibrary.Bark, Quaternion.FromToRotation(Vector3.up, dir).eulerAngles);
-            }
-            int clusters = 7;
-            for (int c = 0; c < clusters; c++)
-            {
-                float ang = c * 2.399f + index * 0.37f; float rad = c == 0 ? 0f : 1.05f + (c % 3) * 0.33f;
-                Vector3 p = new Vector3(Mathf.Cos(ang) * rad, 5.45f + (c == 0 ? 0.85f : (c % 3) * 0.38f - 0.25f), Mathf.Sin(ang) * rad);
-                float r = c == 0 ? 1.85f : 1.25f + (c % 3) * 0.19f;
-                var leaf = VisualFactory.MeshObject(full.transform, "Canopy", MeshFactory.NoisySphere(20 + (index + c) % 9, 0.28f, 10, 7), p, new Vector3(r, r * 0.82f, r), AssetLibrary.Foliage[(index + c) % AssetLibrary.Foliage.Length], new Vector3(index * 13f + c * 21f, c * 47f, c * 31f));
+                VisualFactory.MeshObject(full.transform, "Trunk", MeshFactory.TaperedCylinder(0.44f, 0.22f, 4.9f, 10), new Vector3(0, 2.45f, 0), Vector3.one, AssetLibrary.Bark);
+                for (int b = 0; b < 4; b++)
+                {
+                    float ang = b * 1.57f + index * 0.7f; float tilt = 0.62f + (b % 2) * 0.15f;
+                    Vector3 dir = new Vector3(Mathf.Cos(ang) * Mathf.Sin(tilt), Mathf.Cos(tilt), Mathf.Sin(ang) * Mathf.Sin(tilt)).normalized;
+                    Vector3 center = new Vector3(0, 3.35f + b * 0.26f, 0) + dir * 0.95f;
+                    VisualFactory.MeshObject(full.transform, "Branch", MeshFactory.TaperedCylinder(0.13f, 0.045f, 2.0f, 6), center, Vector3.one, AssetLibrary.Bark, Quaternion.FromToRotation(Vector3.up, dir).eulerAngles);
+                }
+                int clusters = 7;
+                for (int c = 0; c < clusters; c++)
+                {
+                    float ang = c * 2.399f + index * 0.37f; float rad = c == 0 ? 0f : 1.05f + (c % 3) * 0.33f;
+                    Vector3 p = new Vector3(Mathf.Cos(ang) * rad, 5.45f + (c == 0 ? 0.85f : (c % 3) * 0.38f - 0.25f), Mathf.Sin(ang) * rad);
+                    float r = c == 0 ? 1.85f : 1.25f + (c % 3) * 0.19f;
+                    var leaf = VisualFactory.MeshObject(full.transform, "Canopy", MeshFactory.NoisySphere(20 + (index + c) % 9, 0.28f, 10, 7), p, new Vector3(r, r * 0.82f, r), AssetLibrary.Foliage[(index + c) % AssetLibrary.Foliage.Length], new Vector3(index * 13f + c * 21f, c * 47f, c * 31f));
+                }
             }
             var stump = new GameObject("Stump"); stump.transform.SetParent(root.transform, false);
             VisualFactory.MeshObject(stump.transform, "StumpMesh", MeshFactory.TaperedCylinder(0.5f, 0.4f, 0.85f, 10), new Vector3(0, 0.425f, 0), Vector3.one, AssetLibrary.Bark);
             VisualFactory.Prim(stump.transform, PrimitiveType.Cylinder, "Cut", new Vector3(0, 0.86f, 0), new Vector3(0.78f, 0.012f, 0.78f), AssetLibrary.WoodFurniture);
             stump.SetActive(false);
 
-            var cap = root.AddComponent<CapsuleCollider>(); cap.radius = Mathf.Max(0.3f, 0.4f * scale); cap.height = 4.2f * scale; cap.center = new Vector3(0, 2.1f * scale, 0);
+            var cap = root.AddComponent<CapsuleCollider>(); cap.radius = Mathf.Max(0.3f, 0.4f * scale);
+            float capH = (conifer ? 8.0f : 4.2f) * scale;
+            cap.height = capH; cap.center = new Vector3(0, capH * 0.5f, 0);
             var node = root.AddComponent<ResourceNode>(); node.FullVisual = full; node.StumpVisual = stump;
             node.Initialize("tree_" + index, ResourceKind.Wood, 8 + rng.Next(0, 5), "Tree", true);
             Nodes.Add(node);

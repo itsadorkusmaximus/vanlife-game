@@ -120,7 +120,7 @@ namespace Vanlife.EditorTools
         void OnPreprocessTexture()
         {
             string path = assetPath.Replace('\\', '/');
-            if (path.Contains("/Resources/AssetStore/"))
+            if (path.Contains("/Resources/AssetStore/") && !path.Contains("/Forst/"))
             {
                 // Asset Store models: albedo PNGs stay colour textures, "normal" PNGs are normal maps.
                 var storeImporter = (TextureImporter)assetImporter;

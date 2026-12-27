@@ -52,11 +52,13 @@ These models come from free Unity Asset Store packs. They were downloaded into t
 |---|---|---|---|---|
 | `House01` | Building (brick market house) | Free House 01 - PBR | Unrealistic Arts | https://assetstore.unity.com/packages/slug/181353 |
 | `Hydrant` | hydrant_001 (LOD 0) | vrbn Studios Free Buildings URP Bundle 001 | vrbn studios | https://assetstore.unity.com/packages/slug/264015 |
+| `Forst/` | PF Conifer Tall BOTD URP (LOD 0, LOD 1, billboard), bark and leaf meshes, URP leaf and bark materials, CTI URP shaders | Conifers [BOTD] | forst | https://assetstore.unity.com/packages/slug/142076 |
 
 Notes:
 
 - Only the used model files and their albedo and normal PNGs are kept. The game gives them a URP Lit material at runtime (`AssetLibrary.GetAssetStoreMaterial`) and places them with `VisualFactory.AS`.
 - The LOD 1 and LOD 2 meshes, prefabs, shaders and extra maps of the vrbn studio pack were removed after the import.
+- For the conifer pack, the PDF manual, PSD source, other conifer species (bare, medium, small), stump textures and unused billboard textures were removed. The forest trees load the Tall URP prefab through `Resources.Load` (`VisualFactory.Conifer`) and keep the pack's own CTI URP leaf, bark and billboard materials and LOD group. `Assets/Editor/VanlifeProjectSetup.cs` leaves the texture import settings of `Resources/AssetStore/Forst/` unchanged.
 
 ## Original project work
 
