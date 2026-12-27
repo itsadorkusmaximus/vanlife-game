@@ -35,7 +35,11 @@ namespace Vanlife
         }
     }
 
-    /// <summary>All game UI: start screen, HUD, build catalog, backpack + crafting, storage, pause menu and settings.</summary>
+    /// <summary>
+    /// All game UI: start screen, HUD, and the tablet. In the world the tablet (Tab, B, storage, villager,
+    /// restore) holds every app: backpack, crafting, build, storage, villager and restore. The pause menu
+    /// is the tablet home screen and shares its Settings and Controls apps with the title screen.
+    /// </summary>
     public class GameUI : MonoBehaviour
     {
         GameManager game = null!;
@@ -47,8 +51,9 @@ namespace Vanlife
         PlacedObject? activeStorage;
         VehicleHome? restoreVehicle;
         NpcController? activeNpc;
-        // Menu pages: 0 = main buttons, 1 = settings, 2 = controls.
+        // Menu pages: 0 = main, 1 = settings, 2 = controls.
         int titlePage, pausePage;
+        int craftFilter;   // crafting app filter: 0 = all, 1 = weapons and ammo, 2 = survival
         string savedNote = ""; float savedNoteUntil;
 
         public bool PauseMenuOpen => paused && game != null && game.Started;
@@ -57,9 +62,12 @@ namespace Vanlife
         bool LocalModalOpen => buildCatalogOpen || invOpen || activeStorage != null || restoreVehicle != null || activeNpc != null;
         public bool RestorePanelOpen => restoreVehicle != null;
         public bool NpcPanelOpen => activeNpc != null;
+        /// <summary>Name of the app shown on the tablet right now, or an empty string.</summary>
+        public string TabletApp => invOpen ? "backpack" : buildCatalogOpen ? "build" : activeStorage != null ? "storage" : activeNpc != null ? "villager" : restoreVehicle != null ? "restore" : "";
 
         // virtual canvas is 1920 x 1080, scaled to screen height
         float vw = 1920f; const float VH = 1080f;
+        const float TabletW = 1420f, TabletH = 880f, Bez = 26f;
 
         static readonly Color Text = new Color(0.93f, 0.95f, 0.94f);
         static readonly Color Muted = new Color(0.65f, 0.71f, 0.74f);
@@ -69,6 +77,9 @@ namespace Vanlife
 
         GUIStyle panel = null!, panelSoft = null!, button = null!, buttonCenter = null!, buttonAccent = null!, tab = null!, tabActive = null!, itemBtn = null!, recipeBtn = null!;
         GUIStyle label = null!, small = null!, tiny = null!, h1 = null!, h1Build = null!, h2 = null!, h3 = null!, center = null!, title = null!, subtitle = null!, big = null!, hotbarName = null!, hotKey = null!, overlay = null!;
+        // tablet shell and app styles
+        GUIStyle tabletShadow = null!, tabletBody = null!, tabletScreen = null!, boxRound = null!, tileBtn = null!, tilePrimary = null!, tileDisabled = null!;
+        GUIStyle pill = null!, pillActive = null!, appBtn = null!, appBtnAccent = null!, chip = null!, chipActive = null!;
         Texture2D whiteTex = null!;
         bool stylesReady;
 
@@ -106,10 +117,24 @@ namespace Vanlife
             buildCatalogOpen = false; invOpen = false; activeStorage = null; restoreVehicle = null;
         }
 
+        /// <summary>Opens one tablet app: "backpack", "build", "storage", "villager" or "restore".</summary>
+        public void OpenTabletApp(string app)
+        {
+            if (game.Build != null && game.Build.IsBusy && app != "build") game.Build.CancelPlacement(true);
+            bool keepStorage = app == "storage" && activeStorage != null;
+            bool keepNpc = app == "villager" && activeNpc != null;
+            bool keepRestore = app == "restore" && restoreVehicle != null;
+            buildCatalogOpen = app == "build";
+            invOpen = app == "backpack";
+            if (!keepStorage) activeStorage = null;
+            if (!keepNpc) activeNpc = null;
+            if (!keepRestore) restoreVehicle = null;
+        }
+
         public void OnGameStarted()
         {
             buildCatalogOpen = false; invOpen = false; paused = false; activeStorage = null; restoreVehicle = null; activeNpc = null;
-            titlePage = 0; pausePage = 0; savedNote = "";
+            titlePage = 0; pausePage = 0; savedNote = ""; craftFilter = 0;
             UpdateCursor();
         }
 
@@ -151,10 +176,9 @@ namespace Vanlife
 
             if (Input.GetKeyDown(KeyCode.Escape))
             {
-                // Esc: leave placement, close a panel, step back a menu page, resume, or open the pause menu.
+                // Esc: leave placement, close the tablet, step back a menu page, resume, or open the pause tablet.
                 if (game.Build != null && game.Build.IsBusy) { game.Build.CancelPlacement(true); }
                 else if (LocalModalOpen) CloseAnyOpenPanel();
-                else if (!game.Started) { if (titlePage != 0) titlePage = 0; }
                 else if (paused) { if (pausePage != 0) pausePage = 0; else paused = false; }
                 else paused = true;
                 UpdateCursor(); return;
@@ -164,15 +188,15 @@ namespace Vanlife
 
             if (Input.GetKeyDown(KeyCode.B))
             {
-                if (game.Build != null && game.Build.IsBusy) { game.Build.CancelPlacement(true); buildCatalogOpen = true; invOpen = false; activeStorage = null; restoreVehicle = null; activeNpc = null; }
-                else if (buildCatalogOpen) buildCatalogOpen = false;
-                else { buildCatalogOpen = true; invOpen = false; activeStorage = null; restoreVehicle = null; activeNpc = null; }
+                if (game.Build != null && game.Build.IsBusy) game.Build.CancelPlacement(true);
+                if (buildCatalogOpen) buildCatalogOpen = false;
+                else OpenTabletApp("build");
             }
             if (Input.GetKeyDown(KeyCode.Tab) || Input.GetKeyDown(KeyCode.I))
             {
                 if (game.Build != null && game.Build.IsBusy) game.Build.CancelPlacement(true);
                 if (invOpen) invOpen = false;
-                else { invOpen = true; buildCatalogOpen = false; activeStorage = null; restoreVehicle = null; activeNpc = null; }
+                else OpenTabletApp("backpack");
             }
             UpdateCursor();
         }
@@ -203,10 +227,53 @@ namespace Vanlife
             for (int y = 0; y < s; y++) for (int x = 0; x < s; x++)
             {
                 bool border = x < 2 || y < 2 || x >= s - 2 || y >= s - 2;
-                bool topLight = border && (x == 1 || y == 1) && x > 0 && y > 0 && x < s - 1 && y < s - 1;
                 t.SetPixel(x, y, border ? line : fill);
             }
             t.Apply(); return t;
+        }
+
+        /// <summary>A round-cornered rectangle texture for the tablet, its tiles and its pill buttons.</summary>
+        static Texture2D MakeRoundTex(Color fill, Color border, float radius, float borderW)
+        {
+            const int s = 44;
+            var t = new Texture2D(s, s, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            var px = new Color[s * s];
+            for (int y = 0; y < s; y++) for (int x = 0; x < s; x++)
+            {
+                float cx = x + 0.5f, cy = y + 0.5f;
+                float qx = Mathf.Max(radius - cx, cx - (s - radius), 0f), qy = Mathf.Max(radius - cy, cy - (s - radius), 0f);
+                float dist = Mathf.Min(Mathf.Min(cx, s - cx), Mathf.Min(cy, s - cy));
+                if (qx > 0f && qy > 0f) dist = radius - Mathf.Sqrt(qx * qx + qy * qy);
+                float a = Mathf.Clamp01(dist + 0.5f);
+                Color c = borderW > 0f && dist < borderW ? Color.Lerp(border, fill, Mathf.Clamp01(dist / borderW)) : fill;
+                c.a *= a;
+                px[y * s + x] = c;
+            }
+            t.SetPixels(px); t.Apply();
+            return t;
+        }
+
+        static GUIStyle MakeRoundStyle(Color fill, Color hover, Color active, int fontSize, TextAnchor anchor, Color textColor, int padX = 12, int padY = 6)
+        {
+            var n = MakeRoundTex(fill, new Color(1f, 1f, 1f, 0.16f), 13f, 2f);
+            var h = MakeRoundTex(hover, new Color(1f, 1f, 1f, 0.45f), 13f, 2f);
+            var a = MakeRoundTex(active, new Color(1f, 1f, 1f, 0.6f), 13f, 2f);
+            var st = new GUIStyle { fontSize = fontSize, alignment = anchor, wordWrap = true, richText = true, fontStyle = FontStyle.Normal, clipping = TextClipping.Clip };
+            st.border = new RectOffset(14, 14, 14, 14);
+            st.padding = new RectOffset(padX, padX, padY, padY); st.margin = new RectOffset(0, 0, 0, 0);
+            st.normal.background = n; st.normal.textColor = textColor;
+            st.hover.background = h; st.hover.textColor = Color.white;
+            st.active.background = a; st.active.textColor = Color.white;
+            st.focused.background = n; st.focused.textColor = textColor;
+            return st;
+        }
+
+        static GUIStyle MakePlainRound(Color fill, Color border, float radius, float borderW)
+        {
+            var st = new GUIStyle();
+            st.border = new RectOffset(16, 16, 16, 16);
+            st.normal.background = MakeRoundTex(fill, border, radius, borderW);
+            return st;
         }
 
         static GUIStyle MakeStyle(int fontSize, Color color, TextAnchor anchor, bool wrap = false, bool bold = false)
@@ -240,7 +307,7 @@ namespace Vanlife
 
             button = new GUIStyle(); StyleButton(button, 21, TextAnchor.MiddleLeft, new Color(0.12f, 0.15f, 0.18f, 0.96f), new Color(0.2f, 0.24f, 0.28f, 0.98f), new Color(0.3f, 0.25f, 0.16f, 1f), Text);
             buttonCenter = new GUIStyle(button); buttonCenter.alignment = TextAnchor.MiddleCenter;
-            buttonAccent = new GUIStyle(button); StyleButton(buttonAccent, 22, TextAnchor.MiddleCenter, new Color(0.66f, 0.41f, 0.14f, 0.98f), new Color(0.82f, 0.52f, 0.2f, 1f), new Color(0.5f, 0.31f, 0.1f, 1f), Color.white);
+            buttonAccent = new GUIStyle(); StyleButton(buttonAccent, 22, TextAnchor.MiddleCenter, new Color(0.66f, 0.41f, 0.14f, 0.98f), new Color(0.82f, 0.52f, 0.2f, 1f), new Color(0.5f, 0.31f, 0.1f, 1f), Color.white);
             tab = new GUIStyle(); StyleButton(tab, 16, TextAnchor.MiddleCenter, new Color(0.1f, 0.125f, 0.15f, 0.96f), new Color(0.18f, 0.22f, 0.26f, 1f), new Color(0.3f, 0.25f, 0.16f, 1f), Muted);
             tab.padding = new RectOffset(6, 6, 4, 4);
             tabActive = new GUIStyle(tab); StyleButton(tabActive, 16, TextAnchor.MiddleCenter, new Color(0.62f, 0.39f, 0.14f, 1f), new Color(0.72f, 0.46f, 0.18f, 1f), new Color(0.5f, 0.3f, 0.1f, 1f), Color.white);
@@ -250,18 +317,33 @@ namespace Vanlife
             recipeBtn = new GUIStyle(itemBtn); StyleButton(recipeBtn, 14, TextAnchor.MiddleLeft, new Color(0.1f, 0.125f, 0.15f, 0.96f), new Color(0.17f, 0.21f, 0.25f, 1f), new Color(0.32f, 0.25f, 0.14f, 1f), Text);
             recipeBtn.padding = new RectOffset(10, 8, 4, 4);
 
+            // Tablet shell and app chrome: rounded, flat and calm.
+            tabletShadow = MakePlainRound(new Color(0f, 0f, 0f, 0.45f), new Color(0f, 0f, 0f, 0f), 22f, 0f);
+            tabletBody = MakePlainRound(new Color(0.075f, 0.085f, 0.1f, 0.99f), new Color(0.42f, 0.47f, 0.52f, 0.9f), 22f, 3f);
+            tabletScreen = MakePlainRound(new Color(0.035f, 0.048f, 0.062f, 0.995f), new Color(0.14f, 0.17f, 0.21f, 1f), 14f, 2f);
+            boxRound = MakePlainRound(new Color(0.07f, 0.085f, 0.105f, 0.9f), new Color(1f, 1f, 1f, 0.1f), 12f, 1.5f);
+            tileBtn = MakeRoundStyle(new Color(0.09f, 0.11f, 0.14f, 0.98f), new Color(0.15f, 0.19f, 0.24f, 1f), new Color(0.22f, 0.27f, 0.33f, 1f), 22, TextAnchor.MiddleLeft, Text, 20, 14);
+            tilePrimary = MakeRoundStyle(new Color(0.62f, 0.39f, 0.14f, 0.98f), new Color(0.78f, 0.5f, 0.19f, 1f), new Color(0.58f, 0.35f, 0.12f, 1f), 22, TextAnchor.MiddleLeft, Color.white, 20, 14);
+            tileDisabled = MakePlainRound(new Color(0.06f, 0.07f, 0.085f, 0.7f), new Color(1f, 1f, 1f, 0.06f), 12f, 1.5f);
+            pill = MakeRoundStyle(new Color(0.085f, 0.105f, 0.135f, 0.96f), new Color(0.16f, 0.2f, 0.25f, 1f), new Color(0.24f, 0.29f, 0.35f, 1f), 17, TextAnchor.MiddleCenter, Muted, 10, 4);
+            pillActive = MakeRoundStyle(new Color(0.66f, 0.42f, 0.16f, 0.98f), new Color(0.8f, 0.52f, 0.2f, 1f), new Color(0.6f, 0.37f, 0.13f, 1f), 17, TextAnchor.MiddleCenter, Color.white, 10, 4);
+            appBtn = MakeRoundStyle(new Color(0.1f, 0.13f, 0.16f, 0.98f), new Color(0.18f, 0.23f, 0.29f, 1f), new Color(0.27f, 0.33f, 0.4f, 1f), 16, TextAnchor.MiddleCenter, Text, 10, 4);
+            appBtnAccent = MakeRoundStyle(new Color(0.55f, 0.34f, 0.12f, 0.98f), new Color(0.72f, 0.46f, 0.17f, 1f), new Color(0.5f, 0.3f, 0.1f, 1f), 16, TextAnchor.MiddleCenter, Color.white, 10, 4);
+            chip = MakeRoundStyle(new Color(0.07f, 0.09f, 0.115f, 0.95f), new Color(0.15f, 0.19f, 0.24f, 1f), new Color(0.24f, 0.29f, 0.35f, 1f), 14, TextAnchor.MiddleCenter, Muted, 8, 2);
+            chipActive = MakeRoundStyle(new Color(0.28f, 0.36f, 0.44f, 0.98f), new Color(0.4f, 0.5f, 0.6f, 1f), new Color(0.3f, 0.38f, 0.46f, 1f), 14, TextAnchor.MiddleCenter, Color.white, 8, 2);
+
             label = MakeStyle(20, Text, TextAnchor.MiddleLeft);
             small = MakeStyle(15, Muted, TextAnchor.UpperLeft, true);
             tiny = MakeStyle(13, Muted, TextAnchor.MiddleLeft, true);
             h1 = MakeStyle(44, Accent, TextAnchor.MiddleLeft, false, true);
-            h1Build = MakeStyle(34, Accent, TextAnchor.MiddleLeft, false, true);
+            h1Build = MakeStyle(30, Accent, TextAnchor.MiddleLeft, false, true);
             h2 = MakeStyle(28, Text, TextAnchor.MiddleLeft, false, true);
             h3 = MakeStyle(21, Accent, TextAnchor.MiddleLeft, false, true);
             center = MakeStyle(20, Text, TextAnchor.MiddleCenter, true);
             title = MakeStyle(104, new Color(0.98f, 0.89f, 0.73f), TextAnchor.MiddleLeft, false, true);
             subtitle = MakeStyle(22, Accent, TextAnchor.MiddleLeft, false, true);
             big = MakeStyle(48, Text, TextAnchor.MiddleCenter, false, true);
-            hotbarName = MakeStyle(15, Text, TextAnchor.MiddleCenter, false, true);
+            hotbarName = MakeStyle(14, Text, TextAnchor.MiddleCenter, false, true);
             hotKey = MakeStyle(15, Accent, TextAnchor.MiddleLeft, false, true);
         }
 
@@ -280,12 +362,12 @@ namespace Vanlife
 
             DrawHud();
 
-            if (paused) DrawPauseMenu();
-            else if (buildCatalogOpen) DrawBuildCatalog();
-            else if (invOpen) DrawInventory();
-            else if (activeStorage != null) DrawStorage();
-            else if (restoreVehicle != null) DrawRestorePanel();
-            else if (activeNpc != null) DrawNpcPanel();
+            if (paused) DrawPauseTablet();
+            else if (buildCatalogOpen) DrawTabletShell("Build & Place", 0, DrawBuildApp);
+            else if (invOpen) DrawTabletShell("Backpack & Crafting", 0, DrawInventoryApp);
+            else if (activeStorage != null) DrawTabletShell("Storage", 0, DrawStorageApp);
+            else if (restoreVehicle != null) DrawTabletShell(restoreVehicle.Restored ? "Upgrades" : "Restore Vehicle", 0, DrawRestoreApp);
+            else if (activeNpc != null) DrawTabletShell("Villager", 0, DrawNpcApp);
 
             GUI.matrix = old; GUI.color = oldColor;
         }
@@ -333,7 +415,7 @@ namespace Vanlife
                 "Vehicles: walk-in camper van and RV with compact furniture options",
                 "Restore: rebuild abandoned vans and upgrade them",
                 "Survive: hunger, thirst, warmth, stamina, weather, wildlife and crafting",
-                "Save: json save with F5 / F9, or from the pause menu"
+                "Tablet: your backpack, crafting, build catalog, storage and more in one place"
             };
             for (int i = 0; i < features.Length; i++)
                 GUI.Label(new Rect(80, by + i * 28f, 700, 28), "›  " + features[i], MakeStyleCached(i));
@@ -342,75 +424,13 @@ namespace Vanlife
             DrawPanel(new Rect(vw - 390, VH - 248, 356, 208), panelSoft);
             GUI.Label(new Rect(vw - 366, VH - 230, 310, 28), "FIELD CONTROLS", h3);
             GUI.Label(new Rect(vw - 366, VH - 194, 310, 140),
-                "WASD move  ·  Mouse look\nShift sprint  ·  Space jump\nE interact  ·  F use item  ·  G move item\nL lock or unlock a door  ·  B build\nTab backpack and crafting  ·  Esc pause", small);
+                "WASD move  ·  Mouse look\nShift sprint  ·  Space jump\nE interact  ·  F use item  ·  G move item\nL lock or unlock a door  ·  B build\nTab tablet  ·  Wheel change slot  ·  Esc pause", small);
         }
 
         void DrawTitlePage()
         {
-            Fill(new Rect(0, 0, vw, VH), new Color(0.01f, 0.015f, 0.02f, 0.5f));
-            float w = 880f, h = VH - 220f, x = 40f, y = 110f;
-            DrawPanel(new Rect(x, y, w, h), panel);
-            if (titlePage == 1) DrawSettingsPanel(new Rect(x, y, w, h), true);
-            else DrawControlsPanel(new Rect(x, y, w, h), true);
-        }
-
-        // ---- Shared settings and controls pages (used by the title screen and the pause menu) ----
-        void DrawSettingsPanel(Rect r, bool titleMenu)
-        {
-            GUI.Label(new Rect(r.x + 30, r.y + 20, r.width - 200, 48), "SETTINGS", h1Build);
-            if (GUI.Button(new Rect(r.x + r.width - 170, r.y + 26, 140, 38), "Back [Esc]", buttonCenter)) SetPage(titleMenu, 0);
-            GUI.Label(new Rect(r.x + 32, r.y + 72, r.width - 64, 24), "Changes apply at once and are saved for the next start.", tiny);
-
-            float lx = r.x + 36, lw = r.width - 72, y = r.y + 120;
-            GUI.Label(new Rect(lx, y, lw, 28), $"Mouse sensitivity    {GameSettings.MouseSensitivity:0.00}", label);
-            float s = GUI.HorizontalSlider(new Rect(lx, y + 32, lw, 22), GameSettings.MouseSensitivity, 0.8f, 4.5f);
-            if (Mathf.Abs(s - GameSettings.MouseSensitivity) > 0.0001f) { GameSettings.MouseSensitivity = Mathf.Round(s * 20f) / 20f; GameSettings.Save(); }
-            y += 86;
-            GUI.Label(new Rect(lx, y, lw, 28), $"Field of view    {Mathf.RoundToInt(GameSettings.FieldOfView)}°", label);
-            s = GUI.HorizontalSlider(new Rect(lx, y + 32, lw, 22), GameSettings.FieldOfView, 60f, 95f);
-            if (Mathf.Abs(s - GameSettings.FieldOfView) > 0.0001f) { GameSettings.FieldOfView = Mathf.Round(s); GameSettings.Save(); }
-            y += 86;
-            GUI.Label(new Rect(lx, y, lw, 28), $"Master volume    {Mathf.RoundToInt(GameSettings.Volume * 100f)}%", label);
-            s = GUI.HorizontalSlider(new Rect(lx, y + 32, lw, 22), GameSettings.Volume, 0f, 1f);
-            if (Mathf.Abs(s - GameSettings.Volume) > 0.0001f) { GameSettings.Volume = Mathf.Round(s * 20f) / 20f; AudioListener.volume = GameSettings.Volume; GameSettings.Save(); }
-            y += 90;
-            if (GUI.Button(new Rect(lx, y, lw, 46), "Invert mouse Y:  " + (GameSettings.InvertY ? "ON" : "OFF"), button)) { GameSettings.InvertY = !GameSettings.InvertY; GameSettings.Save(); }
-            y += 58;
-            if (GUI.Button(new Rect(lx, y, 260, 44), "Reset to defaults", button))
-            {
-                GameSettings.ResetToDefaults(); AudioListener.volume = GameSettings.Volume; GameSettings.Save();
-            }
-        }
-
-        void DrawControlsPanel(Rect r, bool titleMenu)
-        {
-            GUI.Label(new Rect(r.x + 30, r.y + 20, r.width - 200, 48), "CONTROLS", h1Build);
-            if (GUI.Button(new Rect(r.x + r.width - 170, r.y + 26, 140, 38), "Back [Esc]", buttonCenter)) SetPage(titleMenu, 0);
-            string[,] left =
-            {
-                { "W A S D", "Walk" }, { "Mouse", "Look around" }, { "Left Shift", "Sprint (uses stamina)" }, { "Space", "Jump. At a wall, vehicle or roof edge: climb up" },
-                { "E", "Interact, doors, vehicles, restore a vehicle, talk to villagers" }, { "F", "Use the selected item (eat, drink, bandage)" },
-                { "G", "Move or rotate the furniture you aim at" }, { "X", "Remove the piece or item you aim at (50% refund)" }, { "L", "Lock or unlock a door you aim at" },
-                { "Left mouse", "Swing the axe, or place the ghost while building" }, { "1 - 6", "Select a hotbar slot" },
-            };
-            string[,] right =
-            {
-                { "B", "Build catalog (open or close)" }, { "Tab or I", "Backpack and crafting" }, { "R / Wheel", "Rotate the ghost (Shift = 15° steps)" },
-                { "Left / Right", "Rotate the ghost" }, { "X", "Remove the aimed piece or item (also while placing)" }, { "Esc / RMB", "Cancel placement or close a panel" },
-                { "U", "Open the restore and upgrade list of the camper or RV you aim at" },
-                { "F5 / F9", "Quick save / quick load" }, { "Esc", "Pause menu" }, { "W S / A D", "While driving: drive or reverse / steer" },
-                { "Space", "While driving: brake" },
-            };
-            float colW = (r.width - 96f) * 0.5f, y0 = r.y + 100f;
-            for (int i = 0; i < left.GetLength(0); i++) DrawControlRow(r.x + 34, y0 + i * 46f, colW, left[i, 0], left[i, 1]);
-            for (int i = 0; i < right.GetLength(0); i++) DrawControlRow(r.x + 62 + colW, y0 + i * 46f, colW, right[i, 0], right[i, 1]);
-        }
-
-        void DrawControlRow(float x, float y, float w, string key, string what)
-        {
-            Fill(new Rect(x, y, 136, 38), new Color(1f, 1f, 1f, 0.08f));
-            GUI.Label(new Rect(x + 4, y, 128, 38), key, MakeStyle(16, Accent, TextAnchor.MiddleCenter, false, true));
-            GUI.Label(new Rect(x + 146, y, w - 146, 44), what, MakeStyle(16, Text, TextAnchor.MiddleLeft, true));
+            if (titlePage == 1) DrawTabletShell("Settings", 2, DrawSettingsBody);
+            else DrawTabletShell("Controls", 2, DrawControlsBody);
         }
 
         bool Hover(Rect r)
@@ -421,13 +441,79 @@ namespace Vanlife
         {
             if (featureStyles == null)
             {
-                featureStyles = new GUIStyle[7];
-                for (int k = 0; k < 7; k++) featureStyles[k] = MakeStyle(17, new Color(0.82f, 0.86f, 0.86f), TextAnchor.MiddleLeft);
+                featureStyles = new GUIStyle[8];
+                for (int k = 0; k < 8; k++) featureStyles[k] = MakeStyle(17, new Color(0.82f, 0.86f, 0.86f), TextAnchor.MiddleLeft);
             }
-            return featureStyles[Mathf.Clamp(i, 0, 6)];
+            return featureStyles[Mathf.Clamp(i, 0, 7)];
         }
 
         void DrawPanel(Rect r, GUIStyle style) => GUI.Box(r, GUIContent.none, style);
+
+        // ------------------------------------------------------------------------------------
+        // Tablet shell: bezel, screen, status bar, app tabs and a content rect for the app
+        // ------------------------------------------------------------------------------------
+        void DrawTabletShell(string appName, int tabMode, System.Action<Rect> body)
+        {
+            Fill(new Rect(0, 0, vw, VH), new Color(0.01f, 0.015f, 0.02f, 0.58f));
+            Rect outer = new Rect((vw - TabletW) * 0.5f, (VH - TabletH) * 0.5f, TabletW, TabletH);
+            DrawPanel(new Rect(outer.x + 8f, outer.y + 14f, outer.width, outer.height), tabletShadow);
+            DrawPanel(outer, tabletBody);
+            // front camera dot in the top bezel
+            Fill(new Rect(outer.center.x - 5f, outer.y + 10f, 10f, 10f), new Color(0.02f, 0.025f, 0.03f));
+            Fill(new Rect(outer.center.x - 2f, outer.y + 13f, 4f, 4f), new Color(0.08f, 0.12f, 0.22f));
+            Rect scr = new Rect(outer.x + Bez, outer.y + Bez, outer.width - Bez * 2f, outer.height - Bez * 2f);
+            DrawPanel(scr, tabletScreen);
+            DrawTabletStatus(new Rect(scr.x + 24f, scr.y + 10f, scr.width - 48f, 32f), appName, tabMode);
+            DrawTabletTabs(new Rect(scr.x + 16f, scr.y + 48f, scr.width - 32f, 48f), tabMode);
+            Fill(new Rect(scr.x + 16f, scr.y + 104f, scr.width - 32f, 1.5f), new Color(1f, 1f, 1f, 0.08f));
+            Rect content = new Rect(scr.x + 24f, scr.y + 116f, scr.width - 48f, scr.height - 130f);
+            body(content);
+        }
+
+        void DrawTabletStatus(Rect r, string appName, int tabMode)
+        {
+            GUI.Label(new Rect(r.x, r.y, 560f, r.height), appName.ToUpperInvariant(), MakeStyle(19, Accent, TextAnchor.MiddleLeft, false, true));
+            string mid = tabMode == 2 || !game.Started ? "VANLIFE TABLET" : $"DAY {game.Day}  ·  {game.FormatTime()}  ·  {game.WeatherName()}";
+            GUI.Label(new Rect(r.x, r.y, r.width, r.height), mid, MakeStyle(16, Muted, TextAnchor.MiddleCenter, false, true));
+            // signal bars and a battery icon on the right
+            float by = r.y + (r.height - 18f) * 0.5f;
+            for (int i = 0; i < 4; i++) Fill(new Rect(r.xMax - 110f + i * 8f, by + 18f - 5f - i * 4f, 5f, 5f + i * 4f), new Color(1f, 1f, 1f, i < 3 ? 0.75f : 0.25f));
+            float bx = r.xMax - 62f;
+            Fill(new Rect(bx, by, 52f, 18f), new Color(1f, 1f, 1f, 0.6f));
+            Fill(new Rect(bx + 2f, by + 2f, 48f, 14f), new Color(0.05f, 0.07f, 0.09f, 1f));
+            Fill(new Rect(bx + 4f, by + 4f, 35f, 10f), Good);
+            Fill(new Rect(bx + 53f, by + 5f, 4f, 8f), new Color(1f, 1f, 1f, 0.6f));
+        }
+
+        void DrawTabletTabs(Rect r, int tabMode)
+        {
+            if (tabMode == 1)
+            {
+                // Pause: tablet home screen with three tabs.
+                string[] names = { "Home", "Settings", "Controls" };
+                for (int i = 0; i < names.Length; i++)
+                    if (GUI.Button(new Rect(r.x + i * 198f, r.y, 190f, r.height), names[i], pausePage == i ? pillActive : pill)) pausePage = i;
+                if (GUI.Button(new Rect(r.xMax - 190f, r.y, 190f, r.height), "Resume  [Esc]", tilePrimary)) { paused = false; UpdateCursor(); }
+                return;
+            }
+            if (tabMode == 2)
+            {
+                if (GUI.Button(new Rect(r.x, r.y, 190f, r.height), "‹ Back  [Esc]", pill)) SetPage(true, 0);
+                string[] names = { "Settings", "Controls" };
+                for (int i = 0; i < 2; i++)
+                    if (GUI.Button(new Rect(r.x + 198f + i * 198f, r.y, 190f, r.height), names[i], titlePage == i + 1 ? pillActive : pill)) SetPage(true, i + 1);
+                return;
+            }
+
+            // In-game apps: switch directly with the tab row.
+            if (GUI.Button(new Rect(r.x, r.y, 176f, r.height), "Backpack", invOpen ? pillActive : pill)) OpenTabletApp("backpack");
+            if (GUI.Button(new Rect(r.x + 184f, r.y, 176f, r.height), "Build", buildCatalogOpen ? pillActive : pill)) OpenTabletApp("build");
+            float tx = r.x + 368f;
+            if (activeStorage != null) { if (GUI.Button(new Rect(tx, r.y, 176f, r.height), "Storage", pillActive)) OpenTabletApp("storage"); tx += 184f; }
+            if (activeNpc != null) { if (GUI.Button(new Rect(tx, r.y, 176f, r.height), activeNpc.DisplayName, pillActive)) OpenTabletApp("villager"); tx += 184f; }
+            if (restoreVehicle != null) { if (GUI.Button(new Rect(tx, r.y, 176f, r.height), "Restore", pillActive)) OpenTabletApp("restore"); tx += 184f; }
+            if (GUI.Button(new Rect(r.xMax - 176f, r.y, 176f, r.height), "Close  [Esc]", pill)) { CloseAnyOpenPanel(); UpdateCursor(); }
+        }
 
         // ------------------------------------------------------------------------------------
         // HUD
@@ -454,16 +540,15 @@ namespace Vanlife
             DrawBar(42, 258, "ENERGY", p.Energy, new Color(0.93f, 0.8f, 0.3f));
             DrawBar(42, 288, "WARMTH", p.Warmth, new Color(0.92f, 0.46f, 0.35f));
 
-            // quick controls, bottom-left
-            DrawPanel(new Rect(24, VH - 150, 640, 126), panelSoft);
-            GUI.Label(new Rect(42, VH - 138, 610, 22), "WASD move · Shift sprint · Space jump / climb · E interact · F use · G move · L lock door", tiny);
-            GUI.Label(new Rect(42, VH - 114, 610, 22), "B build · Tab/I backpack · X remove · F5 save · F9 load · Esc menu · Settings and Controls are in the pause menu", tiny);
+            // quick controls, bottom-left: three short lines
+            DrawPanel(new Rect(24, VH - 124, 596, 100), panelSoft);
+            GUI.Label(new Rect(40, VH - 114, 564, 22), "WASD move · Shift sprint · Space jump · E interact · F use · G move · L lock", tiny);
+            GUI.Label(new Rect(40, VH - 92, 564, 22), "Tab tablet · B build · Wheel change slot · X remove · F5/F9 save/load · Esc menu", tiny);
             var bld = game.Build;
             string line3 = bld != null && bld.IsBusy
                 ? "Placing: LMB place · R / Wheel / Arrows rotate · Shift = 15° · X demolish · Esc cancel"
-                : p.Driving != null ? "Driving: W/S drive or reverse · A/D steer · Space brake · E exit · Esc menu" : "Aim at the camper or RV and press E to drive it. Aim at its floor to place furniture inside.";
-            GUI.Label(new Rect(42, VH - 90, 610, 22), line3, tiny);
-            GUI.Label(new Rect(42, VH - 66, 610, 22), "The grid, the highlighted cell and the ghost show where the piece lands. Green = can place, red = blocked.", tiny);
+                : p.Driving != null ? "Driving: W/S drive or reverse · A/D steer · Space brake · E exit · Esc menu" : "Aim at a camper, RV, crate, chest, workbench or villager and press E.";
+            GUI.Label(new Rect(40, VH - 70, 564, 22), line3, tiny);
 
             // crosshair
             if (!paused && !LocalModalOpen && !p.IsDead)
@@ -481,7 +566,7 @@ namespace Vanlife
                 // Measure with a non-wrapping style, or long prompts get clipped.
                 Vector2 size = MakeStyle(21, Text, TextAnchor.MiddleCenter).CalcSize(new GUIContent(p.PromptText));
                 float w = Mathf.Clamp(size.x + 90f, 360f, vw - 100f);
-                Rect r = new Rect((vw - w) * 0.5f, VH - 200, w, 46);
+                Rect r = new Rect((vw - w) * 0.5f, VH - 206, w, 46);
                 DrawPanel(r, panelSoft);
                 GUIStyle ps = new GUIStyle(label); ps.alignment = TextAnchor.MiddleCenter; ps.fontSize = 21;
                 GUI.Label(r, p.PromptText, ps);
@@ -507,7 +592,7 @@ namespace Vanlife
                 else if (def.IsStructural) { line2 = $"Cost: {def.CostText()}    ·    Stability {Mathf.RoundToInt(b.GhostStability)}%    ·    Snaps to the grid cell shown in green"; color2 = Good; }
                 else { line2 = $"Cost: {def.CostText()}    ·    Position is free    ·    Snaps to the fine grid shown on the surface"; color2 = Good; }
                 // Sits above the hotbar and its "Selected" line so the cost and reason stay readable.
-                Rect r = new Rect((vw - 1080f) * 0.5f, VH - 264, 1080, 62);
+                Rect r = new Rect((vw - 1080f) * 0.5f, VH - 272, 1080, 62);
                 DrawPanel(r, panel);
                 GUI.Label(new Rect(r.x + 20, r.y + 8, 1040, 24), line1, MakeStyle(17, Text, TextAnchor.MiddleCenter));
                 GUI.Label(new Rect(r.x + 20, r.y + 33, 1040, 22), line2, MakeStyle(16, color2, TextAnchor.MiddleCenter));
@@ -555,22 +640,28 @@ namespace Vanlife
 
         void DrawHotbar(PlayerController p)
         {
-            const int count = InventorySystem.HotbarCount; float slotW = 84f, gap = 8f, total = count * slotW + (count - 1) * gap;
-            float x0 = (vw - total) * 0.5f, y0 = VH - 108f;
+            const int count = InventorySystem.HotbarCount; float slotW = 104f, gap = 8f, total = count * slotW + (count - 1) * gap;
+            float x0 = (vw - total) * 0.5f, y0 = VH - 116f;
             for (int i = 0; i < count; i++)
             {
                 var slot = game.Inventory.Slots[i]; bool sel = i == game.Inventory.SelectedIndex;
-                Rect r = new Rect(x0 + i * (slotW + gap), y0, slotW, 84f);
+                Rect r = new Rect(x0 + i * (slotW + gap), y0, slotW, 90f);
                 DrawPanel(r, sel ? panel : panelSoft);
                 if (sel) Fill(new Rect(r.x + 6, r.y + 3, slotW - 12, 3), Accent);
                 GUI.Label(new Rect(r.x + 9, r.y + 8, 24, 22), (i + 1).ToString(), hotKey);
                 if (slot.count > 0)
                 {
                     var idef = ItemCatalog.Get(slot.item);
+                    bool gun = WeaponCatalog.TryGet(slot.item, out WeaponDef wd) && wd.Gun;
                     Fill(new Rect(r.x + 14, r.y + 36, slotW - 28, 4), idef.UiColor);
                     GUI.Label(new Rect(r.x + 4, r.y + 43, slotW - 8, 20), HotbarName(idef.Name), hotbarName);
-                    GUIStyle cs = MakeStyle(15, Accent, TextAnchor.MiddleCenter, false, true);
-                    GUI.Label(new Rect(r.x + 6, r.y + 61, slotW - 12, 20), "x" + slot.count, cs);
+                    if (gun)
+                    {
+                        // Guns show their loaded ammo count right on the slot, so scrolling through weapons also shows ammo.
+                        string ammo = (wd.Ammo == ItemId.Shells ? "Shells " : "Ammo ") + game.Inventory.Count(wd.Ammo);
+                        GUI.Label(new Rect(r.x + 4, r.y + 63, slotW - 8, 20), ammo, MakeStyle(13, game.Inventory.Count(wd.Ammo) > 0 ? Accent : Bad, TextAnchor.MiddleCenter, false, true));
+                    }
+                    else GUI.Label(new Rect(r.x + 6, r.y + 61, slotW - 12, 20), "x" + slot.count, MakeStyle(15, Accent, TextAnchor.MiddleCenter, false, true));
                 }
                 else GUI.Label(new Rect(r.x + 6, r.y + 42, slotW - 12, 24), "empty", MakeStyle(14, new Color(0.5f, 0.55f, 0.58f), TextAnchor.MiddleCenter));
             }
@@ -581,7 +672,7 @@ namespace Vanlife
                 bool placing = game.Build != null && game.Build.IsBusy;
                 string extra = placing ? "  ·  placing..." : idef.Consumable ? "  ·  [F] Use"
                     : idef.Tool ? (WeaponCatalog.TryGet(selected.item, out WeaponDef held) && held.Gun ? $"  ·  [LMB] Fire  ·  {ItemCatalog.Get(held.Ammo).Name}: {game.Inventory.Count(held.Ammo)}" : "  ·  [LMB] Swing / gather") : "";
-                GUI.Label(new Rect(x0, y0 - 28, total, 24), $"Selected: {idef.Name}{extra}", MakeStyle(17, Text, TextAnchor.MiddleCenter, false, true));
+                GUI.Label(new Rect(x0, y0 - 28, total, 24), $"Selected: {idef.Name}{extra}   ·   Wheel / 1-6: slot", MakeStyle(16, Text, TextAnchor.MiddleCenter, false, true));
             }
         }
 
@@ -591,84 +682,86 @@ namespace Vanlife
             {
                 case "Purified Water": return "CleanWater";
                 case "Cooked Meal": return "Hot Meal";
-                case "Stone Axe": return "Stone Axe";
+                case "Cooked Meat": return "Roast Meat";
+                case "Shotgun Shells": return "Shells";
+                case "Animal Hide": return "Hide";
                 default: return n;
             }
         }
 
         // ------------------------------------------------------------------------------------
-        // Build catalog
+        // Tablet app: Build & Place
         // ------------------------------------------------------------------------------------
-        void DrawBuildCatalog()
+        void DrawBuildApp(Rect c)
         {
-            Fill(new Rect(0, 0, vw, VH), new Color(0.01f, 0.015f, 0.02f, 0.36f));
-            float px = 24f, py = 80f, pw = 560f, ph = VH - 150f;
-            Rect pr = new Rect(px, py, pw, ph); DrawPanel(pr, panel);
-            GUI.Label(new Rect(px + 24, py + 16, pw - 160, 44), "BUILD & PLACE", h1Build);
-            if (GUI.Button(new Rect(px + pw - 148, py + 22, 124, 36), "Close [B]", buttonCenter)) { buildCatalogOpen = false; return; }
-            GUI.Label(new Rect(px + 26, py + 60, pw - 52, 24), "Pick an item, then aim at a surface and click to place it.", tiny);
+            GUI.Label(new Rect(c.x, c.y, 280f, 40f), "BUILD & PLACE", h1Build);
+            GUI.Label(new Rect(c.x + 292f, c.y + 10f, c.width - 292f, 24f), "Pick an item, then aim at a surface and click to place it. Red rows need more materials.", tiny);
 
-            float tx = px + 24, ty = py + 104, tw = (pw - 60f) / 3f, th = 36f;
-            for (int i = 0; i < PlaceableCatalog.CategoryNames.Length; i++)
+            int cats = PlaceableCatalog.CategoryNames.Length;
+            float gap = 8f, tw = (c.width - (cats - 1) * gap) / cats, ty = c.y + 50f, th = 40f;
+            for (int i = 0; i < cats; i++)
             {
-                int col = i % 3, row = i / 3;
-                Rect tr = new Rect(tx + col * (tw + 6f), ty + row * (th + 5f), tw, th);
+                Rect tr = new Rect(c.x + i * (tw + gap), ty, tw, th);
                 var cat = (PlaceCategory)i;
-                if (GUI.Button(tr, PlaceableCatalog.CategoryNames[i], cat == catalogCategory ? tabActive : tab)) catalogCategory = cat;
+                if (GUI.Button(tr, PlaceableCatalog.CategoryNames[i], cat == catalogCategory ? pillActive : pill)) catalogCategory = cat;
             }
 
-            int catRows = (PlaceableCatalog.CategoryNames.Length + 2) / 3;
-            float listY = ty + catRows * (th + 5f) + 8f;
             var items = PlaceableCatalog.InCategory(catalogCategory);
-            // Two columns when a category has many items, so every row keeps a readable size.
-            int cols = items.Count > 8 ? 2 : 1;
+            float listY = ty + th + 12f;
+            float infoH = 62f, listH = c.y + c.height - listY - infoH - 8f;
+            int cols = items.Count > 10 ? 3 : 2;
             int rows = Mathf.CeilToInt(items.Count / (float)cols);
-            float listH = py + ph - listY - 18f;
-            float rowH = Mathf.Clamp(listH / Mathf.Max(1, rows) - 6f, 30f, 58f);
-            float colW = (pw - 48f - (cols - 1) * 8f) / cols;
+            float rowH = Mathf.Clamp(listH / Mathf.Max(1, rows) - 6f, 34f, 62f);
+            float colW = (c.width - (cols - 1) * 8f) / cols;
             string hovered = "";
             for (int i = 0; i < items.Count; i++)
             {
                 var d = items[i];
                 int col = i / rows, row = i % rows;
-                Rect r = new Rect(px + 24 + col * (colW + 8f), listY + row * (rowH + 6f), colW, rowH);
+                Rect r = new Rect(c.x + col * (colW + 8f), listY + row * (rowH + 6f), colW, rowH);
                 bool afford = game.Inventory.CanAfford(d.Costs);
                 Color old = GUI.backgroundColor;
                 if (!afford) GUI.backgroundColor = new Color(0.72f, 0.55f, 0.55f, 1f);
                 var content = new GUIContent(d.Name + "\n" + d.CostText(), d.Description + (afford ? "" : "  (missing materials)"));
-                if (GUI.Button(r, content, itemBtn))
+                if (GUI.Button(r, content, rowH < 46f ? recipeBtn : itemBtn))
                 {
-                    buildCatalogOpen = false;
+                    CloseAnyOpenPanel();
                     game.Build.BeginPlacement(d);
+                    return;
                 }
                 GUI.backgroundColor = old;
                 if (Hover(r)) hovered = d.Description + (afford ? "" : "  (missing materials)");
             }
 
-            Rect info = new Rect(px, py + ph + 10, pw, 62);
+            Rect info = new Rect(c.x, c.y + c.height - infoH, c.width, infoH);
             DrawPanel(info, panelSoft);
-            string hint = hovered != "" ? hovered : "Click an item, then aim at a surface and click to place it. Red rows need more materials.";
-            GUI.Label(new Rect(info.x + 16, info.y + 6, info.width - 32, info.height - 10), hint, tiny);
+            string hint = hovered != "" ? hovered : "Click an item, then aim at a surface and click to place it. Press B to open or close this app.";
+            GUI.Label(new Rect(info.x + 16f, info.y + 8f, info.width - 32f, info.height - 16f), hint, small);
         }
 
         // ------------------------------------------------------------------------------------
-        // Backpack and crafting
+        // Tablet app: Backpack and crafting
         // ------------------------------------------------------------------------------------
-        void DrawInventory()
+        static int RecipeGroup(RecipeDef r)
         {
-            Fill(new Rect(0, 0, vw, VH), new Color(0.01f, 0.015f, 0.02f, 0.4f));
-            float w = 1180f, h = 690f, x = (vw - w) * 0.5f, y = (VH - h) * 0.5f - 10f;
-            DrawPanel(new Rect(x, y, w, h), panel);
-            GUI.Label(new Rect(x + 28, y + 18, 620, 48), "BACKPACK & CRAFTING", h1Build);
-            if (GUI.Button(new Rect(x + w - 162, y + 24, 136, 36), "Close [Tab]", buttonCenter)) { invOpen = false; return; }
+            if (r.Output == ItemId.Ammo || r.Output == ItemId.Shells) return 1;
+            WeaponCatalog.TryGet(r.Output, out WeaponDef wd);
+            if (wd.Reach > 0f) return 1;
+            return 2;
+        }
 
-            // left: slots
-            float gx = x + 28, gy = y + 92, sw = 122f, sh = 60f, sg = 8f;
-            int used = 0; foreach (var sl in game.Inventory.Slots) if (sl.count > 0) used++;
-            GUI.Label(new Rect(gx, y + 66, 520, 24), $"{used} / {InventorySystem.SlotCount} slots used  ·  hotbar = first 6 slots", tiny);
+        void DrawInventoryApp(Rect c)
+        {
+            var inv = game.Inventory;
+            GUI.Label(new Rect(c.x, c.y, 240f, 40f), "BACKPACK", h1Build);
+            int used = 0; foreach (var sl in inv.Slots) if (sl.count > 0) used++;
+            GUI.Label(new Rect(c.x + 214f, c.y + 10f, 360f, 26f), $"{used} / {InventorySystem.SlotCount} slots  ·  hotbar = first 6", tiny);
+
+            // left: 24 slots, 4 x 6
+            float gx = c.x, gy = c.y + 52f, sw = 134f, sh = 66f, sg = 8f;
             for (int i = 0; i < InventorySystem.SlotCount; i++)
             {
-                int col = i % 4, row = i / 4; var s = game.Inventory.Slots[i]; bool sel = i == game.Inventory.SelectedIndex;
+                int col = i % 4, row = i / 4; var s = inv.Slots[i]; bool sel = i == inv.SelectedIndex;
                 Rect r = new Rect(gx + col * (sw + sg), gy + row * (sh + sg), sw, sh);
                 DrawPanel(r, sel ? panel : panelSoft);
                 if (sel) Fill(new Rect(r.x + 6, r.y + 3, sw - 12, 3), Accent);
@@ -677,35 +770,52 @@ namespace Vanlife
                 {
                     var idef = ItemCatalog.Get(s.item);
                     Fill(new Rect(r.x + 10, r.y + 12, 6, sh - 22), idef.UiColor);
-                    GUI.Label(new Rect(r.x + 24, r.y + 7, sw - 30, 24), idef.Name, MakeStyle(16, Text, TextAnchor.MiddleLeft, false, true));
-                    GUI.Label(new Rect(r.x + 24, r.y + 30, sw - 30, 20), "x" + s.count, MakeStyle(14, Accent, TextAnchor.MiddleLeft, false, true));
+                    GUI.Label(new Rect(r.x + 24, r.y + 8, sw - 28, 24), idef.Name, MakeStyle(16, Text, TextAnchor.MiddleLeft, false, true));
+                    string sub = s.count > 1 ? "x" + s.count : "";
+                    if (WeaponCatalog.TryGet(s.item, out WeaponDef wid) && wid.Gun)
+                    {
+                        string ammo = (wid.Ammo == ItemId.Shells ? "Shells " : "Ammo ") + inv.Count(wid.Ammo);
+                        sub = sub.Length > 0 ? sub + "  ·  " + ammo : ammo;
+                    }
+                    GUI.Label(new Rect(r.x + 24, r.y + 36, sw - 28, 22), sub, MakeStyle(13, Accent, TextAnchor.MiddleLeft, false, true));
                 }
-                else GUI.Label(new Rect(r.x, r.y + 16, sw, 24), "empty", MakeStyle(14, new Color(0.42f, 0.47f, 0.5f), TextAnchor.MiddleCenter));
+                else GUI.Label(new Rect(r.x, r.y + 18, sw, 24), "empty", MakeStyle(14, new Color(0.42f, 0.47f, 0.5f), TextAnchor.MiddleCenter));
                 // Click a slot: hotbar slots become selected, backpack slots swap with the selected hotbar slot.
                 if (GUI.Button(r, GUIContent.none, GUIStyle.none)) SlotClicked(i);
             }
 
             // selected item help
-            var selSlot = game.Inventory.Selected; Rect hr = new Rect(gx, gy + 6 * (sh + sg) + 8f, 4 * sw + 3 * sg, 92f);
-            DrawPanel(hr, panelSoft);
+            var selSlot = inv.Selected; Rect hr = new Rect(gx, gy + 6 * (sh + sg) + 10f, 4 * sw + 3 * sg, 104f);
+            DrawPanel(hr, boxRound);
             if (selSlot.count > 0)
             {
-                var idef = ItemCatalog.Get(selSlot.item); string hlp = idef.Description + (idef.Consumable ? "\nPress [F] in the world to use it." : "");
+                var idef = ItemCatalog.Get(selSlot.item); string hlp = idef.Description + (idef.Consumable ? "  Press [F] in the world to use it." : "");
                 GUI.Label(new Rect(hr.x + 16, hr.y + 10, hr.width - 32, 24), idef.Name, h3);
-                GUI.Label(new Rect(hr.x + 16, hr.y + 38, hr.width - 32, 48), hlp, small);
+                GUI.Label(new Rect(hr.x + 16, hr.y + 38, hr.width - 32, 58), hlp, small);
             }
-            else GUI.Label(new Rect(hr.x + 16, hr.y + 28, hr.width - 32, 30), "Click a slot to select it. Click a backpack slot to swap it with the selected hotbar slot (or use keys 1-6).", small);
+            else GUI.Label(new Rect(hr.x + 16, hr.y + 34, hr.width - 32, 30), "Click a slot to select it. Click a backpack slot to swap it with the selected hotbar slot (or scroll the mouse wheel).", small);
 
-            // right: crafting, two compact columns so every recipe fits on the panel
-            float cx = x + 580, cy = y + 96, cw = w - 608;
-            GUI.Label(new Rect(cx, y + 66, cw, 24), "CRAFTING", h3);
-            int perCol = Mathf.CeilToInt(RecipeCatalog.All.Count / 2f);
+            // right: crafting with filter chips
+            float cx = c.x + 590f, cw = c.width - 590f, cy = c.y + 52f;
+            GUI.Label(new Rect(cx, c.y, 240f, 40f), "CRAFTING", h1Build);
+            string[] chips = { "All", "Weapons & Ammo", "Survival" };
+            float[] chipW = { 74f, 176f, 116f };
+            float chx = c.xMax - (chipW[0] + chipW[1] + chipW[2] + 16f);
+            for (int i = 0; i < chips.Length; i++)
+            {
+                Rect cr = new Rect(chx, c.y + 4f, chipW[i], 34f);
+                if (GUI.Button(cr, chips[i], craftFilter == i ? chipActive : chip)) craftFilter = i;
+                chx += chipW[i] + 8f;
+            }
+            var shown = new List<RecipeDef>();
+            foreach (var rc in RecipeCatalog.All) if (craftFilter == 0 || RecipeGroup(rc) == craftFilter) shown.Add(rc);
+            int perCol = Mathf.CeilToInt(shown.Count / 2f);
             float colW = (cw - 8f) * 0.5f;
             string hoveredRecipe = "";
-            for (int i = 0; i < RecipeCatalog.All.Count; i++)
+            for (int i = 0; i < shown.Count; i++)
             {
-                var r = RecipeCatalog.All[i];
-                bool afford = game.Inventory.CanAfford(r.Costs); bool blockAxe = r.Id == "axe" && game.Inventory.Count(ItemId.Axe) > 0;
+                var r = shown[i];
+                bool afford = inv.CanAfford(r.Costs); bool blockAxe = r.Id == "axe" && inv.Count(ItemId.Axe) > 0;
                 Color old = GUI.backgroundColor; if (!afford || blockAxe) GUI.backgroundColor = new Color(0.68f, 0.55f, 0.55f, 1f);
                 int col = i / perCol, row = i % perCol;
                 Rect br = new Rect(cx + col * (colW + 8f), cy + row * 62f, colW, 56f);
@@ -714,10 +824,11 @@ namespace Vanlife
                 GUI.backgroundColor = old;
                 if (Hover(br)) hoveredRecipe = r.Description + (afford ? "" : "  (missing materials)");
             }
-            Rect tip = new Rect(cx, cy + perCol * 62f + 8f, cw, 84f);
-            DrawPanel(tip, panelSoft);
-            string craftHint = hoveredRecipe != "" ? hoveredRecipe : "Hover a recipe to see what it does. Building uses the same materials [B]. Cook meat at a campfire or stove, and fill water bottles at a lake, barrel or water system.";
-            GUI.Label(new Rect(tip.x + 14, tip.y + 9, tip.width - 28, 68), craftHint, tiny);
+            if (shown.Count == 0) GUI.Label(new Rect(cx, cy + 10f, cw, 30f), "No recipes in this filter.", small);
+            Rect tip = new Rect(cx, gy + 6 * (sh + sg) + 10f, cw, 104f);
+            DrawPanel(tip, boxRound);
+            string craftHint = hoveredRecipe != "" ? hoveredRecipe : "Pick a filter to find weapons, ammo or survival items fast. Hover a recipe to read what it does. Building uses the same materials. Cook meat at a campfire or stove, and fill water bottles at a lake, barrel or water system.";
+            GUI.Label(new Rect(tip.x + 14, tip.y + 9, tip.width - 28, 84), craftHint, tiny);
         }
 
         /// <summary>Slot click in the backpack panel: first 6 slots select, the rest swap with the selected slot.</summary>
@@ -750,158 +861,137 @@ namespace Vanlife
         }
 
         // ------------------------------------------------------------------------------------
-        // Storage
+        // Tablet app: Storage
         // ------------------------------------------------------------------------------------
-        void DrawStorage()
+        void DrawStorageApp(Rect c)
         {
-            if (activeStorage == null) return;
-            Fill(new Rect(0, 0, vw, VH), new Color(0.01f, 0.015f, 0.02f, 0.4f));
-            float w = 880f, h = 590f, x = (vw - w) * 0.5f, y = (VH - h) * 0.5f;
-            DrawPanel(new Rect(x, y, w, h), panel);
-            GUI.Label(new Rect(x + 28, y + 18, w - 200, 46), activeStorage.Def.Name.ToUpperInvariant(), h1Build);
-            if (GUI.Button(new Rect(x + w - 156, y + 24, 126, 36), "Close [Esc]", buttonCenter)) { activeStorage = null; return; }
-            GUI.Label(new Rect(x + 30, y + 68, w - 60, 22), "Click [Take 1] to move one item to your backpack. Click [Store 1] to move one item into this container.", tiny);
+            var st = activeStorage; if (st == null) return;
+            GUI.Label(new Rect(c.x, c.y, c.width, 40f), st.Def.Name.ToUpperInvariant(), h1Build);
+            GUI.Label(new Rect(c.x, c.y + 42f, c.width, 24f), "Click [Take 1] to move one item into your backpack. Click [Store 1] to move one item into this container.", tiny);
 
-            float colW = (w - 80f) * 0.5f, listY = y + 130f;
-            float lx = x + 30f, rx = x + 50f + colW;
-            float listH = h - 196f;
+            float colW = (c.width - 24f) * 0.5f, listY = c.y + 100f, listH = c.height - 100f - 74f;
+            int maxRows = Mathf.Max(1, Mathf.FloorToInt((listH - 8f) / 37f));
+            float lx = c.x, rx = c.x + colW + 24f;
 
             // Left: container contents
-            GUI.Label(new Rect(lx, listY - 28f, colW, 22), "IN THIS CONTAINER", h3);
-            DrawPanel(new Rect(lx - 6, listY - 4, colW + 12, listH), panelSoft);
-            var stored = activeStorage.Storage;
+            GUI.Label(new Rect(lx, listY - 28f, colW, 22f), "IN THIS CONTAINER", h3);
+            DrawPanel(new Rect(lx, listY - 4, colW, listH), boxRound);
+            var stored = st.Storage;
             int shown = 0;
-            for (int i = 0; i < stored.Count && shown < PlacedObject.StorageSlots; i++)
+            for (int i = 0; i < stored.Count && shown < maxRows; i++)
             {
                 if (stored[i].count <= 0) continue;
-                Rect r = new Rect(lx + 2, listY + 2 + shown * 31f, colW - 4, 28);
+                Rect r = new Rect(lx + 8, listY + 4 + shown * 37f, colW - 16, 33f);
                 Fill(r, new Color(1f, 1f, 1f, 0.04f));
                 var idef = ItemCatalog.Get(stored[i].item);
-                Fill(new Rect(r.x + 6, r.y + 8, 5, 14), idef.UiColor);
-                GUI.Label(new Rect(r.x + 18, r.y + 2, colW - 128, 24), idef.Name, MakeStyle(17, Text, TextAnchor.MiddleLeft));
-                GUI.Label(new Rect(r.x + colW - 190, r.y + 2, 78, 24), "x" + stored[i].count, MakeStyle(16, Accent, TextAnchor.MiddleRight, false, true));
-                if (GUI.Button(new Rect(r.x + colW - 106, r.y + 2, 96, 24), "Take 1", buttonCenter)) activeStorage.TakeOne(game.Inventory, i);
+                Fill(new Rect(r.x + 8, r.y + 9, 5, 15), idef.UiColor);
+                GUI.Label(new Rect(r.x + 20, r.y + 4, colW - 210, 25), idef.Name, MakeStyle(17, Text, TextAnchor.MiddleLeft));
+                GUI.Label(new Rect(r.x + colW - 290, r.y + 4, 82, 25), "x" + stored[i].count, MakeStyle(16, Accent, TextAnchor.MiddleRight, false, true));
+                if (GUI.Button(new Rect(r.x + colW - 200, r.y + 2, 112, 29), "Take 1", appBtn)) st.TakeOne(game.Inventory, i);
                 shown++;
             }
-            if (shown == 0) GUI.Label(new Rect(lx + 2, listY + 24, colW - 4, 28), "This container is empty.", MakeStyle(17, Muted, TextAnchor.MiddleCenter));
+            if (shown == 0) GUI.Label(new Rect(lx + 8, listY + 26, colW - 16, 28), "This container is empty.", MakeStyle(17, Muted, TextAnchor.MiddleCenter));
 
             // Right: backpack items
-            GUI.Label(new Rect(rx, listY - 28f, colW, 22), "IN YOUR BACKPACK", h3);
-            DrawPanel(new Rect(rx - 6, listY - 4, colW + 12, listH), panelSoft);
+            GUI.Label(new Rect(rx, listY - 28f, colW, 22f), "IN YOUR BACKPACK", h3);
+            DrawPanel(new Rect(rx, listY - 4, colW, listH), boxRound);
             int shownBag = 0;
-            for (int i = 0; i < InventorySystem.SlotCount && shownBag < 12; i++)
+            for (int i = 0; i < InventorySystem.SlotCount && shownBag < maxRows; i++)
             {
                 var s = game.Inventory.Slots[i]; if (s.count <= 0) continue;
-                Rect r = new Rect(rx + 2, listY + 2 + shownBag * 31f, colW - 4, 28);
+                Rect r = new Rect(rx + 8, listY + 4 + shownBag * 37f, colW - 16, 33f);
                 Fill(r, new Color(1f, 1f, 1f, 0.04f));
                 var idef = ItemCatalog.Get(s.item);
-                Fill(new Rect(r.x + 6, r.y + 8, 5, 14), idef.UiColor);
-                GUI.Label(new Rect(r.x + 18, r.y + 2, colW - 128, 24), idef.Name, MakeStyle(17, Text, TextAnchor.MiddleLeft));
-                GUI.Label(new Rect(r.x + colW - 190, r.y + 2, 78, 24), "x" + s.count, MakeStyle(16, Accent, TextAnchor.MiddleRight, false, true));
-                if (GUI.Button(new Rect(r.x + colW - 106, r.y + 2, 96, 24), "Store 1", buttonCenter)) activeStorage.StoreOne(game.Inventory, s.item, 1);
+                Fill(new Rect(r.x + 8, r.y + 9, 5, 15), idef.UiColor);
+                GUI.Label(new Rect(r.x + 20, r.y + 4, colW - 210, 25), idef.Name, MakeStyle(17, Text, TextAnchor.MiddleLeft));
+                GUI.Label(new Rect(r.x + colW - 290, r.y + 4, 82, 25), "x" + s.count, MakeStyle(16, Accent, TextAnchor.MiddleRight, false, true));
+                if (GUI.Button(new Rect(r.x + colW - 200, r.y + 2, 112, 29), "Store 1", appBtn)) st.StoreOne(game.Inventory, s.item, 1);
                 shownBag++;
             }
-            if (shownBag == 0) GUI.Label(new Rect(rx + 2, listY + 24, colW - 4, 28), "Your backpack is empty.", MakeStyle(17, Muted, TextAnchor.MiddleCenter));
+            if (shownBag == 0) GUI.Label(new Rect(rx + 8, listY + 26, colW - 16, 28), "Your backpack is empty.", MakeStyle(17, Muted, TextAnchor.MiddleCenter));
 
-            if (GUI.Button(new Rect(x + 30, y + h - 82, 270, 48), "Store Raw Materials", button)) activeStorage.StoreMaterials(game.Inventory);
-            if (GUI.Button(new Rect(x + 320, y + h - 82, 250, 48), "Take Everything", button)) activeStorage.TakeAll(game.Inventory);
-            GUI.Label(new Rect(x + 600, y + h - 68, w - 630, 22), "Raw materials: Wood, Stone, Scrap, Electronics, Fiber,", tiny);
-            GUI.Label(new Rect(x + 600, y + h - 50, w - 630, 22), "Cloth, Fuel, Herb.", tiny);
+            float by = c.y + c.height - 56f;
+            if (GUI.Button(new Rect(c.x, by, 270f, 46f), "Store Raw Materials", appBtnAccent)) st.StoreMaterials(game.Inventory);
+            if (GUI.Button(new Rect(c.x + 286f, by, 240f, 46f), "Take Everything", appBtn)) st.TakeAll(game.Inventory);
+            GUI.Label(new Rect(c.x + 546f, by + 4f, c.width - 546f, 40f), "Raw materials: Wood, Stone, Scrap, Electronics, Fiber, Cloth, Fuel, Herb.", tiny);
         }
 
         // ------------------------------------------------------------------------------------
-        // Abandoned vehicle restoration and upgrades
+        // Tablet app: Restore and upgrade a vehicle
         // ------------------------------------------------------------------------------------
-        void DrawRestorePanel()
+        void DrawRestoreApp(Rect c)
         {
             var vh = restoreVehicle; if (vh == null) return;
-            Fill(new Rect(0, 0, vw, VH), new Color(0.01f, 0.015f, 0.02f, 0.46f));
-            float w = 1020f, h = 780f, x = (vw - w) * 0.5f, y = (VH - h) * 0.5f;
-            DrawPanel(new Rect(x, y, w, h), panel);
-            GUI.Label(new Rect(x + 30, y + 20, w - 220, 46), (vh.Restored ? "" : "RESTORE ") + vh.Def.Name.ToUpperInvariant(), h1Build);
-            if (GUI.Button(new Rect(x + w - 196, y + 26, 166, 36), "Close [Esc]", buttonCenter)) { restoreVehicle = null; return; }
-            string status = vh.Restored
-                ? "Restored and ready to drive. Add upgrades below."
-                : $"Abandoned. Repair step {vh.RestoreStage + 1} of 3.";
-            GUI.Label(new Rect(x + 32, y + 68, w - 64, 24), status, tiny);
-
-            float rowX = x + 30f, rowW = w - 60f, cy = y + 100f;
             var inv = game.Inventory;
+            GUI.Label(new Rect(c.x, c.y, 520f, 40f), vh.Def.Name.ToUpperInvariant(), h1Build);
+            string status = vh.Restored ? "Restored and ready to drive. Add upgrades below." : $"Abandoned. Repair step {vh.RestoreStage + 1} of 3.";
+            GUI.Label(new Rect(c.x + 360f, c.y + 10f, c.width - 360f, 24f), status, tiny);
+
+            float rowW = c.width, cy = c.y + 52f;
             for (int i = 0; i < VehicleRestoreCatalog.Repairs.Length; i++)
             {
                 var job = VehicleRestoreCatalog.Repairs[i];
-                Rect r = new Rect(rowX, cy, rowW, 86f);
+                Rect r = new Rect(c.x, cy, rowW, 84f);
                 bool done = i < vh.RestoreStage, current = i == vh.RestoreStage;
-                DrawPanel(r, current ? panelSoft : panel);
+                DrawPanel(r, current ? boxRound : panelSoft);
                 if (current) Fill(new Rect(r.x + 6, r.y + 3, rowW - 12, 3), Accent);
                 Color titleCol = done ? Good : (current ? Text : Muted);
-                GUI.Label(new Rect(r.x + 18, r.y + 8, rowW - 250, 26), $"{i + 1}. {job.Name}", MakeStyle(19, titleCol, TextAnchor.MiddleLeft, false, true));
-                GUI.Label(new Rect(r.x + 18, r.y + 34, rowW - 250, 20), job.Desc, tiny);
+                GUI.Label(new Rect(r.x + 18, r.y + 8, rowW - 260, 26), $"{i + 1}. {job.Name}", MakeStyle(19, titleCol, TextAnchor.MiddleLeft, false, true));
+                GUI.Label(new Rect(r.x + 18, r.y + 34, rowW - 260, 20), job.Desc, tiny);
                 Color costCol = done ? Muted : (current && !inv.CanAfford(job.Costs) ? Bad : Accent);
-                GUI.Label(new Rect(r.x + 18, r.y + 57, rowW - 250, 20), "Cost: " + job.CostText(), MakeStyle(15, costCol, TextAnchor.MiddleLeft, false, true));
-                if (done) GUI.Label(new Rect(r.x + rowW - 190, r.y + 24, 172, 36), "DONE", MakeStyle(18, Good, TextAnchor.MiddleCenter, false, true));
+                GUI.Label(new Rect(r.x + 18, r.y + 56, rowW - 260, 20), "Cost: " + job.CostText(), MakeStyle(15, costCol, TextAnchor.MiddleLeft, false, true));
+                if (done) GUI.Label(new Rect(r.x + rowW - 200, r.y + 24, 180, 36), "DONE", MakeStyle(18, Good, TextAnchor.MiddleCenter, false, true));
                 else if (current)
                 {
                     bool afford = inv.CanAfford(job.Costs);
                     Color old = GUI.backgroundColor; if (!afford) GUI.backgroundColor = new Color(0.72f, 0.55f, 0.55f, 1f);
-                    if (GUI.Button(new Rect(r.x + rowW - 190, r.y + 20, 172, 44), "Repair", buttonCenter))
-                    {
-                        vh.TryRepair(inv, out string msg);
-                        game.Notify(msg);
-                    }
+                    if (GUI.Button(new Rect(r.x + rowW - 200, r.y + 20, 180, 44), "Repair", appBtnAccent)) { vh.TryRepair(inv, out string msg); game.Notify(msg); }
                     GUI.backgroundColor = old;
                 }
-                else GUI.Label(new Rect(r.x + rowW - 190, r.y + 24, 172, 36), "LOCKED", MakeStyle(17, Muted, TextAnchor.MiddleCenter, false, true));
-                cy += 92f;
+                else GUI.Label(new Rect(r.x + rowW - 200, r.y + 24, 180, 36), "LOCKED", MakeStyle(17, Muted, TextAnchor.MiddleCenter, false, true));
+                cy += 90f;
             }
 
-            cy += 12f;
-            GUI.Label(new Rect(rowX, cy, rowW, 26), "UPGRADES", h3);
+            cy += 8f;
+            GUI.Label(new Rect(c.x, cy, rowW, 26), "UPGRADES", h3);
             cy += 32f;
             for (int i = 0; i < VehicleRestoreCatalog.Upgrades.Length; i++)
             {
                 var job = VehicleRestoreCatalog.Upgrades[i];
-                Rect r = new Rect(rowX, cy, rowW, 74f);
+                Rect r = new Rect(c.x, cy, rowW, 74f);
                 bool owned = vh.HasUpgrade(job.Flag);
-                DrawPanel(r, panelSoft);
-                GUI.Label(new Rect(r.x + 18, r.y + 6, rowW - 250, 26), job.Name, MakeStyle(19, owned ? Good : Text, TextAnchor.MiddleLeft, false, true));
-                GUI.Label(new Rect(r.x + 18, r.y + 32, rowW - 250, 20), job.Desc, tiny);
-                GUI.Label(new Rect(r.x + 18, r.y + 51, rowW - 250, 20), "Cost: " + job.CostText(), MakeStyle(15, owned ? Muted : Accent, TextAnchor.MiddleLeft, false, true));
-                if (owned) GUI.Label(new Rect(r.x + rowW - 190, r.y + 18, 172, 36), "INSTALLED", MakeStyle(17, Good, TextAnchor.MiddleCenter, false, true));
-                else if (!vh.Restored) GUI.Label(new Rect(r.x + rowW - 190, r.y + 12, 172, 48), "Restore the vehicle first", MakeStyle(14, Muted, TextAnchor.MiddleCenter, true));
+                DrawPanel(r, boxRound);
+                GUI.Label(new Rect(r.x + 18, r.y + 6, rowW - 260, 26), job.Name, MakeStyle(19, owned ? Good : Text, TextAnchor.MiddleLeft, false, true));
+                GUI.Label(new Rect(r.x + 18, r.y + 32, rowW - 260, 20), job.Desc, tiny);
+                GUI.Label(new Rect(r.x + 18, r.y + 51, rowW - 260, 20), "Cost: " + job.CostText(), MakeStyle(15, owned ? Muted : Accent, TextAnchor.MiddleLeft, false, true));
+                if (owned) GUI.Label(new Rect(r.x + rowW - 200, r.y + 19, 180, 36), "INSTALLED", MakeStyle(17, Good, TextAnchor.MiddleCenter, false, true));
+                else if (!vh.Restored) GUI.Label(new Rect(r.x + rowW - 200, r.y + 13, 180, 48), "Restore the vehicle first", MakeStyle(14, Muted, TextAnchor.MiddleCenter, true));
                 else
                 {
                     bool afford = inv.CanAfford(job.Costs);
                     Color old = GUI.backgroundColor; if (!afford) GUI.backgroundColor = new Color(0.72f, 0.55f, 0.55f, 1f);
-                    if (GUI.Button(new Rect(r.x + rowW - 190, r.y + 15, 172, 44), "Install", buttonCenter))
-                    {
-                        vh.TryUpgrade(job.Flag, inv, out string msg);
-                        game.Notify(msg);
-                    }
+                    if (GUI.Button(new Rect(r.x + rowW - 200, r.y + 15, 180, 44), "Install", appBtnAccent)) { vh.TryUpgrade(job.Flag, inv, out string msg); game.Notify(msg); }
                     GUI.backgroundColor = old;
                 }
                 cy += 80f;
             }
-            GUI.Label(new Rect(x + 30, y + h - 44, w - 60, 22), "Aim at an abandoned camper or RV and press [E] for this list. On a restored vehicle press [U] to come back for upgrades.", tiny);
+            GUI.Label(new Rect(c.x, c.y + c.height - 24f, c.width, 22f), "Aim at an abandoned camper or RV and press [E] for this app. On a restored vehicle press [U] to come back for upgrades.", tiny);
         }
 
         // ------------------------------------------------------------------------------------
-        // Villager talk window: trades and requests
+        // Tablet app: Villager talk window
         // ------------------------------------------------------------------------------------
-        void DrawNpcPanel()
+        void DrawNpcApp(Rect c)
         {
             var npc = activeNpc; if (npc == null) return;
-            Fill(new Rect(0, 0, vw, VH), new Color(0.01f, 0.015f, 0.02f, 0.46f));
-            int offers = npc.HasOffers ? npc.OfferCosts.Length : 0;
-            float questH = npc.HasQuest ? 176f : 0f;
-            float w = 1000f, h = 240f + offers * 78f + questH, x = (vw - w) * 0.5f, y = (VH - h) * 0.5f;
-            DrawPanel(new Rect(x, y, w, h), panel);
-            GUI.Label(new Rect(x + 30, y + 20, w - 220, 46), (npc.DisplayName + " — " + npc.RoleName).ToUpperInvariant(), h1Build);
-            if (GUI.Button(new Rect(x + w - 196, y + 26, 166, 36), "Close [Esc]", buttonCenter)) { activeNpc = null; return; }
-            GUI.Label(new Rect(x + 32, y + 72, w - 64, 50), "\"" + npc.Greeting + "\"", MakeStyle(18, Text, TextAnchor.UpperLeft, true));
-
-            float rowX = x + 30f, rowW = w - 60f, cy = y + 134f;
             var inv = game.Inventory;
+            GUI.Label(new Rect(c.x, c.y, 520f, 40f), npc.DisplayName.ToUpperInvariant(), h1Build);
+            GUI.Label(new Rect(c.x + 240f, c.y + 10f, c.width - 240f, 24f), npc.RoleName, tiny);
+            DrawPanel(new Rect(c.x, c.y + 48f, c.width, 56f), boxRound);
+            GUI.Label(new Rect(c.x + 16f, c.y + 54f, c.width - 32f, 44f), "\"" + npc.Greeting + "\"", MakeStyle(18, Text, TextAnchor.MiddleLeft, true));
+
+            int offers = npc.HasOffers ? npc.OfferCosts.Length : 0;
+            float rowX = c.x, rowW = c.width, cy = c.y + 120f;
             if (offers > 0)
             {
                 GUI.Label(new Rect(rowX, cy, rowW, 26), "TRADES", h3);
@@ -910,17 +1000,13 @@ namespace Vanlife
                 {
                     Rect r = new Rect(rowX, cy, rowW, 70f);
                     bool afford = npc.CanAffordOffer(i, inv);
-                    DrawPanel(r, panelSoft);
-                    GUI.Label(new Rect(r.x + 18, r.y + 8, rowW - 220, 26), npc.OfferText[i], MakeStyle(19, Text, TextAnchor.MiddleLeft, false, true));
-                    GUI.Label(new Rect(r.x + 18, r.y + 36, rowW - 220, 22),
+                    DrawPanel(r, boxRound);
+                    GUI.Label(new Rect(r.x + 18, r.y + 8, rowW - 230, 26), npc.OfferText[i], MakeStyle(19, Text, TextAnchor.MiddleLeft, false, true));
+                    GUI.Label(new Rect(r.x + 18, r.y + 36, rowW - 230, 22),
                         "You give: " + NpcController.CostText(npc.OfferCosts[i]) + "     You get: " + NpcController.CostText(npc.OfferRewards[i]),
                         MakeStyle(15, afford ? Accent : Bad, TextAnchor.MiddleLeft, false, true));
                     Color old = GUI.backgroundColor; if (!afford) GUI.backgroundColor = new Color(0.72f, 0.55f, 0.55f, 1f);
-                    if (GUI.Button(new Rect(r.x + rowW - 180, r.y + 13, 162, 44), "Trade", buttonCenter))
-                    {
-                        npc.TryOffer(i, inv, out string msg);
-                        game.Notify(msg);
-                    }
+                    if (GUI.Button(new Rect(r.x + rowW - 190, r.y + 13, 172, 44), "Trade", appBtnAccent)) { npc.TryOffer(i, inv, out string msg); game.Notify(msg); }
                     GUI.backgroundColor = old;
                     cy += 78f;
                 }
@@ -930,65 +1016,131 @@ namespace Vanlife
             {
                 cy += 6f;
                 Rect r = new Rect(rowX, cy, rowW, 152f);
-                DrawPanel(r, panelSoft);
+                DrawPanel(r, boxRound);
                 if (npc.QuestDone) Fill(new Rect(r.x + 6, r.y + 3, rowW - 12, 3), Good);
-                GUI.Label(new Rect(r.x + 18, r.y + 8, rowW - 230, 26), "REQUEST — " + npc.QuestTitle, MakeStyle(19, npc.QuestDone ? Good : Text, TextAnchor.MiddleLeft, false, true));
-                GUI.Label(new Rect(r.x + 18, r.y + 38, rowW - 230, 40), npc.QuestDesc, MakeStyle(15, Muted, TextAnchor.UpperLeft, true));
-                GUI.Label(new Rect(r.x + 18, r.y + 86, rowW - 230, 20), "Bring: " + NpcController.CostText(npc.QuestCosts), MakeStyle(15, npc.QuestDone ? Muted : (inv.CanAfford(npc.QuestCosts) ? Accent : Bad), TextAnchor.MiddleLeft, false, true));
-                GUI.Label(new Rect(r.x + 18, r.y + 110, rowW - 230, 20), "Reward: " + NpcController.CostText(npc.QuestRewards) + (npc.QuestDone ? "  (paid)" : ""), MakeStyle(15, Muted, TextAnchor.MiddleLeft, false, true));
-                if (npc.QuestDone) GUI.Label(new Rect(r.x + rowW - 190, r.y + 56, 172, 36), "DONE", MakeStyle(18, Good, TextAnchor.MiddleCenter, false, true));
+                GUI.Label(new Rect(r.x + 18, r.y + 8, rowW - 240, 26), "REQUEST — " + npc.QuestTitle, MakeStyle(19, npc.QuestDone ? Good : Text, TextAnchor.MiddleLeft, false, true));
+                GUI.Label(new Rect(r.x + 18, r.y + 38, rowW - 240, 40), npc.QuestDesc, MakeStyle(15, Muted, TextAnchor.UpperLeft, true));
+                GUI.Label(new Rect(r.x + 18, r.y + 86, rowW - 240, 20), "Bring: " + NpcController.CostText(npc.QuestCosts), MakeStyle(15, npc.QuestDone ? Muted : (inv.CanAfford(npc.QuestCosts) ? Accent : Bad), TextAnchor.MiddleLeft, false, true));
+                GUI.Label(new Rect(r.x + 18, r.y + 110, rowW - 240, 20), "Reward: " + NpcController.CostText(npc.QuestRewards) + (npc.QuestDone ? "  (paid)" : ""), MakeStyle(15, Muted, TextAnchor.MiddleLeft, false, true));
+                if (npc.QuestDone) GUI.Label(new Rect(r.x + rowW - 200, r.y + 56, 180, 36), "DONE", MakeStyle(18, Good, TextAnchor.MiddleCenter, false, true));
                 else
                 {
                     bool afford = inv.CanAfford(npc.QuestCosts);
                     Color old = GUI.backgroundColor; if (!afford) GUI.backgroundColor = new Color(0.72f, 0.55f, 0.55f, 1f);
-                    if (GUI.Button(new Rect(r.x + rowW - 190, r.y + 52, 172, 44), "Give items", buttonCenter))
-                    {
-                        npc.TryCompleteQuest(inv, out string msg);
-                        game.Notify(msg);
-                    }
+                    if (GUI.Button(new Rect(r.x + rowW - 200, r.y + 52, 180, 44), "Give items", appBtnAccent)) { npc.TryCompleteQuest(inv, out string msg); game.Notify(msg); }
                     GUI.backgroundColor = old;
                 }
             }
-            GUI.Label(new Rect(x + 30, y + h - 34, w - 60, 22), "Aim at a villager and press [E] to talk. Trades take materials from your backpack.", tiny);
+            GUI.Label(new Rect(c.x, c.y + c.height - 24f, c.width, 22f), "Aim at a villager and press [E] to talk. Trades take materials from your backpack.", tiny);
         }
 
         // ------------------------------------------------------------------------------------
-        // Pause menu
+        // Pause tablet: home screen, Settings and Controls
         // ------------------------------------------------------------------------------------
-        void DrawPauseMenu()
+        void DrawPauseTablet()
         {
-            Fill(new Rect(0, 0, vw, VH), new Color(0.01f, 0.015f, 0.02f, 0.62f));
-            float w = pausePage == 0 ? 480f : 1040f, h = pausePage == 0 ? 600f : 720f;
-            float x = (vw - w) * 0.5f, y = (VH - h) * 0.5f;
-            DrawPanel(new Rect(x, y, w, h), panel);
-            if (pausePage == 1) { DrawSettingsPanel(new Rect(x, y, w, h), false); return; }
-            if (pausePage == 2) { DrawControlsPanel(new Rect(x, y, w, h), false); return; }
-            GUI.Label(new Rect(x + 30, y + 22, w - 60, 58), "PAUSED", big);
-            GUI.Label(new Rect(x + 30, y + 82, w - 60, 26), $"Day {game.Day} · {game.FormatTime()} · {game.WeatherName()}", center);
-            float by = y + 124f;
-            if (GUI.Button(new Rect(x + 40, by, w - 80, 54), "Resume  [Esc]", buttonAccent)) { paused = false; return; }
-            by += 64f;
-            if (GUI.Button(new Rect(x + 40, by, w - 80, 46), "Save Game  [F5]", button))
-            {
-                if (game.SaveGame()) { savedNote = "Saved."; savedNoteUntil = Time.unscaledTime + 3f; }
-            }
-            by += 54f;
+            if (pausePage == 1) DrawTabletShell("Settings", 1, DrawSettingsBody);
+            else if (pausePage == 2) DrawTabletShell("Controls", 1, DrawControlsBody);
+            else DrawTabletShell("Home", 1, DrawPauseHome);
+        }
+
+        bool Tile(float x, float y, float w, float h, string title, string sub, bool primary)
+        {
+            Rect r = new Rect(x, y, w, h);
+            bool clicked = GUI.Button(r, GUIContent.none, primary ? tilePrimary : tileBtn);
+            GUI.Label(new Rect(x + 24f, y + 26f, w - 48f, 40f), title, MakeStyle(28, primary ? Color.white : Text, TextAnchor.MiddleLeft, false, true));
+            GUI.Label(new Rect(x + 24f, y + 72f, w - 48f, 48f), sub, MakeStyle(16, primary ? new Color(1f, 0.94f, 0.82f) : Muted, TextAnchor.UpperLeft, true));
+            return clicked;
+        }
+
+        void TileDisabled(float x, float y, float w, float h, string title, string sub)
+        {
+            Rect r = new Rect(x, y, w, h);
+            DrawPanel(r, tileDisabled);
+            GUI.Label(new Rect(x + 24f, y + 26f, w - 48f, 40f), title, MakeStyle(28, Muted, TextAnchor.MiddleLeft, false, true));
+            GUI.Label(new Rect(x + 24f, y + 72f, w - 48f, 48f), sub, MakeStyle(16, Muted, TextAnchor.UpperLeft, true));
+        }
+
+        void DrawPauseHome(Rect c)
+        {
+            GUI.Label(new Rect(c.x, c.y, c.width, 50f), "PAUSED", big);
+            var pl = game.Player;
+            string vitals = pl != null ? $"Health {Mathf.RoundToInt(pl.Health)}  ·  Hunger {Mathf.RoundToInt(pl.Hunger)}  ·  Thirst {Mathf.RoundToInt(pl.Thirst)}  ·  Warmth {Mathf.RoundToInt(pl.Warmth)}" : "";
+            GUI.Label(new Rect(c.x, c.y + 56f, c.width, 26f), vitals, MakeStyle(20, Muted, TextAnchor.MiddleLeft, false, true));
+            GUI.Label(new Rect(c.x, c.y + 88f, c.width, 24f), "Your valley is waiting. Pick an app below. Esc resumes the game.", tiny);
+
+            float gap = 16f, tw = (c.width - 2f * gap) / 3f, th = 160f;
+            float gx = c.x, gy = c.y + 140f;
+            if (Tile(gx, gy, tw, th, "Resume", "Back to the valley  ·  Esc", true)) { paused = false; UpdateCursor(); return; }
+            if (Tile(gx + tw + gap, gy, tw, th, "Save Game", "Write your progress  ·  F5", false)) { if (game.SaveGame()) { savedNote = "Game saved."; savedNoteUntil = Time.unscaledTime + 3f; } }
             if (GameManager.HasSave)
             {
-                if (GUI.Button(new Rect(x + 40, by, w - 80, 46), "Load Game  [F9]", button)) { game.LoadGame(); return; }
+                if (Tile(gx + 2f * (tw + gap), gy, tw, th, "Load Game", "Return to your last save  ·  F9", false)) { game.LoadGame(); return; }
             }
-            else GUI.Label(new Rect(x + 40, by, w - 80, 46), "No saved game yet", MakeStyle(18, Muted, TextAnchor.MiddleCenter));
-            by += 54f;
-            if (GUI.Button(new Rect(x + 40, by, w - 80, 46), "Settings", button)) { pausePage = 1; return; }
-            by += 54f;
-            if (GUI.Button(new Rect(x + 40, by, w - 80, 46), "Controls", button)) { pausePage = 2; return; }
-            by += 54f;
-            if (GUI.Button(new Rect(x + 40, by, w - 80, 46), "Quit to Title", button)) { QuitToTitle(); return; }
-            by += 54f;
-            if (GUI.Button(new Rect(x + 40, by, w - 80, 46), "Quit Game", button)) Application.Quit();
-            by += 58f;
-            if (Time.unscaledTime < savedNoteUntil) GUI.Label(new Rect(x + 40, by, w - 80, 26), savedNote, MakeStyle(18, Good, TextAnchor.MiddleCenter, false, true));
-            else GUI.Label(new Rect(x + 40, by, w - 80, 40), "The game saves when you press F5 or choose Save Game.", tiny);
+            else TileDisabled(gx + 2f * (tw + gap), gy, tw, th, "Load Game", "No saved game yet");
+            gy += th + gap;
+            if (Tile(gx, gy, tw, th, "Settings", "Mouse, field of view and volume", false)) { pausePage = 1; return; }
+            if (Tile(gx + tw + gap, gy, tw, th, "Controls", "Every key in one list", false)) { pausePage = 2; return; }
+            if (Tile(gx + 2f * (tw + gap), gy, tw, th, "Quit to Title", "Back to the main menu", false)) { QuitToTitle(); return; }
+            gy += th + gap;
+            if (GUI.Button(new Rect(gx, gy, tw, 54f), "Quit Game", button)) Application.Quit();
+            if (Time.unscaledTime < savedNoteUntil) GUI.Label(new Rect(gx + tw + gap, gy, c.width - tw - gap, 54f), savedNote, MakeStyle(20, Good, TextAnchor.MiddleLeft, false, true));
+            else GUI.Label(new Rect(gx + tw + gap, gy, c.width - tw - gap, 54f), "The game also saves when you press F5 in the world.", tiny);
+        }
+
+        // ---- Shared Settings and Controls apps (used by the title screen and the pause tablet) ----
+        void DrawSettingsBody(Rect c)
+        {
+            GUI.Label(new Rect(c.x, c.y, c.width, 40f), "SETTINGS", h1Build);
+            GUI.Label(new Rect(c.x + 2f, c.y + 46f, c.width, 24f), "Changes apply at once and are saved for the next start.", tiny);
+
+            float lx = c.x + 2f, lw = Mathf.Min(c.width - 4f, 980f), y = c.y + 96f;
+            GUI.Label(new Rect(lx, y, lw, 28), $"Mouse sensitivity    {GameSettings.MouseSensitivity:0.00}", label);
+            float s = GUI.HorizontalSlider(new Rect(lx, y + 32, lw, 22), GameSettings.MouseSensitivity, 0.8f, 4.5f);
+            if (Mathf.Abs(s - GameSettings.MouseSensitivity) > 0.0001f) { GameSettings.MouseSensitivity = Mathf.Round(s * 20f) / 20f; GameSettings.Save(); }
+            y += 86;
+            GUI.Label(new Rect(lx, y, lw, 28), $"Field of view    {Mathf.RoundToInt(GameSettings.FieldOfView)}°", label);
+            s = GUI.HorizontalSlider(new Rect(lx, y + 32, lw, 22), GameSettings.FieldOfView, 60f, 95f);
+            if (Mathf.Abs(s - GameSettings.FieldOfView) > 0.0001f) { GameSettings.FieldOfView = Mathf.Round(s); GameSettings.Save(); }
+            y += 86;
+            GUI.Label(new Rect(lx, y, lw, 28), $"Master volume    {Mathf.RoundToInt(GameSettings.Volume * 100f)}%", label);
+            s = GUI.HorizontalSlider(new Rect(lx, y + 32, lw, 22), GameSettings.Volume, 0f, 1f);
+            if (Mathf.Abs(s - GameSettings.Volume) > 0.0001f) { GameSettings.Volume = Mathf.Round(s * 20f) / 20f; AudioListener.volume = GameSettings.Volume; GameSettings.Save(); }
+            y += 90;
+            if (GUI.Button(new Rect(lx, y, 420f, 46), "Invert mouse Y:  " + (GameSettings.InvertY ? "ON" : "OFF"), appBtn)) { GameSettings.InvertY = !GameSettings.InvertY; GameSettings.Save(); }
+            if (GUI.Button(new Rect(lx + 436f, y, 260f, 46), "Reset to defaults", appBtn)) { GameSettings.ResetToDefaults(); AudioListener.volume = GameSettings.Volume; GameSettings.Save(); }
+        }
+
+        void DrawControlsBody(Rect c)
+        {
+            GUI.Label(new Rect(c.x, c.y, c.width, 40f), "CONTROLS", h1Build);
+            GUI.Label(new Rect(c.x + 2f, c.y + 46f, c.width, 24f), "Keyboard and mouse. The tablet opens with Tab, B, or when you interact with a crate, chest, workbench, vehicle or villager.", tiny);
+            string[,] left =
+            {
+                { "W A S D", "Walk" }, { "Mouse", "Look around" }, { "Left Shift", "Sprint (uses stamina)" }, { "Space", "Jump. At a wall, vehicle or roof edge: climb up" },
+                { "E", "Interact, doors, vehicles, restore a vehicle, talk to villagers" }, { "F", "Use the selected item (eat, drink, bandage)" },
+                { "Mouse wheel", "Change the selected hotbar slot (weapons and tools)" }, { "1 - 6", "Select a hotbar slot directly" },
+                { "Left mouse", "Swing the weapon, fire the gun, or place the ghost while building" },
+                { "G", "Move or rotate the furniture you aim at" }, { "X", "Remove the piece or item you aim at (50% refund)" },
+            };
+            string[,] right =
+            {
+                { "Tab or I", "Open or close the tablet (backpack and crafting)" }, { "B", "Open or close the tablet build app" },
+                { "Esc", "Close the tablet, cancel placement, step back, or pause" }, { "L", "Lock or unlock a door you aim at" },
+                { "U", "Open the tablet restore app for the vehicle you aim at" }, { "R / Wheel", "Rotate the ghost while placing (Shift = 15° steps)" },
+                { "Left / Right", "Rotate the ghost while placing" }, { "F5 / F9", "Quick save / quick load" },
+                { "W S / A D", "While driving: drive or reverse / steer" }, { "Space", "While driving: brake" }, { "Right mouse", "Cancel placement" },
+            };
+            float colW = (c.width - 60f) * 0.5f, y0 = c.y + 92f;
+            for (int i = 0; i < left.GetLength(0); i++) DrawControlRow(c.x + 2, y0 + i * 46f, colW, left[i, 0], left[i, 1]);
+            for (int i = 0; i < right.GetLength(0); i++) DrawControlRow(c.x + 46 + colW, y0 + i * 46f, colW, right[i, 0], right[i, 1]);
+        }
+
+        void DrawControlRow(float x, float y, float w, string key, string what)
+        {
+            DrawPanel(new Rect(x, y, 140, 38), boxRound);
+            GUI.Label(new Rect(x + 4, y, 132, 38), key, MakeStyle(15, Accent, TextAnchor.MiddleCenter, false, true));
+            GUI.Label(new Rect(x + 150, y, w - 150, 44), what, MakeStyle(16, Text, TextAnchor.MiddleLeft, true));
         }
     }
 }

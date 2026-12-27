@@ -404,6 +404,36 @@ namespace Vanlife
             }, "inventory slot clicks");
             yield return new WaitForSecondsRealtime(0.1f);
 
+            // Hotbar wheel cycling wraps both ways; the tablet switches apps.
+            Safe(() =>
+            {
+                var inv = gm.Inventory;
+                inv.SelectedIndex = 0;
+                gm.Player.CycleHotbar(-1);
+                bool wrappedDown = inv.SelectedIndex == InventorySystem.HotbarCount - 1;
+                gm.Player.CycleHotbar(1);
+                bool wrappedUp = inv.SelectedIndex == 0;
+                gm.Player.CycleHotbar(1);
+                bool stepUp = inv.SelectedIndex == 1;
+                gm.Player.CycleHotbar(0);
+                bool zeroKeeps = inv.SelectedIndex == 1;
+                Check(wrappedDown && wrappedUp && stepUp && zeroKeeps, "hotbar wheel cycling wraps both ways: index=" + inv.SelectedIndex);
+                inv.SelectedIndex = 0;
+            }, "hotbar cycle");
+            Safe(() =>
+            {
+                gm.Ui.OpenTabletApp("backpack");
+                bool a = gm.Ui.TabletApp == "backpack";
+                gm.Ui.OpenTabletApp("build");
+                bool b = gm.Ui.TabletApp == "build" && gm.Ui.ModalOpen;
+                gm.Ui.OpenTabletApp("backpack");
+                bool c = gm.Ui.TabletApp == "backpack";
+                gm.Ui.CloseAnyOpenPanel();
+                bool d = gm.Ui.TabletApp == "" && !gm.Ui.AnyModalOpen;
+                Check(a && b && c && d, "tablet apps switch between backpack and build: " + a + "/" + b + "/" + c + "/" + d);
+            }, "tablet app switch");
+            yield return new WaitForSecondsRealtime(0.1f);
+
             // 09: night lighting at base camp
             Safe(() =>
             {

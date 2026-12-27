@@ -314,10 +314,22 @@ namespace Vanlife
         // ------------------------------------------------------------------------------------
         // Input
         // ------------------------------------------------------------------------------------
+        /// <summary>Steps through the hotbar slots, wrapping both ways. Used by the mouse wheel.</summary>
+        public void CycleHotbar(int dir)
+        {
+            int n = InventorySystem.HotbarCount;
+            Inventory.SelectedIndex = ((Inventory.SelectedIndex + dir) % n + n) % n;
+        }
+
         void HandleHotbar()
         {
             for (int i = 0; i < InventorySystem.HotbarCount; i++)
                 if (Input.GetKeyDown(KeyCode.Alpha1 + i)) { Inventory.SelectedIndex = i; }
+            // Mouse wheel cycles weapon and tool slots; while placing a piece the wheel rotates the ghost instead.
+            if (game.Build != null && game.Build.IsBusy) return;
+            float scroll = Input.mouseScrollDelta.y;
+            if (scroll > 0.05f) CycleHotbar(-1);
+            else if (scroll < -0.05f) CycleHotbar(1);
         }
 
         void HandleLook()
