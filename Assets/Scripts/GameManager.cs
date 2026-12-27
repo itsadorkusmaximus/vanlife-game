@@ -37,6 +37,7 @@ namespace Vanlife
     public class NpcRecord
     {
         public string id; public int trades; public bool questDone;
+        public List<InvSlot> stock = new List<InvSlot>();
     }
 
     [Serializable]
@@ -106,6 +107,15 @@ namespace Vanlife
             AssetLibrary.EnsureReady();
             Application.targetFrameRate = 120;
             QualitySettings.vSyncCount = 1;
+            // Graphics: sharper shadows over a longer view, more lights per object and better texture filtering.
+            QualitySettings.shadows = UnityEngine.ShadowQuality.All;
+            QualitySettings.shadowResolution = UnityEngine.ShadowResolution.High;
+            QualitySettings.shadowDistance = 95f;
+            QualitySettings.shadowCascades = 4;
+            QualitySettings.pixelLightCount = 8;
+            QualitySettings.antiAliasing = 4;
+            QualitySettings.anisotropicFiltering = AnisotropicFiltering.ForceEnable;
+            QualitySettings.lodBias = 2f;
 
             // World
             var worldGo = new GameObject("World"); worldGo.transform.SetParent(transform, false);
@@ -342,7 +352,7 @@ namespace Vanlife
             Player.ResetStats();
             Player.Teleport(SpawnPos(), 18f, 2f);
             foreach (var v in Vehicles) if (v != null && v.StaticWorld) { v.ResetToHome(); v.ResetRestore(); }
-            if (World != null) foreach (var n in World.Npcs) if (n != null) { n.QuestDone = false; n.TradesDone = 0; }
+            if (World != null) foreach (var n in World.Npcs) if (n != null) n.ResetState();
             NextVehicleId = 1;
             Started = true;
             if (Ui != null) Ui.OnGameStarted();
@@ -384,7 +394,9 @@ namespace Vanlife
                 foreach (var n in World.Npcs)
                 {
                     if (n == null) continue;
-                    data.npcs.Add(new NpcRecord { id = n.NpcId, trades = n.TradesDone, questDone = n.QuestDone });
+                    var rec = new NpcRecord { id = n.NpcId, trades = n.TradesDone, questDone = n.QuestDone };
+                    if (n.Stock != null) for (int si = 0; si < n.Stock.Length; si++) rec.stock.Add(new InvSlot(n.Stock[si].item, n.Stock[si].amount));
+                    data.npcs.Add(rec);
                 }
                 data.nextVehicleId = NextVehicleId;
                 string json = JsonUtility.ToJson(data, true);
@@ -415,12 +427,19 @@ namespace Vanlife
             if (Ui != null) Ui.CloseAllModals();
             ClearDynamicWorld();
 
-            // Villagers: trades done and finished requests. Missing records mean a fresh start.
-            foreach (var n in World.Npcs) if (n != null) { n.QuestDone = false; n.TradesDone = 0; }
-            foreach (var nr in data.npcs)
+            // Villagers: trades done, finished requests and what is left of their stock. Missing records mean a fresh start.
+            foreach (var n in World.Npcs) if (n != null) n.ResetState();
+            foreach (var n in World.Npcs)
             {
-                foreach (var n in World.Npcs)
-                    if (n != null && n.NpcId == nr.id) { n.QuestDone = nr.questDone; n.TradesDone = nr.trades; break; }
+                if (n == null) continue;
+                foreach (var nr in data.npcs)
+                {
+                    if (n.NpcId != nr.id) continue;
+                    n.QuestDone = nr.questDone; n.TradesDone = nr.trades;
+                    if (nr.stock != null && n.Stock != null)
+                        for (int si = 0; si < nr.stock.Count && si < n.Stock.Length; si++) n.Stock[si] = new Cost(nr.stock[si].item, nr.stock[si].count);
+                    break;
+                }
             }
             // Vehicles first so interior furniture can be parented to them.
             foreach (var vr in data.vehicles)

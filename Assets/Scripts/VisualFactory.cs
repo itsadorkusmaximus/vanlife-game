@@ -313,9 +313,12 @@ namespace Vanlife
             var obj = root.AddComponent<PlacedObject>();
             obj.Initialize(def, staticWorld, vehicleId);
             BuildPlacedVisual(root.transform, def, obj);
-            var bc = root.AddComponent<BoxCollider>();
-            bc.center = new Vector3(0, def.Height * 0.5f, 0);
-            bc.size = new Vector3(Mathf.Max(0.12f, def.Footprint.x), Mathf.Max(0.04f, def.Height), Mathf.Max(0.12f, def.Footprint.y));
+            if (!def.StepCollider)
+            {
+                var bc = root.AddComponent<BoxCollider>();
+                bc.center = new Vector3(0, def.Height * 0.5f, 0);
+                bc.size = new Vector3(Mathf.Max(0.12f, def.Footprint.x), Mathf.Max(0.04f, def.Height), Mathf.Max(0.12f, def.Footprint.y));
+            }
             obj.CacheVisuals();
             if (def.Device == DeviceType.Stove || def.Device == DeviceType.PcTower) obj.ApplyPower(false);
             return obj;
@@ -362,6 +365,7 @@ namespace Vanlife
                 case "camper_cabinet": BuildCamperCabinet(t); break;
                 case "water_system": BuildWaterSystem(t); break;
                 case "lantern": BuildLantern(t); break;
+                case "stairs": BuildStairs(t); break;
                 case "camper_dinette": BuildCamperDinette(t); break;
                 case "camper_sofa": BuildCamperSofa(t); break;
                 case "camper_fridge": BuildCamperFridge(t); break;
@@ -677,6 +681,50 @@ namespace Vanlife
         // -----------------------------------------------------------------------------------------
         // More camper-fit furniture: dinette, bench sofa, 12 V fridge, table, compost toilet
         // -----------------------------------------------------------------------------------------
+        // -----------------------------------------------------------------------------------------
+        // Timber stairs: 9 steps of 36 cm rise and 24 cm run, 1 m wide, plus a top landing.
+        // Step boxes are real colliders on the Placed layer, so the player walks up them.
+        // -----------------------------------------------------------------------------------------
+        static void BuildStairs(Transform t)
+        {
+            Material wood = AssetLibrary.WoodFurniture, trim = AssetLibrary.WoodTrim, rail = AssetLibrary.WoodDark;
+            const int steps = 9; const float rise = 0.36f, run = 0.24f;
+            float z0 = -1.45f;
+            for (int i = 0; i < steps; i++)
+            {
+                float top = rise * (i + 1);
+                float zc = z0 + run * 0.5f + i * run;
+                Box(t, "Step", new Vector3(0f, top - rise * 0.5f, zc), new Vector3(0.96f, rise, run), wood, default, true, Layers.Placed);
+                Box(t, "Nose", new Vector3(0f, top - 0.02f, zc + run * 0.5f - 0.025f), new Vector3(0.98f, 0.04f, 0.05f), trim, default, false, -1, true);
+            }
+            float landingZ0 = z0 + run * steps;          // 0.71
+            float landingLen = 1.45f - landingZ0;         // 0.74
+            float topY = rise * steps;                    // 3.24
+            Box(t, "Landing", new Vector3(0f, topY - 0.06f, landingZ0 + landingLen * 0.5f), new Vector3(0.96f, 0.12f, landingLen), wood, default, true, Layers.Placed);
+            Box(t, "LandingNose", new Vector3(0f, topY - 0.02f, landingZ0 + 0.025f), new Vector3(0.98f, 0.04f, 0.05f), trim, default, false, -1, true);
+            // Sloped side boards (stringers)
+            float slope = Mathf.Atan2(rise, run) * Mathf.Rad2Deg;
+            float stairLen = Mathf.Sqrt(run * run + rise * rise) * steps;
+            float runMidZ = z0 + run * steps * 0.5f;
+            for (int s = -1; s <= 1; s += 2)
+            {
+                // Slightly shorter than the slope so the lower end rests on the ground, not below it.
+                Box(t, "Stringer", new Vector3(s * 0.5f, topY * 0.5f - 0.04f, runMidZ), new Vector3(0.05f, 0.28f, stairLen - 0.35f), trim, new Vector3(-slope, 0f, 0f), false);
+            }
+            // Handrails on both sides: 3 stair posts and 1 landing post per side, 0.9 m above the steps
+            float[] pz = { -1.40f, -0.37f, 0.66f, 1.40f };
+            float[] py = { 0f, rise * 4f, topY, topY };
+            float[] ph = { 0.98f, 1.08f, 0.90f, 0.90f };
+            float railY = topY * 0.5f + 0.90f;           // 2.52 at the stair mid point, 4.14 at the landing
+            for (int s = -1; s <= 1; s += 2)
+            {
+                float hx = s * 0.47f;
+                for (int i = 0; i < pz.Length; i++) Box(t, "Post", new Vector3(hx, py[i] + ph[i] * 0.5f, pz[i]), new Vector3(0.05f, ph[i], 0.05f), rail);
+                Box(t, "Handrail", new Vector3(hx, railY, runMidZ), new Vector3(0.055f, 0.06f, stairLen * 0.98f), wood, new Vector3(-slope, 0f, 0f));
+                Box(t, "LandingRail", new Vector3(hx, topY + 0.90f, (landingZ0 + 1.40f) * 0.5f), new Vector3(0.055f, 0.06f, 1.40f - landingZ0 + 0.04f), wood);
+            }
+        }
+
         static void BuildCamperDinette(Transform t)
         {
             // Two facing benches along z with a pedestal table between them.

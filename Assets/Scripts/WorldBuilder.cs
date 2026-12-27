@@ -380,6 +380,9 @@ namespace Vanlife
             SpawnLoot("Scavenge_Toolbox_Camp", "metal_toolbox", 0.6f, new Vector3(8.6f, CampHeight, -37.6f), 17f, 20, 1, "Toolbox");
             SpawnLoot("Scavenge_Box_Camp", "cardboard_box_01", 0.64f, new Vector3(8.3f, CampHeight, -45.0f), -14f, 20, 2, "Supply box");
 
+            // A lamp post by the camp path: free Poly Haven bulb on a timber post, lit at night.
+            BuildLampPost(new Vector3(-1.8f, 0f, -37.4f), 15f, CampHeight);
+
             // A three-story lookout cabin on the west side of the camp. Climb floor by floor or build stairs.
             BuildHouse(3, new List<Vector2Int> { new Vector2Int(-4, -8), new Vector2Int(-3, -8), new Vector2Int(-4, -9), new Vector2Int(-3, -9) },
                 new Vector3Int(-3, -8, 0), 0, 3, CampHeight);
@@ -398,6 +401,10 @@ namespace Vanlife
             BuildHouse(0, cellsA, new Vector3Int(9, 5, -1), 2, 2);
             BuildHouse(1, cellsB, new Vector3Int(11, 10, -1), 2, 2);
             BuildHouse(2, cellsC, new Vector3Int(8, 10, -1), 3, 3);
+            // Lamp posts along the street, lit at night.
+            BuildLampPost(new Vector3(38.0f, 0f, 30.6f), 200f, TownHeight);
+            BuildLampPost(new Vector3(45.0f, 0f, 32.0f), 20f, TownHeight);
+            BuildLampPost(new Vector3(51.0f, 0f, 32.2f), 20f, TownHeight);
 
             float top = 4.052f;
             SpawnStaticPlaced("sofa", new Vector3(32.1f, top, 24.7f), 180f);
@@ -540,6 +547,26 @@ namespace Vanlife
             }
         }
 
+        /// <summary>A timber lamp post with an arm, a free Poly Haven LED bulb and a warm light that comes on at night.</summary>
+        void BuildLampPost(Vector3 pos, float yaw, float groundY)
+        {
+            AssetLibrary.EnsureReady();
+            var root = new GameObject("LampPost"); root.transform.SetParent(townRoot, false);
+            root.transform.position = new Vector3(pos.x, groundY, pos.z); root.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            Transform t = root.transform;
+            VisualFactory.Box(t, "Plinth", new Vector3(0f, 0.12f, 0f), new Vector3(0.32f, 0.24f, 0.32f), AssetLibrary.StoneTop);
+            VisualFactory.Round(t, "Pole", new Vector3(0f, 1.5f, 0f), new Vector3(0.1f, 2.7f, 0.1f), 0.03f, AssetLibrary.WoodDark);
+            VisualFactory.Round(t, "Arm", new Vector3(0.32f, 2.82f, 0f), new Vector3(0.72f, 0.07f, 0.07f), 0.025f, AssetLibrary.WoodDark);
+            VisualFactory.Round(t, "Brace", new Vector3(0.14f, 2.61f, 0f), new Vector3(0.4f, 0.045f, 0.05f), 0.02f, AssetLibrary.WoodDark, new Vector3(0f, 0f, -45f));
+            VisualFactory.Round(t, "Cap", new Vector3(0.62f, 2.79f, 0f), new Vector3(0.16f, 0.06f, 0.16f), 0.02f, AssetLibrary.MetalDark);
+            var holder = new GameObject("Bulb"); holder.transform.SetParent(t, false); holder.transform.localPosition = new Vector3(0.62f, 2.47f, 0f);
+            VisualFactory.PH(holder.transform, "lightbulb_led", 0.24f);
+            VisualFactory.Prim(holder.transform, PrimitiveType.Sphere, "Glow", new Vector3(0f, 0.1f, 0f), Vector3.one * 0.13f, AssetLibrary.LampOn, default, false, -1, false);
+            var l = VisualFactory.AddPointLight(t, "Lamp", new Vector3(0.62f, 2.33f, 0f), new Color(1f, 0.8f, 0.55f), 10f, 2.6f);
+            var nl = l.gameObject.AddComponent<NightLight>(); nl.Lamp = l;
+            l.enabled = false;
+        }
+
         // --------------------------------------------------------------------------------------
         // Loot and animals
         // --------------------------------------------------------------------------------------
@@ -571,6 +598,20 @@ namespace Vanlife
             float h = HeightAt(x, z); if (h < 0.2f) { h = 0.2f; }
             var go = new GameObject(species + "_Wild"); go.transform.SetParent(animalsRoot, false); go.transform.position = new Vector3(x, h + 0.08f, z);
             var ai = go.AddComponent<AnimalAI>(); ai.Initialize(species, go.transform.position); Animals.Add(ai);
+        }
+    }
+
+    /// <summary>Switches a lamp light on between dusk and dawn (around 18:48 to 06:30).</summary>
+    public class NightLight : MonoBehaviour
+    {
+        public Light Lamp = null!;
+
+        void Update()
+        {
+            var gm = GameManager.I;
+            if (gm == null || Lamp == null) return;
+            bool on = gm.TimeOfDay >= 18.8f || gm.TimeOfDay < 6.5f;
+            if (Lamp.enabled != on) Lamp.enabled = on;
         }
     }
 }

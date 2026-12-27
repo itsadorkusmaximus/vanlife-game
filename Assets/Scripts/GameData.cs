@@ -7,7 +7,8 @@ namespace Vanlife
     public enum ItemId
     {
         Axe, Food, Water, Meal, CleanWater, Bandage,
-        Wood, Stone, Scrap, Electronics, Fiber, Cloth, Fuel, Herb
+        Wood, Stone, Scrap, Electronics, Fiber, Cloth, Fuel, Herb,
+        Spear, Machete, Club          // added at the end so older saves keep their item numbers
     }
 
     public enum PlaceCategory
@@ -76,6 +77,7 @@ namespace Vanlife
         public Cost[] Costs;
         public bool WallMount;      // hangs on a vertical wall instead of standing on a floor
         public float MountY;        // height of the bottom edge above the floor when hanging on a wall
+        public bool StepCollider;   // the visual builds its own colliders (stairs) instead of one box
 
         public bool IsVehicle => PieceType == BuildPieceType.VehicleCamper || PieceType == BuildPieceType.VehicleRV;
         public bool IsStructural => PieceType != BuildPieceType.None && !IsVehicle;
@@ -123,7 +125,10 @@ namespace Vanlife
 
         static ItemCatalog()
         {
-            Add(ItemId.Axe, "Stone Axe", "Faster gathering and a close-range weapon. Select it and click to swing.", new Color(0.72f, 0.55f, 0.32f), true);
+            Add(ItemId.Axe, "Stone Axe", "Faster gathering and a close-range weapon (36 damage). Select it and click to swing.", new Color(0.72f, 0.55f, 0.32f), true);
+            Add(ItemId.Spear, "Stone Spear", "A long wooden spear with a stone point. Long reach (4.6 m) and 34 damage. Good for wolves and bears.", new Color(0.78f, 0.62f, 0.4f), true);
+            Add(ItemId.Machete, "Scrap Machete", "A sharp blade ground from scrap. Fast swing (0.48 s) and 46 damage.", new Color(0.68f, 0.72f, 0.76f), true);
+            Add(ItemId.Club, "Stone Club", "A heavy wooden club with a stone head. 28 damage.", new Color(0.6f, 0.46f, 0.3f), true);
             Add(ItemId.Food, "Food", "A can or a ration. Eat to restore hunger.", new Color(0.86f, 0.55f, 0.24f), false, true);
             Add(ItemId.Water, "Water", "A bottle of water. Drink to restore thirst.", new Color(0.25f, 0.62f, 0.9f), false, true);
             Add(ItemId.Meal, "Cooked Meal", "A hot meal. Restores a lot of hunger and some health.", new Color(0.95f, 0.72f, 0.36f), false, true);
@@ -146,6 +151,39 @@ namespace Vanlife
         }
 
         public static ItemDef Get(ItemId id) => byId[id];
+    }
+
+    /// <summary>Stats for the weapons a player can swing with a left click.</summary>
+    public struct WeaponDef
+    {
+        public ItemId Id;
+        public string Name;
+        public float Damage, Reach, Cooldown;
+        public int Style;      // 0 axe, 1 spear, 2 machete, 3 club (view model and pose)
+    }
+
+    public static class WeaponCatalog
+    {
+        public static readonly WeaponDef[] All =
+        {
+            new WeaponDef { Id = ItemId.Axe, Name = "Stone Axe", Damage = 36f, Reach = 3.5f, Cooldown = 0.58f, Style = 0 },
+            new WeaponDef { Id = ItemId.Spear, Name = "Stone Spear", Damage = 34f, Reach = 4.6f, Cooldown = 0.72f, Style = 1 },
+            new WeaponDef { Id = ItemId.Machete, Name = "Scrap Machete", Damage = 46f, Reach = 3.2f, Cooldown = 0.48f, Style = 2 },
+            new WeaponDef { Id = ItemId.Club, Name = "Stone Club", Damage = 28f, Reach = 3.0f, Cooldown = 0.62f, Style = 3 },
+        };
+
+        public static bool TryGet(ItemId id, out WeaponDef def)
+        {
+            for (int i = 0; i < All.Length; i++) if (All[i].Id == id) { def = All[i]; return true; }
+            def = default; return false;
+        }
+
+        public static string Names()
+        {
+            var s = "";
+            for (int i = 0; i < All.Length; i++) { if (i > 0) s += ", "; s += All[i].Name; }
+            return s;
+        }
     }
 
     public static class PlaceableCatalog
@@ -261,6 +299,11 @@ namespace Vanlife
             Add("camper_toilet", "Camper Compost Toilet", "A compact waterless toilet with a wooden lid and a vent pipe.", PlaceCategory.Camper, BuildPieceType.None,
                 new Vector2(0.42f, 0.48f), 0.46f, null, 0f, DeviceType.None, C(ItemId.Wood, 2), C(ItemId.Scrap, 1), C(ItemId.Cloth, 1));
 
+            // --- Stairs: a placeable flight of steps that reaches a second floor or a roof ---
+            Add("stairs", "Timber Stairs", "A 1 m wide flight of timber steps with a landing and handrails. It is 3.24 m high and 2.9 m deep: put it on a floor or the ground, then walk up to a roof or a second floor. Fits the camp and hamlet floors.",
+                PlaceCategory.Structure, BuildPieceType.None, new Vector2(1.0f, 2.9f), 3.24f, null, 0f, DeviceType.None, C(ItemId.Wood, 8), C(ItemId.Scrap, 2));
+            byId["stairs"].StepCollider = true;
+
             // --- Wall-mounted items: cabinets, shelves, lights and camper wall gear ---
             AddWall("wall_cabinet", "Wall Cabinet", "A two-door cupboard that hangs on a wall. Press E to open storage. Fits a van or RV wall.",
                 new Vector2(0.7f, 0.3f), 0.5f, 1.3f, DeviceType.Cabinet, C(ItemId.Wood, 3), C(ItemId.Scrap, 1));
@@ -322,6 +365,12 @@ namespace Vanlife
         {
             new RecipeDef { Id = "axe", Name = "Stone Axe", Description = "A sharp axe for fast gathering and defense.", Output = ItemId.Axe, OutputCount = 1,
                 Costs = new[] { new Cost(ItemId.Wood, 2), new Cost(ItemId.Stone, 2) } },
+            new RecipeDef { Id = "spear", Name = "Stone Spear", Description = "Long reach (4.6 m), 34 damage. Good for keeping wolves and bears away.", Output = ItemId.Spear, OutputCount = 1,
+                Costs = new[] { new Cost(ItemId.Wood, 3), new Cost(ItemId.Scrap, 1) } },
+            new RecipeDef { Id = "machete", Name = "Scrap Machete", Description = "Fast swing (0.48 s), 46 damage. The strongest close weapon.", Output = ItemId.Machete, OutputCount = 1,
+                Costs = new[] { new Cost(ItemId.Scrap, 4), new Cost(ItemId.Cloth, 1) } },
+            new RecipeDef { Id = "club", Name = "Stone Club", Description = "28 damage. Cheap and sturdy.", Output = ItemId.Club, OutputCount = 1,
+                Costs = new[] { new Cost(ItemId.Wood, 4), new Cost(ItemId.Stone, 2) } },
             new RecipeDef { Id = "bandage", Name = "Bandage", Description = "Heals 35 health. Needs Cloth and a Herb.", Output = ItemId.Bandage, OutputCount = 1,
                 Costs = new[] { new Cost(ItemId.Cloth, 1), new Cost(ItemId.Herb, 1) } },
             new RecipeDef { Id = "meal", Name = "Cooked Meal", Description = "Restores 65 hunger and 15 health.", Output = ItemId.Meal, OutputCount = 1,

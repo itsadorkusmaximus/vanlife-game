@@ -29,7 +29,7 @@ namespace Vanlife
         float interactCooldown;
         float lastDamageTime = -99f;
         float swimDelay;
-        Transform? viewAxe;
+        Transform?[] viewWeapons = new Transform?[4];   // 0 axe, 1 spear, 2 machete, 3 club
         float swingT;
         InteractableBase? targetInteractable;
         PlacedObject? targetPlaced;
@@ -65,23 +65,69 @@ namespace Vanlife
             data.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
             data.renderShadows = true;
 
-            BuildViewAxe();
+            BuildViewWeapons();
         }
 
-        void BuildViewAxe()
+        /// <summary>First-person view models for each weapon. Only the selected weapon is shown.</summary>
+        void BuildViewWeapons()
         {
-            var root = new GameObject("ViewAxe");
-            root.transform.SetParent(Cam.transform, false);
-            root.transform.localPosition = new Vector3(0.33f, -0.32f, 0.55f);
-            root.transform.localRotation = Quaternion.Euler(-18f, -28f, 12f);
-            root.transform.localScale = Vector3.one * 0.62f;
-            VisualFactory.Round(root.transform, "Handle", new Vector3(0, 0.03f, 0), new Vector3(0.04f, 0.52f, 0.045f), 0.016f, AssetLibrary.WoodTrim, default, false);
-            VisualFactory.Round(root.transform, "Grip", new Vector3(0, -0.12f, 0), new Vector3(0.046f, 0.2f, 0.051f), 0.018f, AssetLibrary.FabricDark, default, false);
-            VisualFactory.Round(root.transform, "Head", new Vector3(-0.075f, 0.27f, 0), new Vector3(0.21f, 0.12f, 0.06f), 0.022f, AssetLibrary.MetalLight, default, false);
-            VisualFactory.Round(root.transform, "Blade", new Vector3(-0.165f, 0.255f, 0), new Vector3(0.1f, 0.17f, 0.035f), 0.015f, AssetLibrary.Chrome, new Vector3(0, 0, 8f), false);
-            VisualFactory.Round(root.transform, "Back", new Vector3(0.035f, 0.27f, 0), new Vector3(0.075f, 0.1f, 0.065f), 0.02f, AssetLibrary.MetalDark, default, false);
-            viewAxe = root.transform;
-            viewAxe.gameObject.SetActive(false);
+            // 0: Stone Axe
+            var axe = new GameObject("ViewAxe").transform;
+            axe.SetParent(Cam.transform, false);
+            axe.localPosition = new Vector3(0.33f, -0.32f, 0.55f);
+            axe.localRotation = Quaternion.Euler(-18f, -28f, 12f);
+            axe.localScale = Vector3.one * 0.62f;
+            VisualFactory.Round(axe, "Handle", new Vector3(0, 0.03f, 0), new Vector3(0.04f, 0.52f, 0.045f), 0.016f, AssetLibrary.WoodTrim, default, false);
+            VisualFactory.Round(axe, "Grip", new Vector3(0, -0.12f, 0), new Vector3(0.046f, 0.2f, 0.051f), 0.018f, AssetLibrary.FabricDark, default, false);
+            VisualFactory.Round(axe, "Head", new Vector3(-0.075f, 0.27f, 0), new Vector3(0.21f, 0.12f, 0.06f), 0.022f, AssetLibrary.MetalLight, default, false);
+            VisualFactory.Round(axe, "Blade", new Vector3(-0.165f, 0.255f, 0), new Vector3(0.1f, 0.17f, 0.035f), 0.015f, AssetLibrary.Chrome, new Vector3(0, 0, 8f), false);
+            VisualFactory.Round(axe, "Back", new Vector3(0.035f, 0.27f, 0), new Vector3(0.075f, 0.1f, 0.065f), 0.02f, AssetLibrary.MetalDark, default, false);
+            viewWeapons[0] = axe;
+
+            // 1: Stone Spear: a long shaft that reaches forward from the lower right corner
+            var spear = new GameObject("ViewSpear").transform;
+            spear.SetParent(Cam.transform, false);
+            spear.localPosition = new Vector3(0.3f, -0.36f, 0.62f);
+            spear.localRotation = Quaternion.Euler(72f, -14f, 8f);
+            spear.localScale = Vector3.one * 0.62f;
+            VisualFactory.Round(spear, "Shaft", new Vector3(0f, 0.55f, 0f), new Vector3(0.036f, 1.8f, 0.036f), 0.015f, AssetLibrary.WoodTrim, default, false);
+            VisualFactory.Round(spear, "ShaftLow", new Vector3(0f, -0.1f, 0f), new Vector3(0.044f, 0.36f, 0.044f), 0.018f, AssetLibrary.FabricDark, default, false);
+            VisualFactory.Round(spear, "Bind", new Vector3(0f, 1.36f, 0f), new Vector3(0.06f, 0.13f, 0.06f), 0.022f, AssetLibrary.FabricDark, default, false);
+            VisualFactory.Round(spear, "Point", new Vector3(0f, 1.5f, 0f), new Vector3(0.08f, 0.24f, 0.05f), 0.02f, AssetLibrary.MetalLight, default, false);
+            VisualFactory.Round(spear, "Tip", new Vector3(0f, 1.65f, 0f), new Vector3(0.03f, 0.1f, 0.028f), 0.012f, AssetLibrary.Chrome, default, false);
+            viewWeapons[1] = spear;
+
+            // 2: Scrap Machete
+            var machete = new GameObject("ViewMachete").transform;
+            machete.SetParent(Cam.transform, false);
+            machete.localPosition = new Vector3(0.33f, -0.32f, 0.55f);
+            machete.localRotation = Quaternion.Euler(-18f, -28f, 12f);
+            machete.localScale = Vector3.one * 0.62f;
+            VisualFactory.Round(machete, "Grip", new Vector3(0, -0.02f, 0), new Vector3(0.045f, 0.22f, 0.05f), 0.018f, AssetLibrary.WoodDark, default, false);
+            VisualFactory.Round(machete, "Guard", new Vector3(0, 0.1f, 0), new Vector3(0.11f, 0.035f, 0.06f), 0.014f, AssetLibrary.MetalDark, default, false);
+            VisualFactory.Round(machete, "Blade", new Vector3(0.01f, 0.36f, 0), new Vector3(0.085f, 0.52f, 0.02f), 0.008f, AssetLibrary.Chrome, default, false);
+            VisualFactory.Round(machete, "BladeTip", new Vector3(0.035f, 0.63f, 0), new Vector3(0.05f, 0.12f, 0.02f), 0.008f, AssetLibrary.MetalLight, new Vector3(0, 0, -18f), false);
+            viewWeapons[2] = machete;
+
+            // 3: Stone Club
+            var club = new GameObject("ViewClub").transform;
+            club.SetParent(Cam.transform, false);
+            club.localPosition = new Vector3(0.34f, -0.33f, 0.55f);
+            club.localRotation = Quaternion.Euler(-18f, -28f, 12f);
+            club.localScale = Vector3.one * 0.62f;
+            VisualFactory.Round(club, "Handle", new Vector3(0, -0.02f, 0), new Vector3(0.05f, 0.4f, 0.055f), 0.02f, AssetLibrary.WoodTrim, default, false);
+            VisualFactory.Round(club, "Head", new Vector3(0, 0.3f, 0), new Vector3(0.13f, 0.28f, 0.13f), 0.055f, AssetLibrary.WoodDark, default, false);
+            VisualFactory.Round(club, "Wrap", new Vector3(0, 0.17f, 0), new Vector3(0.07f, 0.12f, 0.075f), 0.025f, AssetLibrary.FabricDark, default, false);
+            VisualFactory.Round(club, "Spike", new Vector3(0.1f, 0.3f, 0), new Vector3(0.07f, 0.09f, 0.07f), 0.02f, AssetLibrary.StoneTop, default, false);
+            viewWeapons[3] = club;
+
+            HideWeaponViews();
+        }
+
+        void HideWeaponViews()
+        {
+            for (int i = 0; i < viewWeapons.Length; i++)
+                if (viewWeapons[i] != null && viewWeapons[i]!.gameObject.activeSelf) viewWeapons[i]!.gameObject.SetActive(false);
         }
 
         public void Teleport(Vector3 pos, float yaw, float pitch = 0f)
@@ -109,7 +155,7 @@ namespace Vanlife
         void Update()
         {
             if (!game.Started || game.Ui == null) return;
-            if (game.Ui.PauseMenuOpen) { if (viewAxe != null) viewAxe.gameObject.SetActive(false); return; }
+            if (game.Ui.PauseMenuOpen) { HideWeaponViews(); return; }
 
             float dt = Time.deltaTime;
             // Apply live settings (menu sliders / toggles take effect at once).
@@ -117,12 +163,12 @@ namespace Vanlife
             AudioListener.volume = GameSettings.Volume;
             DamageFlash = Mathf.Max(0f, DamageFlash - dt * 2.5f);
             UpdateSurvival(dt);
-            if (IsDead) { if (Driving != null) StopDriving(false); PromptText = ""; TargetHint = ""; if (viewAxe != null) viewAxe.gameObject.SetActive(false); return; }
+            if (IsDead) { if (Driving != null) StopDriving(false); PromptText = ""; TargetHint = ""; HideWeaponViews(); return; }
             if (climbCooldown > 0f) climbCooldown -= dt;
             if (game.InputBlocked || game.Ui.AnyModalOpen)
             {
                 PromptText = ""; TargetHint = ""; targetInteractable = null; targetPlaced = null; targetVehicle = null; targetNpc = null;
-                if (viewAxe != null) viewAxe.gameObject.SetActive(false);
+                HideWeaponViews();
                 return;
             }
 
@@ -283,7 +329,7 @@ namespace Vanlife
             if (game.Build != null && game.Build.IsBusy) return false;
             Driving = vh; vh.BeginDriving();
             CC.enabled = false; verticalVel = 0f; IsSwimming = false;
-            if (viewAxe != null) viewAxe.gameObject.SetActive(false);
+            HideWeaponViews();
             PromptText = ""; TargetHint = ""; targetInteractable = null; targetVehicle = null; targetPlaced = null;
             game.Notify($"Driving {vh.Def.Name}. W/S drive or reverse, A/D steer, Space brake, E exit.", 5f);
             return true;
@@ -317,7 +363,7 @@ namespace Vanlife
             // Chase camera behind and above the vehicle
             CamPivot.localPosition = new Vector3(0f, 3.7f, -8.4f);
             CamPivot.localRotation = Quaternion.Euler(13f, 0f, 0f);
-            if (viewAxe != null && viewAxe.gameObject.activeSelf) viewAxe.gameObject.SetActive(false);
+            HideWeaponViews();
             // The bottom-left control panel switches to the driving keys while driving.
             TargetHint = "";
             PromptText = "";
@@ -419,10 +465,13 @@ namespace Vanlife
                 var npc = hit.collider.GetComponentInParent<NpcController>();
                 if (npc != null)
                 {
-                    targetNpc = npc; PromptText = npc.Prompt; TargetHint = npc.Hint;
+                    targetNpc = npc;
+                    if (npc.KnockedOut) { PromptText = "[R] Steal from " + npc.DisplayName; TargetHint = npc.DisplayName + " is knocked out. Press [R] to steal from them."; }
+                    else if (npc.Angry) { PromptText = "[E] Talk to " + npc.DisplayName; TargetHint = npc.DisplayName + " is angry. They will not talk or trade."; }
+                    else { PromptText = npc.Prompt; TargetHint = npc.Hint + "  You can attack with a weapon [1-6] and click."; }
                 }
                 var ai = hit.collider.GetComponentInParent<AnimalAI>();
-                if (ai != null) TargetHint = ai.DisplayName + " — select the Stone Axe [1] and click to hunt.";
+                if (ai != null) TargetHint = ai.DisplayName + " — select a weapon [1-6] and click to hunt.";
             }
         }
 
@@ -453,8 +502,16 @@ namespace Vanlife
             }
             if (Input.GetKeyDown(KeyCode.E) && interactCooldown <= 0f && targetNpc != null && targetInteractable == null && targetVehicle == null)
             {
-                game.OpenNpc(targetNpc);
+                if (targetNpc!.KnockedOut) game.Notify(targetNpc.DisplayName + " is knocked out. Press [R] to steal from them.");
+                else if (targetNpc.Angry) game.Notify(targetNpc.DisplayName + " is angry and will not talk to you.");
+                else game.OpenNpc(targetNpc);
                 interactCooldown = 0.35f;
+            }
+            if (Input.GetKeyDown(KeyCode.R) && interactCooldown <= 0f && targetNpc != null && targetNpc.KnockedOut)
+            {
+                targetNpc.TrySteal(Inventory, out string stealMsg);
+                game.Notify(stealMsg);
+                interactCooldown = 0.3f;
             }
             if (Input.GetKeyDown(KeyCode.G) && targetPlaced != null)
             {
@@ -462,27 +519,33 @@ namespace Vanlife
                 else if (game.Build.BeginMove(targetPlaced)) { PromptText = ""; }
                 return;
             }
-            if (Input.GetMouseButtonDown(0) && attackCooldown <= 0f && Inventory.SelectedIs(ItemId.Axe))
-                AxeSwing();
+            if (Input.GetMouseButtonDown(0) && attackCooldown <= 0f)
+            {
+                var slot = Inventory.Selected;
+                if (slot.count > 0 && WeaponCatalog.TryGet(slot.item, out WeaponDef wd)) SwingWeapon(wd);
+            }
         }
 
-        void AxeSwing()
+        /// <summary>Swings the selected weapon along the view ray. It hits villagers, animals and gatherable nodes.</summary>
+        public void SwingWeapon(WeaponDef wd)
         {
-            attackCooldown = 0.58f; swingT = 1f;
+            attackCooldown = wd.Cooldown; swingT = 1f;
             Ray ray = new Ray(Cam.transform.position, Cam.transform.forward);
-            var hits = Physics.RaycastAll(ray, 3.5f, Layers.InteractBit | Layers.StructureBit, QueryTriggerInteraction.Collide);
+            var hits = Physics.RaycastAll(ray, wd.Reach, Layers.InteractBit | Layers.StructureBit, QueryTriggerInteraction.Collide);
             System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
             foreach (var hit in hits)
             {
+                var npc = hit.collider.GetComponentInParent<NpcController>();
+                if (npc != null) { npc.TakeHit(wd.Damage, this); return; }
                 var animal = hit.collider.GetComponentInParent<AnimalAI>();
-                if (animal != null) { animal.DamageFrom(36f, transform.position); return; }
+                if (animal != null) { animal.DamageFrom(wd.Damage, transform.position); return; }
                 var node = hit.collider.GetComponentInParent<ResourceNode>();
                 if (node != null)
                 {
                     if (node.Kind == ResourceKind.Wood || node.Kind == ResourceKind.Stone || node.Kind == ResourceKind.Plant || node.Kind == ResourceKind.Berry)
                     {
                         node.Gather(this, true);
-                        attackCooldown = 0.72f;
+                        attackCooldown = Mathf.Max(attackCooldown, 0.72f);
                     }
                     else if (node.Kind == ResourceKind.Water) game.Notify("Hold [E] at the shore to collect water.");
                     return;
@@ -523,17 +586,40 @@ namespace Vanlife
 
         void UpdateViewModel(float dt)
         {
-            if (viewAxe != null)
+            int style = -1;
+            if (!(game.Build != null && game.Build.IsBusy))
             {
-                bool show = Inventory.SelectedIs(ItemId.Axe) && !(game.Build != null && game.Build.IsBusy);
-                if (viewAxe.gameObject.activeSelf != show) viewAxe.gameObject.SetActive(show);
-                if (show)
-                {
-                    swingT = Mathf.Max(0f, swingT - dt * 4.4f);
-                    float sw = Mathf.Sin(swingT * Mathf.PI);
-                    viewAxe.localPosition = new Vector3(0.33f - sw * 0.12f, -0.32f + sw * 0.04f - Mathf.Abs(Mathf.Sin(bobTimer)) * 0.006f, 0.55f + sw * 0.09f);
-                    viewAxe.localRotation = Quaternion.Euler(-18f - sw * 62f, -28f + sw * 18f, 12f - sw * 28f);
-                }
+                var slot = Inventory.Selected;
+                if (slot.count > 0 && WeaponCatalog.TryGet(slot.item, out WeaponDef wd)) style = wd.Style;
+            }
+            for (int i = 0; i < viewWeapons.Length; i++)
+            {
+                var v = viewWeapons[i]; if (v == null) continue;
+                bool show = i == style;
+                if (v.gameObject.activeSelf != show) v.gameObject.SetActive(show);
+            }
+            if (style < 0 || viewWeapons[style] == null) return;
+            var view = viewWeapons[style]!;
+            swingT = Mathf.Max(0f, swingT - dt * 4.4f);
+            float sw = Mathf.Sin(swingT * Mathf.PI);
+            float bob = Mathf.Abs(Mathf.Sin(bobTimer)) * 0.006f;
+            if (style == 1)
+            {
+                // Spear: thrust forward
+                view.localPosition = new Vector3(0.3f - sw * 0.05f, -0.36f + sw * 0.05f - bob, 0.62f + sw * 0.3f);
+                view.localRotation = Quaternion.Euler(72f - sw * 14f, -14f, 8f);
+            }
+            else if (style == 2)
+            {
+                // Machete: quick slash across the view
+                view.localPosition = new Vector3(0.33f - sw * 0.16f, -0.32f + sw * 0.05f - bob, 0.55f + sw * 0.08f);
+                view.localRotation = Quaternion.Euler(-18f - sw * 44f, -28f + sw * 34f, 12f - sw * 40f);
+            }
+            else
+            {
+                // Axe and club: overhead swing
+                view.localPosition = new Vector3(0.33f - sw * 0.12f, -0.32f + sw * 0.04f - bob, 0.55f + sw * 0.09f);
+                view.localRotation = Quaternion.Euler(-18f - sw * 62f, -28f + sw * 18f, 12f - sw * 28f);
             }
         }
 

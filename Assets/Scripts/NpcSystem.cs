@@ -22,11 +22,19 @@ namespace Vanlife
         public bool QuestDone;
         public int TradesDone;
         public float WanderRadius = 1.8f;
+        // Combat and theft: villagers can be attacked, knocked out and robbed.
+        public Cost[] Stock = new Cost[0], StartStock = new Cost[0];
+        public float Health = 60f, MaxHealth = 60f;
+        public bool KnockedOut, Angry;
+        public const float KnockedTime = 25f;
 
         CharacterController cc;
         Vector3 home, wanderTarget;
         float wanderTimer, verticalVel, seed, yaw;
+        float downTimer, shoveTimer;
         Transform visual;
+        Vector3 visualHome;
+        Quaternion visualRot = Quaternion.identity;
 
         public string RoleName => Role == NpcRole.Trader ? "Trader" : Role == NpcRole.Mechanic ? "Mechanic" : "Settler";
         public bool HasOffers => OfferCosts != null && OfferCosts.Length > 0;
@@ -43,7 +51,17 @@ namespace Vanlife
             cc = gameObject.AddComponent<CharacterController>();
             cc.height = 1.78f; cc.radius = 0.3f; cc.center = new Vector3(0f, 0.89f, 0f); cc.stepOffset = 0.35f; cc.slopeLimit = 40f;
             visual = BuildVisual(transform, Style).transform;
+            visualHome = visual.localPosition; visualRot = visual.localRotation;
             wanderTarget = pos; wanderTimer = Random.Range(3f, 7f);
+        }
+
+        /// <summary>Returns the villager to the state of a new game (awake, calm, full stock, no trades done).</summary>
+        public void ResetState()
+        {
+            QuestDone = false; TradesDone = 0; Angry = false; KnockedOut = false; downTimer = 0f; shoveTimer = 0f; Health = MaxHealth;
+            if (Stock != null && StartStock != null)
+                for (int i = 0; i < Stock.Length && i < StartStock.Length; i++) Stock[i] = StartStock[i];
+            ApplyDownVisual(false);
         }
 
         void Update()
@@ -52,8 +70,26 @@ namespace Vanlife
             if (gm == null || gm.Player == null || cc == null || !gm.Started) return;
             float dt = Time.deltaTime; if (dt <= 0f) return;
             var player = gm.Player;
+            if (KnockedOut)
+            {
+                // Lying on the ground until the timer ends.
+                downTimer -= dt;
+                if (downTimer <= 0f) WakeUp();
+                return;
+            }
             Vector3 pos = transform.position;
             Vector3 to = player.transform.position - pos; to.y = 0f; float dist = to.magnitude;
+            if (Angry && !player.IsDead && dist < 1.9f)
+            {
+                // An attacked villager shoves the player back.
+                shoveTimer -= dt;
+                if (shoveTimer <= 0f)
+                {
+                    shoveTimer = 1.7f;
+                    player.TakeDamage(5f, DisplayName);
+                    gm.Notify(DisplayName + " shoves you back!", 2f);
+                }
+            }
             Vector3 move = Vector3.zero; float speed = 0f;
 
             if (dist < 4.2f && !player.IsDead)
@@ -95,6 +131,70 @@ namespace Vanlife
         }
 
         // ------------------------------------------------------------------------------------
+        // Combat and theft
+        // ------------------------------------------------------------------------------------
+        /// <summary>A weapon hit. Two hits knock a villager out; they stay angry after they wake.</summary>
+        public void TakeHit(float dmg, PlayerController p)
+        {
+            var gm = GameManager.I;
+            if (KnockedOut) return;
+            Health -= dmg; Angry = true; shoveTimer = 0.5f;
+            Vector3 to = p.transform.position - transform.position; to.y = 0f;
+            if (to.sqrMagnitude > 0.01f) yaw = Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg;
+            if (Health <= 0f)
+            {
+                Health = 0f; KnockedOut = true; downTimer = KnockedTime;
+                ApplyDownVisual(true);
+                gm?.Notify(DisplayName + " is knocked out! Press [R] to steal from them.", 4f);
+            }
+            else
+            {
+                gm?.Notify(DisplayName + " is hurt (" + Mathf.CeilToInt(Health) + " of " + Mathf.CeilToInt(MaxHealth) + " hp left). They will remember that.", 3f);
+            }
+        }
+
+        public void WakeUp()
+        {
+            KnockedOut = false; downTimer = 0f; Health = MaxHealth;
+            ApplyDownVisual(false);
+        }
+
+        void ApplyDownVisual(bool down)
+        {
+            if (visual == null) return;
+            visual.localRotation = down ? visualRot * Quaternion.Euler(-82f, 0f, 0f) : visualRot;
+            visual.localPosition = down ? visualHome + new Vector3(0f, 0.14f, -0.1f) : visualHome;
+        }
+
+        /// <summary>Takes one item from a knocked-out villager's stock. Returns false and says why when it fails.</summary>
+        public bool TrySteal(InventorySystem inv, out string msg)
+        {
+            msg = "";
+            if (!KnockedOut) { msg = DisplayName + " is awake. Knock them out first."; return false; }
+            if (Stock != null)
+            {
+                for (int i = 0; i < Stock.Length; i++)
+                {
+                    if (Stock[i].amount <= 0) continue;
+                    if (!CanReceive(inv, new[] { new Cost(Stock[i].item, 1) })) { msg = "Your backpack is full."; return false; }
+                    inv.Add(Stock[i].item, 1);
+                    Stock[i].amount--;
+                    msg = "Stole 1 " + ItemCatalog.Get(Stock[i].item).Name + " from " + DisplayName + ".";
+                    return true;
+                }
+            }
+            msg = "There is nothing left to steal from " + DisplayName + ".";
+            return false;
+        }
+
+        public int StockTotal()
+        {
+            int n = 0;
+            if (Stock != null) for (int i = 0; i < Stock.Length; i++) n += Mathf.Max(0, Stock[i].amount);
+            return n;
+        }
+
+        // ------------------------------------------------------------------------------------
         // Trading and requests
         // ------------------------------------------------------------------------------------
         public bool CanAffordOffer(int index, InventorySystem inv)
@@ -103,6 +203,7 @@ namespace Vanlife
         public bool TryOffer(int index, InventorySystem inv, out string msg)
         {
             msg = "";
+            if (Angry) { msg = DisplayName + " refuses to trade with you."; return false; }
             if (index < 0 || index >= OfferCosts.Length || index >= OfferRewards.Length) return false;
             if (!inv.CanAfford(OfferCosts[index])) { msg = "Missing materials for: " + OfferText[index]; return false; }
             if (!CanReceive(inv, OfferRewards[index])) { msg = "Your backpack is full."; return false; }
@@ -117,6 +218,7 @@ namespace Vanlife
         {
             msg = "";
             if (!HasQuest) return false;
+            if (Angry) { msg = DisplayName + " does not want your help now."; return false; }
             if (QuestDone) { msg = $"{DisplayName}: \"Thank you again for your help.\""; return false; }
             if (!inv.CanAfford(QuestCosts)) { msg = "You still need: " + CostText(QuestCosts); return false; }
             if (!CanReceive(inv, QuestRewards)) { msg = "Your backpack is full. Free some space first."; return false; }
@@ -242,6 +344,7 @@ namespace Vanlife
             mara.OfferText = new[] { "Wood for scrap", "Stone for cloth", "Fiber for electronics", "Scrap for a bandage" };
             mara.OfferCosts = new[] { new[] { new Cost(ItemId.Wood, 8) }, new[] { new Cost(ItemId.Stone, 6) }, new[] { new Cost(ItemId.Fiber, 5) }, new[] { new Cost(ItemId.Scrap, 5) } };
             mara.OfferRewards = new[] { new[] { new Cost(ItemId.Scrap, 3) }, new[] { new Cost(ItemId.Cloth, 2) }, new[] { new Cost(ItemId.Electronics, 1) }, new[] { new Cost(ItemId.Bandage, 1) } };
+            mara.Stock = new[] { new Cost(ItemId.Scrap, 2), new Cost(ItemId.Cloth, 1), new Cost(ItemId.Bandage, 1) }; mara.StartStock = (Cost[])mara.Stock.Clone();
             BuildStall(parent, new Vector3(5.5f, WorldBuilder.HeightAt(5.5f, -35.1f), -35.1f), 235f);
 
             // --- Ben, the mechanic at the hamlet, beside the abandoned RV ---
@@ -252,6 +355,7 @@ namespace Vanlife
             ben.QuestDesc = "Ben is short on scrap to finish his tools. Bring him 8 scrap.";
             ben.QuestCosts = new[] { new Cost(ItemId.Scrap, 8) };
             ben.QuestRewards = new[] { new Cost(ItemId.Electronics, 2), new Cost(ItemId.Fuel, 1) };
+            ben.Stock = new[] { new Cost(ItemId.Scrap, 3), new Cost(ItemId.Electronics, 1), new Cost(ItemId.Fuel, 1) }; ben.StartStock = (Cost[])ben.Stock.Clone();
             BuildWorkbench(parent, new Vector3(56.4f, WorldBuilder.HeightAt(56.4f, 32.4f), 32.4f), 40f);
 
             // --- Lena, a settler at the hamlet houses ---
@@ -262,6 +366,7 @@ namespace Vanlife
             lena.QuestDesc = "Lena has not eaten a warm meal in days. Bring her 3 hot meals.";
             lena.QuestCosts = new[] { new Cost(ItemId.Meal, 3) };
             lena.QuestRewards = new[] { new Cost(ItemId.Bandage, 2), new Cost(ItemId.CleanWater, 2) };
+            lena.Stock = new[] { new Cost(ItemId.CleanWater, 1), new Cost(ItemId.Bandage, 1), new Cost(ItemId.Food, 2) }; lena.StartStock = (Cost[])lena.Stock.Clone();
             BuildCrates(parent, new Vector3(44.3f, WorldBuilder.HeightAt(44.3f, 36.9f), 36.9f), -20f);
         }
 
@@ -302,6 +407,7 @@ namespace Vanlife
             // Free Poly Haven models as goods, plus a few simple wares.
             PHAt(t, "metal_toolbox", 0.4f, new Vector3(0f, 0.96f, -0.02f), 24f);
             PHAt(t, "cardboard_box_01", 0.36f, new Vector3(0.52f, 0.96f, 0.06f), -18f);
+            PHAt(t, "classic_laptop", 0.36f, new Vector3(-0.62f, 0.965f, -0.14f), 28f);
             VisualFactory.Round(t, "BandageRoll", new Vector3(-0.5f, 0.99f, 0.1f), new Vector3(0.16f, 0.07f, 0.12f), 0.025f, AssetLibrary.Cream, new Vector3(0f, 18f, 0f));
             VisualFactory.Round(t, "BandageRoll2", new Vector3(-0.34f, 1.0f, -0.14f), new Vector3(0.15f, 0.07f, 0.12f), 0.025f, AssetLibrary.Cream, new Vector3(0f, -22f, 0f));
             VisualFactory.Round(t, "WaterCan", new Vector3(-0.16f, 1.04f, 0.16f), new Vector3(0.13f, 0.17f, 0.13f), 0.03f, AssetLibrary.BluePlastic);

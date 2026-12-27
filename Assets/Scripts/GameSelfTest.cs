@@ -566,6 +566,7 @@ namespace Vanlife
             var maraAfter = gm.World.Npcs.Find(n => n != null && n.NpcId == "mara");
             var benAfter = gm.World.Npcs.Find(n => n != null && n.NpcId == "ben");
             var lenaAfter = gm.World.Npcs.Find(n => n != null && n.NpcId == "lena");
+            Check(benAfter != null && benAfter.StockTotal() == 0 && !benAfter.Angry && !benAfter.KnockedOut, "load keeps the stolen stock empty and wakes the villager calm: stock " + (benAfter != null ? benAfter.StockTotal() : -1));
             Check(maraAfter != null && maraAfter.TradesDone == 1 && lenaAfter != null && lenaAfter.QuestDone && benAfter != null && benAfter.QuestDone,
                 "load restores villager trades and finished requests: trades " + (maraAfter != null ? maraAfter.TradesDone : -1) + " lena " + (lenaAfter != null && lenaAfter.QuestDone) + " ben " + (benAfter != null && benAfter.QuestDone));
             Check(gm.Started && !gm.Player.IsDead, "game is playable after load");
@@ -1035,6 +1036,45 @@ namespace Vanlife
             yield return new WaitForSecondsRealtime(0.25f);
             yield return Shot("18b_on_cabin_roof.png");
 
+            // 3b) Timber stairs: place one at the camp and walk up it with the real controller.
+            {
+                float campY0 = WorldBuilder.HeightAt(-8.0f, -34.5f);
+                Vector3 sp = new Vector3(-8.0f, campY0, -34.5f);
+                var stairs = gm.Build.PlaceDirect("stairs", sp, 0f, false, 0, true);
+                int cols = 0; float topStep = 0f, topLanding = 0f;
+                if (stairs != null)
+                {
+                    foreach (var col in stairs.GetComponentsInChildren<BoxCollider>())
+                    {
+                        if (col.gameObject.layer != Layers.Placed) continue;   // other boxes still hold a collider waiting to be destroyed this frame
+                        cols++;
+                        // Collider bounds are not computed yet in the frame the stairs are built; use the box transform instead.
+                        float rel = col.transform.position.y + Mathf.Abs(col.transform.lossyScale.y) * 0.5f * col.size.y - stairs.transform.position.y;
+                        topStep = Mathf.Max(topStep, rel);
+                        if (rel > 3.2f) topLanding = Mathf.Max(topLanding, rel);
+                    }
+                }
+                Log("STAIRS placed=" + (stairs != null) + " colliders=" + cols + " topStep=" + topStep.ToString("0.00") + " landing=" + topLanding.ToString("0.00") + " at=" + (stairs != null ? stairs.transform.position.ToString("0.00") : "-"));
+                Check(stairs != null && cols == 10 && Mathf.Abs(topStep - 3.24f) < 0.02f && Mathf.Abs(topLanding - 3.24f) < 0.02f && PlaceableCatalog.Get("stairs").StepCollider,
+                    "timber stairs place with 10 step colliders and a top at 3.24 m: colliders " + cols + " top " + topStep.ToString("0.00"));
+                if (stairs != null)
+                {
+                    float by = stairs.transform.position.y, sx = stairs.transform.position.x, sz = stairs.transform.position.z;
+                    p.Teleport(new Vector3(sx, by + 0.12f, sz - 1.85f), 0f, 0f);
+                    yield return null;
+                    float startY = p.transform.position.y;
+                    for (int i = 0; i < 50; i++) p.CC.Move(new Vector3(0f, -0.03f, 0.06f));
+                    float endY = p.transform.position.y;
+                    Log("STAIRSWALK startY=" + startY.ToString("0.00") + " end=" + p.transform.position.ToString("0.00") + " top=" + (by + 3.24f).ToString("0.00"));
+                    Check(endY > by + 3.05f, "player walks up the timber stairs to the top landing: feet y " + endY.ToString("0.00") + " expected " + (by + 3.24f).ToString("0.00"));
+                    yield return new WaitForSecondsRealtime(0.3f);
+                    Check(p.CC.isGrounded && p.transform.position.y > by + 3.05f, "player stands on the stairs landing: grounded=" + p.CC.isGrounded + " y=" + p.transform.position.y.ToString("0.00"));
+                    Stand(new Vector3(sx + 2.2f, WorldBuilder.HeightAt(sx + 2.2f, sz - 2.4f) + 0.12f, sz - 2.4f), new Vector3(sx, by + 1.7f, sz));
+                    yield return new WaitForSecondsRealtime(0.4f);
+                    yield return Shot("20_timber_stairs.png");
+                }
+            }
+
             // 4) Villagers: aiming prompt, talk window, a trade and the two requests.
             var mara = gm.World.Npcs.Find(n => n != null && n.NpcId == "mara");
             var ben = gm.World.Npcs.Find(n => n != null && n.NpcId == "ben");
@@ -1088,6 +1128,53 @@ namespace Vanlife
                 int scrap0 = inv.Count(ItemId.Scrap), el0 = inv.Count(ItemId.Electronics), fuel0 = inv.Count(ItemId.Fuel);
                 bool ok = ben.TryCompleteQuest(inv, out string m1);
                 Check(ok && inv.Count(ItemId.Scrap) == scrap0 - 8 && inv.Count(ItemId.Electronics) == el0 + 2 && inv.Count(ItemId.Fuel) == fuel0 + 1 && ben.QuestDone, "Ben's request takes 8 scrap and pays 2 electronics and 1 fuel: \"" + m1 + "\"");
+            }
+            // Graphics: lamp posts with free Poly Haven bulbs at the camp and along the hamlet street.
+            int lamps = UnityEngine.Object.FindObjectsByType<NightLight>(FindObjectsSortMode.None).Length;
+            Check(lamps >= 4, "lamp posts with free Poly Haven bulbs stand at the camp and the hamlet: " + lamps);
+
+            // Weapons: four weapons exist and every one has a crafting recipe.
+            Check(WeaponCatalog.All.Length == 4, "four weapons are available: " + WeaponCatalog.Names());
+            bool allRecipes = true;
+            foreach (var wd0 in WeaponCatalog.All)
+            {
+                bool found = false;
+                foreach (var rc in RecipeCatalog.All) if (rc.Output == wd0.Id) found = true;
+                if (!found) allRecipes = false;
+            }
+            Check(allRecipes, "every weapon has a crafting recipe");
+
+            // Attack and steal: knock Ben out with the spear, then take from his stock.
+            if (ben != null)
+            {
+                WeaponCatalog.TryGet(ItemId.Spear, out WeaponDef spear);
+                Vector3 bp = ben.transform.position;
+                Vector3 feet = new Vector3(bp.x - 0.2f, WorldBuilder.HeightAt(bp.x - 0.2f, bp.z - 2.0f) + 0.12f, bp.z - 2.0f);
+                Stand(feet, bp + Vector3.up * 1.25f);
+                yield return new WaitForSecondsRealtime(0.6f);
+                int stock0 = ben.StockTotal();
+                int scrapB0 = inv.Count(ItemId.Scrap);
+                p.SwingWeapon(spear);
+                yield return new WaitForSecondsRealtime(0.2f);
+                Log("ATTACK1 ben hp=" + ben.Health.ToString("0.0") + " knocked=" + ben.KnockedOut + " angry=" + ben.Angry + " dist=" + Vector3.Distance(p.transform.position, ben.transform.position).ToString("0.00"));
+                Check(ben.Angry && !ben.KnockedOut && ben.Health < ben.MaxHealth, "a spear hit hurts Ben and makes him angry: hp " + ben.Health.ToString("0.0") + " angry=" + ben.Angry);
+                bool refused = !ben.TryOffer(0, inv, out string mRef) && mRef.Contains("refuses");
+                bool qRefused = !ben.TryCompleteQuest(inv, out string mQRef) && mQRef.Contains("does not want");
+                Check(refused && qRefused, "an angry villager refuses to trade or help: \"" + mRef + "\" / \"" + mQRef + "\"");
+                yield return new WaitForSecondsRealtime(0.4f);
+                p.SwingWeapon(spear);
+                yield return new WaitForSecondsRealtime(0.3f);
+                Check(ben.KnockedOut && ben.Health <= 0f, "two spear hits knock Ben out: knocked=" + ben.KnockedOut + " hp=" + ben.Health.ToString("0.0"));
+                yield return new WaitForSecondsRealtime(0.4f);
+                Log("ATTACKVIEW ben=" + bp.ToString("0.00") + " prompt=\"" + p.PromptText + "\" hint=\"" + p.TargetHint + "\"");
+                Check(p.PromptText.Contains("Steal from Ben"), "aiming at knocked-out Ben shows the steal prompt: \"" + p.PromptText + "\"");
+                yield return Shot("21_villager_knocked_out.png");
+                bool stole = ben.TrySteal(inv, out string mSteal);
+                Check(stole && inv.Count(ItemId.Scrap) == scrapB0 + 1 && ben.StockTotal() == stock0 - 1, "stealing from knocked-out Ben gives 1 scrap: \"" + mSteal + "\"");
+                int taken = 1;
+                while (ben.StockTotal() > 0 && ben.TrySteal(inv, out string mMore) && taken < 30) taken++;
+                bool empty = !ben.TrySteal(inv, out string mNone) && ben.StockTotal() == 0 && mNone.Contains("nothing left");
+                Check(empty && taken == stock0, "Ben's stock runs out after " + taken + " steals: \"" + mNone + "\"");
             }
             Log("CLIMBNPC done trades=" + (mara != null ? mara.TradesDone : -1) + " lena=" + (lena != null && lena.QuestDone) + " ben=" + (ben != null && ben.QuestDone));
         }
