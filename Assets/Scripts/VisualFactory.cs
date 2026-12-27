@@ -137,31 +137,37 @@ namespace Vanlife
             return bc;
         }
 
-        /// <summary>Prefab path of the realistic conifer from the free Asset Store pack "Conifers [BOTD]".</summary>
-        public const string ConiferResource = "AssetStore/Forst/Conifers [BOTD]/Render Pipeline Support/URP/Prefabs/PF Conifer Tall BOTD URP";
-
-        /// <summary>Instantiates the free Asset Store conifer, scaled to targetHeight metres in the parent's local space with its base at local y = 0. It keeps the pack's own URP materials and LODs. Returns false when the prefab is missing.</summary>
-        public static bool Conifer(Transform parent, float targetHeight)
+        /// <summary>Rock prefabs from the free Asset Store pack "Unity URP Terrain | Terrain Sample Project".</summary>
+        public static readonly string[] TerrainRocks =
         {
-            var src = Resources.Load<GameObject>(ConiferResource);
+            "AssetStore/TerrainSample/Rocks/Rock_A_01",
+            "AssetStore/TerrainSample/Rocks/Rock_B_01",
+            "AssetStore/TerrainSample/Rocks/Rock_C_01",
+        };
+
+        /// <summary>Loads a prefab from Resources, keeps its own materials, disables its colliders, scales its largest side to fitMax and puts the base at local y = 0. Returns null when the prefab is missing.</summary>
+        public static Transform PackPrefab(Transform parent, string resourcePath, float fitMax, Vector3 euler = default)
+        {
+            var src = Resources.Load<GameObject>(resourcePath);
             if (src == null)
             {
-                Debug.LogWarning("[Vanlife] Missing Asset Store conifer: " + ConiferResource);
-                return false;
+                Debug.LogWarning("[Vanlife] Missing prefab: " + resourcePath);
+                return null;
             }
             var inst = Object.Instantiate(src, parent);
-            inst.name = "Conifer_BOTD";
+            inst.name = "Pack_" + src.name;
             inst.transform.localPosition = Vector3.zero;
-            inst.transform.localRotation = Quaternion.identity;
+            inst.transform.localRotation = Quaternion.Euler(euler);
             foreach (var c in inst.GetComponentsInChildren<Collider>(true)) { c.enabled = false; Object.Destroy(c); }
             var rs = inst.GetComponentsInChildren<Renderer>(true);
-            if (rs.Length == 0) { Object.Destroy(inst); return false; }
+            if (rs.Length == 0) { Object.Destroy(inst); return null; }
             Bounds b = GetLocalBounds(parent, rs);
-            if (b.size.y < 0.01f) { Object.Destroy(inst); return false; }
-            inst.transform.localScale = Vector3.one * (targetHeight / b.size.y);
+            float maxDim = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
+            if (maxDim < 0.0001f) maxDim = 1f;
+            inst.transform.localScale = inst.transform.localScale * (fitMax / maxDim);
             b = GetLocalBounds(parent, rs);
             inst.transform.localPosition = new Vector3(-b.center.x, -b.min.y, -b.center.z);
-            return true;
+            return inst.transform;
         }
 
         static Bounds GetLocalBounds(Transform space, Renderer[] rends)
