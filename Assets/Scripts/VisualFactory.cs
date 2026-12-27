@@ -1,0 +1,750 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Vanlife
+{
+    /// <summary>Builds the physical objects for every catalog entry. All models are editable in the project.</summary>
+    public static class VisualFactory
+    {
+        static readonly Dictionary<string, Transform> noCache = new Dictionary<string, Transform>();
+
+        // -----------------------------------------------------------------------------------------
+        // Basic helpers
+        // -----------------------------------------------------------------------------------------
+        public static Transform Prim(Transform parent, PrimitiveType type, string name, Vector3 pos, Vector3 scale, Material mat,
+            Vector3 euler = default, bool collider = false, int layer = -1, bool shadows = true)
+        {
+            var go = GameObject.CreatePrimitive(type);
+            go.name = name;
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = pos;
+            go.transform.localRotation = Quaternion.Euler(euler);
+            go.transform.localScale = scale;
+            var r = go.GetComponent<MeshRenderer>();
+            if (r != null) { r.sharedMaterial = mat; r.shadowCastingMode = shadows ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off; }
+            if (layer >= 0) go.layer = layer;
+            var c = go.GetComponent<Collider>();
+            if (c != null) { if (collider) c.enabled = true; else Object.Destroy(c); }
+            return go.transform;
+        }
+
+        public static Transform Box(Transform parent, string name, Vector3 pos, Vector3 size, Material mat, Vector3 euler = default,
+            bool collider = false, int layer = -1, bool shadows = true)
+            => Prim(parent, PrimitiveType.Cube, name, pos, size, mat, euler, collider, layer, shadows);
+
+        public static Transform MeshObject(Transform parent, string name, Mesh mesh, Vector3 pos, Vector3 scale, Material mat,
+            Vector3 euler = default, bool shadows = true)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false); go.transform.localPosition = pos; go.transform.localRotation = Quaternion.Euler(euler); go.transform.localScale = scale;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = mat;
+            r.shadowCastingMode = shadows ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off;
+            return go.transform;
+        }
+
+        public static Transform Round(Transform parent, string name, Vector3 pos, Vector3 size, float radius, Material mat, Vector3 euler = default, bool shadows = true)
+            => MeshObject(parent, name, MeshFactory.RoundedBox(size, radius, 2), pos, Vector3.one, mat, euler, shadows);
+
+        public static Light AddPointLight(Transform parent, string name, Vector3 localPos, Color color, float range, float intensity)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false); go.transform.localPosition = localPos;
+            var l = go.AddComponent<Light>();
+            l.type = LightType.Point; l.color = color; l.range = range; l.intensity = intensity; l.shadows = LightShadows.None;
+            l.enabled = false;
+            return l;
+        }
+
+        public static DeviceVisual AddGlow(Renderer glow, Material onMat, Material offMat, Light lamp = null)
+        {
+            var host = glow != null ? glow.gameObject : lamp.gameObject;
+            var dv = host.AddComponent<DeviceVisual>();
+            dv.glow = glow; dv.onMat = onMat; dv.offMat = offMat; dv.lamp = lamp;
+            dv.Apply(false);
+            return dv;
+        }
+
+        // -----------------------------------------------------------------------------------------
+        // Poly Haven FBX helper: normalises the model to a real-world size and places its base at local y = 0
+        // -----------------------------------------------------------------------------------------
+        public static Transform PH(Transform parent, string key, float fitMax, Vector3 euler = default)
+        {
+            var src = Resources.Load<GameObject>("PolyHaven/Models/" + key);
+            if (src == null)
+            {
+                Debug.LogWarning("[Vanlife] Missing Poly Haven model: " + key);
+                return Round(parent, "Missing_" + key, new Vector3(0, 0.25f, 0), new Vector3(0.5f, 0.5f, 0.5f), 0.05f, AssetLibrary.BlackPlastic);
+            }
+            var inst = Object.Instantiate(src, parent);
+            inst.name = "PH_" + key;
+            inst.transform.localPosition = Vector3.zero;
+            // Keep the rotation and scale the FBX root came with. Some Poly Haven FBX files carry a scale of
+            // 100 on their root object; overwriting it shrinks those models to about 1 cm.
+            inst.transform.localRotation = Quaternion.Euler(euler) * inst.transform.localRotation;
+            foreach (var c in inst.GetComponentsInChildren<Collider>(true)) { c.enabled = false; Object.Destroy(c); }
+            foreach (var a in inst.GetComponentsInChildren<Animator>(true)) a.enabled = false;
+            foreach (var l in inst.GetComponentsInChildren<Light>(true)) l.enabled = false;
+            var rs = inst.GetComponentsInChildren<Renderer>(true);
+            var mat = AssetLibrary.GetPHMaterial(key);
+            foreach (var r in rs) r.sharedMaterial = mat;
+
+            Bounds b = GetLocalBounds(parent, rs);
+            float maxDim = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
+            if (maxDim < 0.0001f) maxDim = 1f;
+            inst.transform.localScale = inst.transform.localScale * (fitMax / maxDim);
+            b = GetLocalBounds(parent, rs);
+            inst.transform.localPosition = new Vector3(-b.center.x, -b.min.y, -b.center.z);
+            return inst.transform;
+        }
+
+        static Bounds GetLocalBounds(Transform space, Renderer[] rends)
+        {
+            bool has = false; Bounds b = new Bounds();
+            foreach (var r in rends)
+            {
+                if (r == null) continue;
+                var wb = r.bounds;
+                for (int i = 0; i < 8; i++)
+                {
+                    Vector3 corner = wb.center + Vector3.Scale(wb.extents, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1));
+                    Vector3 p = space.InverseTransformPoint(corner);
+                    if (!has) { b = new Bounds(p, Vector3.zero); has = true; } else b.Encapsulate(p);
+                }
+            }
+            return b;
+        }
+
+        // -----------------------------------------------------------------------------------------
+        // Modular building pieces
+        // -----------------------------------------------------------------------------------------
+        public static BuildingPiece CreateStructureVisual(PlaceableDef def, Vector3 pos, float yaw, Transform parent, bool staticWorld)
+        {
+            AssetLibrary.EnsureReady();
+            var root = new GameObject(def.Name);
+            if (parent != null) root.transform.SetParent(parent, false);
+            root.transform.position = pos; root.transform.rotation = Quaternion.Euler(0, yaw, 0);
+            root.layer = Layers.Structure;
+            var piece = root.AddComponent<BuildingPiece>();
+            piece.Initialize(def, staticWorld, def.PieceType);
+
+            switch (def.PieceType)
+            {
+                case BuildPieceType.Foundation:
+                    // The collider box top matches the visible finish top and Def.Height (0.25), so furniture
+                    // placed on a foundation sits on the surface instead of sinking into it.
+                    Box(root.transform, "Slab", new Vector3(0, 0.105f, 0), new Vector3(4f, 0.21f, 4f), AssetLibrary.Concrete);
+                    Box(root.transform, "Finish", new Vector3(0, 0.23f, 0), new Vector3(3.86f, 0.04f, 3.86f), AssetLibrary.Concrete);
+                    for (int sx = -1; sx <= 1; sx += 2) for (int sz = -1; sz <= 1; sz += 2)
+                        Box(root.transform, "Footing", new Vector3(sx * 1.75f, 0.045f, sz * 1.75f), new Vector3(0.45f, 0.09f, 0.45f), AssetLibrary.Concrete);
+                    AddBoxCollider(root.transform, new Vector3(0, 0.125f, 0), new Vector3(4f, 0.25f, 4f), Layers.Structure);
+                    break;
+
+                case BuildPieceType.Floor:
+                    Box(root.transform, "Floor", new Vector3(0, 0.075f, 0), new Vector3(4f, 0.15f, 4f), AssetLibrary.WoodFloor);
+                    Box(root.transform, "Finish", new Vector3(0, 0.18f, 0), new Vector3(3.9f, 0.04f, 3.9f), AssetLibrary.WoodFloor);
+                    Box(root.transform, "EdgeA", new Vector3(0, 0.1f, 1.97f), new Vector3(4f, 0.2f, 0.06f), AssetLibrary.WoodTrim);
+                    Box(root.transform, "EdgeB", new Vector3(0, 0.1f, -1.97f), new Vector3(4f, 0.2f, 0.06f), AssetLibrary.WoodTrim);
+                    Box(root.transform, "EdgeC", new Vector3(1.97f, 0.1f, 0), new Vector3(0.06f, 0.2f, 4f), AssetLibrary.WoodTrim);
+                    Box(root.transform, "EdgeD", new Vector3(-1.97f, 0.1f, 0), new Vector3(0.06f, 0.2f, 4f), AssetLibrary.WoodTrim);
+                    AddBoxCollider(root.transform, new Vector3(0, 0.10f, 0), new Vector3(4f, 0.20f, 4f), Layers.Structure);
+                    break;
+
+                case BuildPieceType.Roof:
+                    Box(root.transform, "Ceiling", new Vector3(0, 0.04f, 0), new Vector3(4.3f, 0.08f, 4.3f), AssetLibrary.Plaster);
+                    Box(root.transform, "RoofSlab", new Vector3(0, 0.13f, 0), new Vector3(4.42f, 0.1f, 4.42f), AssetLibrary.Roof);
+                    for (int i = -2; i <= 2; i++)
+                        Box(root.transform, "Ridge", new Vector3(0, 0.195f, i * 0.9f), new Vector3(4.44f, 0.04f, 0.09f), AssetLibrary.Roof);
+                    Box(root.transform, "FasciaA", new Vector3(0, 0.11f, 2.2f), new Vector3(4.48f, 0.16f, 0.06f), AssetLibrary.WoodTrim);
+                    Box(root.transform, "FasciaB", new Vector3(0, 0.11f, -2.2f), new Vector3(4.48f, 0.16f, 0.06f), AssetLibrary.WoodTrim);
+                    Box(root.transform, "FasciaC", new Vector3(2.2f, 0.11f, 0), new Vector3(0.06f, 0.16f, 4.48f), AssetLibrary.WoodTrim);
+                    Box(root.transform, "FasciaD", new Vector3(-2.2f, 0.11f, 0), new Vector3(0.06f, 0.16f, 4.48f), AssetLibrary.WoodTrim);
+                    AddBoxCollider(root.transform, new Vector3(0, 0.11f, 0), new Vector3(4.42f, 0.22f, 4.42f), Layers.Structure);
+                    break;
+
+                case BuildPieceType.Wall:
+                    BuildWallBody(root.transform, 4f, 3f, false, false);
+                    break;
+
+                case BuildPieceType.Door:
+                    BuildDoorBody(root.transform);
+                    break;
+
+                case BuildPieceType.Window:
+                    BuildWindowBody(root.transform);
+                    break;
+            }
+            return piece;
+        }
+
+        static void AddBoxCollider(Transform parent, Vector3 center, Vector3 size, int layer)
+        {
+            var go = new GameObject("Collider");
+            go.transform.SetParent(parent, false);
+            go.layer = layer;
+            var bc = go.AddComponent<BoxCollider>();
+            bc.center = center; bc.size = size;
+        }
+
+        static void BuildWallBody(Transform t, float width, float height, bool skipLeft, bool skipRight)
+        {
+            Box(t, "Core", new Vector3(0, height * 0.48f, 0), new Vector3(width - 0.06f, height - 0.18f, 0.16f), AssetLibrary.WoodSiding, default, true, Layers.Structure);
+            Box(t, "Base", new Vector3(0, 0.07f, 0), new Vector3(width, 0.14f, 0.22f), AssetLibrary.WoodTrim);
+            Box(t, "TopBeam", new Vector3(0, height - 0.07f, 0), new Vector3(width, 0.14f, 0.22f), AssetLibrary.WoodTrim);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Box(t, "Batten", new Vector3(0, 0.63f, s * 0.085f), new Vector3(width - 0.16f, 0.035f, 0.025f), AssetLibrary.WoodTrim, default, false, -1, false);
+                Box(t, "Batten", new Vector3(0, 1.35f, s * 0.085f), new Vector3(width - 0.16f, 0.035f, 0.025f), AssetLibrary.WoodTrim, default, false, -1, false);
+                Box(t, "Batten", new Vector3(0, 2.07f, s * 0.085f), new Vector3(width - 0.16f, 0.035f, 0.025f), AssetLibrary.WoodTrim, default, false, -1, false);
+            }
+            if (!skipLeft) Box(t, "PostL", new Vector3(-width * 0.5f + 0.08f, height * 0.5f, 0), new Vector3(0.16f, height, 0.24f), AssetLibrary.WoodTrim);
+            if (!skipRight) Box(t, "PostR", new Vector3(width * 0.5f - 0.08f, height * 0.5f, 0), new Vector3(0.16f, height, 0.24f), AssetLibrary.WoodTrim);
+        }
+
+        static void BuildDoorBody(Transform t)
+        {
+            // Solid wall sections on either side of a 1.16 m opening, plus a header.
+            Box(t, "SideL", new Vector3(-1.3f, 1.5f, 0), new Vector3(1.4f, 3f, 0.2f), AssetLibrary.WoodSiding, default, true, Layers.Structure);
+            Box(t, "SideR", new Vector3(1.3f, 1.5f, 0), new Vector3(1.4f, 3f, 0.2f), AssetLibrary.WoodSiding, default, true, Layers.Structure);
+            Box(t, "Header", new Vector3(0, 2.66f, 0), new Vector3(1.24f, 0.68f, 0.2f), AssetLibrary.WoodSiding, default, true, Layers.Structure);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Box(t, "Base", new Vector3(s * 1.3f, 0.07f, 0), new Vector3(1.4f, 0.14f, 0.22f), AssetLibrary.WoodTrim);
+                Box(t, "PostOuter", new Vector3(s * 1.93f, 1.5f, 0), new Vector3(0.14f, 3f, 0.24f), AssetLibrary.WoodTrim);
+                Box(t, "Batten", new Vector3(s * 1.3f, 1.1f, 0.105f), new Vector3(1.25f, 0.035f, 0.025f), AssetLibrary.WoodTrim, default, false, -1, false);
+                Box(t, "Batten", new Vector3(s * 1.3f, 1.9f, 0.105f), new Vector3(1.25f, 0.035f, 0.025f), AssetLibrary.WoodTrim, default, false, -1, false);
+                Box(t, "Batten", new Vector3(s * 1.3f, 1.1f, -0.105f), new Vector3(1.25f, 0.035f, 0.025f), AssetLibrary.WoodTrim, default, false, -1, false);
+                Box(t, "Batten", new Vector3(s * 1.3f, 1.9f, -0.105f), new Vector3(1.25f, 0.035f, 0.025f), AssetLibrary.WoodTrim, default, false, -1, false);
+            }
+            Box(t, "TopBeam", new Vector3(0, 2.93f, 0), new Vector3(4f, 0.14f, 0.22f), AssetLibrary.WoodTrim);
+            Box(t, "JambL", new Vector3(-0.61f, 1.15f, 0), new Vector3(0.09f, 2.3f, 0.26f), AssetLibrary.WoodTrim);
+            Box(t, "JambR", new Vector3(0.61f, 1.15f, 0), new Vector3(0.09f, 2.3f, 0.26f), AssetLibrary.WoodTrim);
+            Box(t, "Head", new Vector3(0, 2.3f, 0), new Vector3(1.3f, 0.09f, 0.26f), AssetLibrary.WoodTrim);
+
+            var hinge = new GameObject("DoorHinge");
+            hinge.transform.SetParent(t, false); hinge.transform.localPosition = new Vector3(-0.56f, 0.02f, 0f);
+            var panel = Box(hinge.transform, "DoorPanel", new Vector3(0.56f, 1.13f, 0), new Vector3(1.08f, 2.26f, 0.085f), AssetLibrary.WoodTrim, default, true, Layers.Interact);
+            Box(panel, "PanelUpper", new Vector3(0, 0.36f, 0), new Vector3(0.8f, 0.78f, 0.1f), AssetLibrary.WoodSiding, default, false);
+            Box(panel, "PanelLower", new Vector3(0, -0.52f, 0), new Vector3(0.8f, 0.72f, 0.1f), AssetLibrary.WoodSiding, default, false);
+            Box(panel, "WindowGlass", new Vector3(0, 0.6f, 0), new Vector3(0.48f, 0.3f, 0.11f), AssetLibrary.Glass, default, false);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Prim(panel, PrimitiveType.Cylinder, "Handle", new Vector3(0.42f, 0f, s * 0.07f), new Vector3(0.035f, 0.06f, 0.035f), AssetLibrary.Chrome, new Vector3(90, 0, 0), false);
+                Box(panel, "HandlePlate", new Vector3(0.42f, 0f, s * 0.048f), new Vector3(0.06f, 0.18f, 0.015f), AssetLibrary.MetalDark, default, false);
+            }
+            var door = panel.GetComponent<DoorInteractable>();
+            if (door == null) door = panel.gameObject.AddComponent<DoorInteractable>();
+            door.Initialize(hinge.transform, -102f);
+        }
+
+        static void BuildWindowBody(Transform t)
+        {
+            Box(t, "Bottom", new Vector3(0, 0.45f, 0), new Vector3(4f, 0.9f, 0.2f), AssetLibrary.WoodSiding, default, true, Layers.Structure);
+            Box(t, "Top", new Vector3(0, 2.625f, 0), new Vector3(4f, 0.75f, 0.2f), AssetLibrary.WoodSiding, default, true, Layers.Structure);
+            Box(t, "SideL", new Vector3(-1.725f, 1.575f, 0), new Vector3(0.55f, 1.35f, 0.2f), AssetLibrary.WoodSiding, default, true, Layers.Structure);
+            Box(t, "SideR", new Vector3(1.725f, 1.575f, 0), new Vector3(0.55f, 1.35f, 0.2f), AssetLibrary.WoodSiding, default, true, Layers.Structure);
+            Box(t, "Glass", new Vector3(0, 1.575f, 0), new Vector3(2.9f, 1.35f, 0.045f), AssetLibrary.Glass, default, true, Layers.Structure, false);
+            Box(t, "SillOut", new Vector3(0, 0.94f, 0.15f), new Vector3(3.05f, 0.08f, 0.16f), AssetLibrary.TrimWhite);
+            Box(t, "SillIn", new Vector3(0, 0.94f, -0.15f), new Vector3(3.05f, 0.08f, 0.16f), AssetLibrary.WhitePlastic);
+            Box(t, "HeadTrim", new Vector3(0, 2.24f, 0), new Vector3(2.95f, 0.08f, 0.14f), AssetLibrary.TrimWhite);
+            Box(t, "MullionV", new Vector3(0, 1.59f, 0), new Vector3(0.07f, 1.3f, 0.12f), AssetLibrary.TrimWhite);
+            Box(t, "MullionH", new Vector3(0, 1.57f, 0), new Vector3(2.9f, 0.06f, 0.1f), AssetLibrary.TrimWhite);
+            Box(t, "Base", new Vector3(0, 0.07f, 0), new Vector3(4f, 0.14f, 0.22f), AssetLibrary.WoodTrim);
+            Box(t, "TopBeam", new Vector3(0, 2.93f, 0), new Vector3(4f, 0.14f, 0.22f), AssetLibrary.WoodTrim);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Box(t, "Post", new Vector3(s * 1.93f, 1.5f, 0), new Vector3(0.14f, 3f, 0.24f), AssetLibrary.WoodTrim);
+                Box(t, "SideBatten", new Vector3(s * 1.72f, 0.45f, 0.105f), new Vector3(0.48f, 0.035f, 0.025f), AssetLibrary.WoodTrim, default, false, -1, false);
+                Box(t, "SideBatten", new Vector3(s * 1.72f, 2.6f, 0.105f), new Vector3(0.48f, 0.035f, 0.025f), AssetLibrary.WoodTrim, default, false, -1, false);
+            }
+            Box(t, "LowBatten", new Vector3(0, 0.35f, 0.105f), new Vector3(3.7f, 0.035f, 0.025f), AssetLibrary.WoodTrim, default, false, -1, false);
+        }
+
+        // -----------------------------------------------------------------------------------------
+        // Ghost preview
+        // -----------------------------------------------------------------------------------------
+        public static GameObject CreateGhost(PlaceableDef def)
+        {
+            AssetLibrary.EnsureReady();
+            GameObject root;
+            if (def.IsStructural) root = CreateStructureVisual(def, Vector3.zero, 0f, null, false).gameObject;
+            else if (def.IsVehicle) root = VehicleFactory.Create(def, Vector3.zero, 0f, null, 0, false).gameObject;
+            else root = SpawnPlaced(def, Vector3.zero, Quaternion.identity, null, false, 0).gameObject;
+            PrepareGhost(root);
+            return root;
+        }
+
+        public static void PrepareGhost(GameObject root)
+        {
+            root.name = "Ghost_" + root.name.Replace("(Clone)", "");
+            foreach (var c in root.GetComponentsInChildren<Collider>(true)) c.enabled = false;
+            foreach (var mb in root.GetComponentsInChildren<MonoBehaviour>(true)) if (mb != null) mb.enabled = false;
+            foreach (var l in root.GetComponentsInChildren<Light>(true)) l.enabled = false;
+            foreach (var p in root.GetComponentsInChildren<ParticleSystem>(true)) p.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            SetLayer(root.transform, 2);
+            ApplyGhostMaterial(root, true);
+        }
+
+        public static void SetLayer(Transform t, int layer)
+        {
+            t.gameObject.layer = layer;
+            for (int i = 0; i < t.childCount; i++) SetLayer(t.GetChild(i), layer);
+        }
+
+        public static void ApplyGhostMaterial(GameObject root, bool valid)
+        {
+            var mat = valid ? AssetLibrary.GhostGreen : AssetLibrary.GhostRed;
+            foreach (var r in root.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r is MeshRenderer || r is SkinnedMeshRenderer) r.sharedMaterial = mat;
+            }
+        }
+
+        // -----------------------------------------------------------------------------------------
+        // Placed furniture, devices and workstation parts
+        // -----------------------------------------------------------------------------------------
+        public static PlacedObject SpawnPlaced(PlaceableDef def, Vector3 pos, Quaternion rot, Transform parent, bool staticWorld, int vehicleId = 0)
+        {
+            AssetLibrary.EnsureReady();
+            var root = new GameObject(def.Name);
+            if (parent != null) root.transform.SetParent(parent, true);
+            root.transform.SetPositionAndRotation(pos, rot);
+            root.layer = Layers.Placed;
+            var obj = root.AddComponent<PlacedObject>();
+            obj.Initialize(def, staticWorld, vehicleId);
+            BuildPlacedVisual(root.transform, def, obj);
+            var bc = root.AddComponent<BoxCollider>();
+            bc.center = new Vector3(0, def.Height * 0.5f, 0);
+            bc.size = new Vector3(Mathf.Max(0.12f, def.Footprint.x), Mathf.Max(0.04f, def.Height), Mathf.Max(0.12f, def.Footprint.y));
+            obj.CacheVisuals();
+            if (def.Device == DeviceType.Stove || def.Device == DeviceType.PcTower) obj.ApplyPower(false);
+            return obj;
+        }
+
+        static void BuildPlacedVisual(Transform t, PlaceableDef def, PlacedObject obj)
+        {
+            switch (def.Id)
+            {
+                case "sofa": PH(t, "sofa_02", 1.85f); break;
+                case "coffee_table": PH(t, "coffee_table_round_01", 1.1f); break;
+                case "sideboard": PH(t, "modern_wooden_cabinet", 2.1f); break;
+                case "bookshelf": PH(t, "wooden_bookshelf_worn", 1.85f); break;
+                case "cabinet": PH(t, "drawer_cabinet", 1.6f); break;
+                case "stove": PH(t, "electric_stove", 0.9f); break;
+                case "bed": PH(t, "old_bed_frame", 2.0f); break;
+                case "dining_chair": PH(t, "dining_chair_02", 0.95f); break;
+                case "pc_desk": PH(t, "metal_office_desk", 1.9f); break;
+                case "accessories": BuildAccessories(t); break;
+                case "desk_lamp": BuildDeskLamp(t); break;
+                case "plant": BuildPlant(t); break;
+                case "campfire": BuildCampfire(t); break;
+                case "chest": BuildChest(t); break;
+                case "water_barrel": BuildWaterBarrel(t); break;
+                case "pc_tower": BuildPcTower(t); break;
+                case "laptop": BuildLaptop(t); break;
+                case "monitor": BuildMonitorGroup(t, "Monitor", Vector3.zero, 0f, 0); break;
+                case "dual_monitor":
+                    BuildMonitorGroup(t, "MonitorL", new Vector3(-0.31f, 0, 0), 12f, 0);
+                    BuildMonitorGroup(t, "MonitorR", new Vector3(0.31f, 0, 0), -12f, 1);
+                    break;
+                case "triple_monitor":
+                    BuildMonitorGroup(t, "MonitorL", new Vector3(-0.66f, 0, 0.035f), 25f, 1);
+                    BuildMonitorGroup(t, "MonitorC", Vector3.zero, 0f, 0);
+                    BuildMonitorGroup(t, "MonitorR", new Vector3(0.66f, 0, 0.035f), -25f, 2);
+                    break;
+                case "keyboard_mouse": BuildKeyboardMouse(t); break;
+                case "speakers": BuildSpeakers(t); break;
+                case "headphones": BuildHeadphones(t); break;
+                case "gaming_chair": BuildGamingChair(t); break;
+                case "camper_bed": BuildCamperBed(t); break;
+                case "camper_desk": BuildCamperDesk(t); break;
+                case "camper_kitchenette": BuildCamperKitchenette(t); break;
+                case "camper_cabinet": BuildCamperCabinet(t); break;
+                case "water_system": BuildWaterSystem(t); break;
+                case "lantern": BuildLantern(t); break;
+                default: Round(t, "Fallback", new Vector3(0, def.Height * 0.5f, 0), new Vector3(def.Footprint.x, def.Height, def.Footprint.y), 0.05f, AssetLibrary.WoodFurniture); break;
+            }
+        }
+
+        static void BuildAccessories(Transform t)
+        {
+            PH(t, "office_notepads", 0.55f);
+            // Pen cup and mug make the desk feel used.
+            Prim(t, PrimitiveType.Cylinder, "PenCup", new Vector3(-0.2f, 0.055f, -0.04f), new Vector3(0.075f, 0.055f, 0.075f), AssetLibrary.MetalDark);
+            for (int i = 0; i < 4; i++)
+                Prim(t, PrimitiveType.Cylinder, "Pen", new Vector3(-0.2f + (i - 1.5f) * 0.012f, 0.125f, -0.04f + (i % 2) * 0.012f), new Vector3(0.014f, 0.085f, 0.014f),
+                    i % 2 == 0 ? AssetLibrary.AccentTeal : AssetLibrary.AccentRed, new Vector3(i * 4f - 6f, 0, i * 3f - 4f));
+            Prim(t, PrimitiveType.Cylinder, "Mug", new Vector3(0.19f, 0.045f, 0.06f), new Vector3(0.09f, 0.045f, 0.09f), AssetLibrary.Cream);
+            Box(t, "MugHandle", new Vector3(0.245f, 0.047f, 0.06f), new Vector3(0.03f, 0.055f, 0.016f), AssetLibrary.Cream);
+        }
+
+        static void BuildDeskLamp(Transform t)
+        {
+            PH(t, "desk_lamp_arm_01", 0.56f);
+            var bulb = Round(t, "LampBulb", new Vector3(0f, 0.45f, 0.12f), new Vector3(0.07f, 0.07f, 0.07f), 0.03f, AssetLibrary.LampOff, default, false);
+            var br = bulb.GetComponent<Renderer>();
+            var light = AddPointLight(t, "LampLight", new Vector3(0f, 0.42f, 0.18f), new Color(1f, 0.78f, 0.52f), 7.5f, 3.2f);
+            AddGlow(br, AssetLibrary.LampOn, AssetLibrary.LampOff, light);
+        }
+
+        static void BuildPlant(Transform t)
+        {
+            MeshObject(t, "Pot", MeshFactory.TaperedCylinder(0.16f, 0.23f, 0.32f, 14), new Vector3(0, 0.16f, 0), Vector3.one, AssetLibrary.PotCeramic);
+            Prim(t, PrimitiveType.Cylinder, "PotRim", new Vector3(0, 0.315f, 0), new Vector3(0.49f, 0.02f, 0.49f), AssetLibrary.PotCeramic);
+            Prim(t, PrimitiveType.Cylinder, "Soil", new Vector3(0, 0.333f, 0), new Vector3(0.43f, 0.006f, 0.43f), AssetLibrary.Soil);
+            for (int i = 0; i < 9; i++)
+            {
+                float a = i * 2.399f; float tilt = 16f + (i % 3) * 7f; float len = 0.55f + (i % 4) * 0.1f;
+                float rad = tilt * Mathf.Deg2Rad;
+                Vector3 dir = new Vector3(Mathf.Sin(a) * Mathf.Sin(rad), Mathf.Cos(rad), Mathf.Cos(a) * Mathf.Sin(rad));
+                Vector3 basePos = new Vector3(Mathf.Sin(a) * 0.03f, 0.34f, Mathf.Cos(a) * 0.03f);
+                Vector3 center = basePos + dir * (len * 0.5f);
+                Vector3 euler = new Vector3(tilt * Mathf.Cos(a), 0, -tilt * Mathf.Sin(a));
+                MeshObject(t, "Stem", MeshFactory.TaperedCylinder(0.013f, 0.006f, len, 6), center, Vector3.one, AssetLibrary.Foliage[2], euler);
+                Vector3 leafPos = basePos + dir * len;
+                MeshObject(t, "Leaves", MeshFactory.NoisySphere(40 + i, 0.32f, 8, 5), leafPos, Vector3.one * (0.26f + (i % 3) * 0.035f), AssetLibrary.Foliage[i % 4], new Vector3(20 * i, 37 * i, 11 * i));
+                MeshObject(t, "LeavesMid", MeshFactory.NoisySphere(70 + i, 0.3f, 8, 5), basePos + dir * (len * 0.58f) + new Vector3(Mathf.Cos(a) * 0.12f, 0.02f, -Mathf.Sin(a) * 0.12f), Vector3.one * 0.19f, AssetLibrary.Foliage[(i + 1) % 4], new Vector3(15 * i, 43 * i, 0));
+            }
+        }
+
+        static void BuildCampfire(Transform t)
+        {
+            PH(t, "stone_fire_pit", 0.95f);
+            var glowMat = AssetLibrary.LampOn;
+            Round(t, "Embers", new Vector3(0, 0.19f, 0), new Vector3(0.34f, 0.06f, 0.34f), 0.03f, glowMat, default, false);
+            Round(t, "FlameA", new Vector3(0.02f, 0.32f, 0f), new Vector3(0.16f, 0.3f, 0.16f), 0.07f, glowMat, new Vector3(0, 20, 4), false);
+            Round(t, "FlameB", new Vector3(-0.07f, 0.3f, 0.04f), new Vector3(0.12f, 0.22f, 0.12f), 0.055f, glowMat, new Vector3(5, -15, -8), false);
+            var light = AddPointLight(t, "FireLight", new Vector3(0f, 0.65f, 0f), new Color(1f, 0.52f, 0.22f), 9f, 3.4f);
+            light.enabled = true;
+            var flick = light.gameObject.AddComponent<FireFlicker>(); flick.fireLight = light; flick.baseIntensity = 3.4f;
+        }
+
+        static void BuildChest(Transform t)
+        {
+            Round(t, "Body", new Vector3(0, 0.24f, 0), new Vector3(0.88f, 0.4f, 0.5f), 0.035f, AssetLibrary.WoodDark);
+            Round(t, "Lid", new Vector3(0, 0.46f, -0.01f), new Vector3(0.9f, 0.15f, 0.54f), 0.05f, AssetLibrary.WoodTrim);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Box(t, "Band", new Vector3(s * 0.27f, 0.48f, 0), new Vector3(0.045f, 0.12f, 0.55f), AssetLibrary.MetalDark);
+                Box(t, "BandLow", new Vector3(s * 0.27f, 0.12f, 0.252f), new Vector3(0.045f, 0.2f, 0.012f), AssetLibrary.MetalDark);
+            }
+            Box(t, "Latch", new Vector3(0, 0.4f, 0.265f), new Vector3(0.1f, 0.13f, 0.035f), AssetLibrary.Chrome);
+            Box(t, "Lock", new Vector3(0, 0.39f, 0.288f), new Vector3(0.035f, 0.045f, 0.012f), AssetLibrary.MetalDark);
+        }
+
+        static void BuildWaterBarrel(Transform t)
+        {
+            Prim(t, PrimitiveType.Cylinder, "Barrel", new Vector3(0, 0.43f, 0), new Vector3(0.56f, 0.42f, 0.56f), AssetLibrary.WoodTrim);
+            for (int i = 0; i < 4; i++)
+                Prim(t, PrimitiveType.Cylinder, "Hoof", new Vector3(0, 0.16f + i * 0.19f, 0), new Vector3(0.6f, 0.024f, 0.6f), AssetLibrary.MetalDark);
+            Prim(t, PrimitiveType.Cylinder, "WaterTop", new Vector3(0, 0.855f, 0), new Vector3(0.51f, 0.004f, 0.51f), AssetLibrary.Water, default, false);
+            Prim(t, PrimitiveType.Cylinder, "Spigot", new Vector3(0.3f, 0.38f, 0), new Vector3(0.045f, 0.07f, 0.045f), AssetLibrary.Copper, new Vector3(0, 0, 90));
+            Box(t, "SpigotTap", new Vector3(0.38f, 0.42f, 0), new Vector3(0.035f, 0.09f, 0.035f), AssetLibrary.Copper);
+        }
+
+        static void BuildPcTower(Transform t)
+        {
+            Round(t, "Case", new Vector3(0, 0.265f, 0), new Vector3(0.21f, 0.47f, 0.46f), 0.016f, AssetLibrary.MetalDark);
+            Round(t, "FrontPanel", new Vector3(0, 0.265f, 0.234f), new Vector3(0.2f, 0.46f, 0.025f), 0.008f, AssetLibrary.BlackPlastic);
+            Box(t, "FrontRGB", new Vector3(-0.083f, 0.27f, 0.25f), new Vector3(0.012f, 0.36f, 0.006f), AssetLibrary.RgbDim);
+            for (int i = 0; i < 3; i++)
+            {
+                float fx = i == 2 ? 0f : (i == 0 ? -0.045f : 0.045f);
+                float fy = i == 2 ? 0.115f : 0.27f;
+                var ring = Prim(t, PrimitiveType.Cylinder, "FanRGB" + i, new Vector3(fx, fy, 0.252f), new Vector3(0.082f, 0.008f, 0.082f), AssetLibrary.RgbDim, new Vector3(90, 0, 0), false);
+                var r = ring.GetComponent<Renderer>();
+                AddGlow(r, AssetLibrary.RgbOn, AssetLibrary.RgbDim);
+                Prim(ring, PrimitiveType.Cylinder, "Hub", new Vector3(0, 1.1f, 0), new Vector3(0.6f, 0.2f, 0.6f), AssetLibrary.BlackPlastic);
+                for (int b = 0; b < 4; b++)
+                    Box(ring, "Blade", new Vector3(0, 1.1f, 0), new Vector3(0.72f, 0.25f, 0.12f), AssetLibrary.BlackPlastic, new Vector3(0, b * 45f, 0));
+            }
+            Box(t, "PsuShroud", new Vector3(0, 0.065f, 0.238f), new Vector3(0.185f, 0.07f, 0.02f), AssetLibrary.MetalDark);
+            Box(t, "PowerButton", new Vector3(0.07f, 0.485f, 0.24f), new Vector3(0.025f, 0.025f, 0.01f), AssetLibrary.Chrome);
+            // side glass with frame
+            Box(t, "GlassSide", new Vector3(-0.109f, 0.265f, 0.0f), new Vector3(0.006f, 0.39f, 0.34f), AssetLibrary.Glass, default, false, -1, false);
+            for (int i = 0; i < 2; i++)
+            {
+                Box(t, "FrameV", new Vector3(-0.113f, 0.265f, i == 0 ? -0.195f : 0.195f), new Vector3(0.012f, 0.42f, 0.015f), AssetLibrary.MetalDark);
+                Box(t, "FrameH", new Vector3(-0.113f, i == 0 ? 0.055f : 0.475f, 0f), new Vector3(0.012f, 0.015f, 0.4f), AssetLibrary.MetalDark);
+            }
+            for (int sx = -1; sx <= 1; sx += 2) for (int sz = -1; sz <= 1; sz += 2)
+                Prim(t, PrimitiveType.Cylinder, "Foot", new Vector3(sx * 0.07f, 0.014f, sz * 0.17f), new Vector3(0.05f, 0.012f, 0.05f), AssetLibrary.Rubber);
+        }
+
+        static void BuildLaptop(Transform t)
+        {
+            Round(t, "Base", new Vector3(0, 0.012f, 0.01f), new Vector3(0.39f, 0.018f, 0.27f), 0.008f, AssetLibrary.MetalLight);
+            for (int r = 0; r < 4; r++) for (int c = 0; c < 11; c++)
+                Box(t, "Key", new Vector3(-0.135f + c * 0.027f, 0.024f, -0.035f + r * 0.023f), new Vector3(0.022f, 0.006f, 0.018f), AssetLibrary.BlackPlastic, default, false, -1, false);
+            Round(t, "Trackpad", new Vector3(0, 0.023f, 0.083f), new Vector3(0.115f, 0.004f, 0.066f), 0.001f, AssetLibrary.MetalDark);
+            var lid = new GameObject("Lid"); lid.transform.SetParent(t, false); lid.transform.localPosition = new Vector3(0, 0.023f, -0.13f); lid.transform.localRotation = Quaternion.Euler(-18f, 0, 0);
+            Round(lid.transform, "LidShell", new Vector3(0, 0.12f, -0.006f), new Vector3(0.39f, 0.245f, 0.014f), 0.007f, AssetLibrary.MetalLight);
+            Box(lid.transform, "Screen", new Vector3(0, 0.125f, 0.002f), new Vector3(0.355f, 0.208f, 0.006f), AssetLibrary.ScreenOff, default, false, -1, false);
+            Box(lid.transform, "Webcam", new Vector3(0, 0.237f, 0.003f), new Vector3(0.012f, 0.006f, 0.004f), AssetLibrary.BlackPlastic, default, false, -1, false);
+            var sr = lid.transform.Find("Screen").GetComponent<Renderer>();
+            var light = AddPointLight(t, "ScreenLight", new Vector3(0, 0.18f, 0.15f), new Color(0.35f, 0.65f, 1f), 1.8f, 0.55f);
+            AddGlow(sr, AssetLibrary.ScreenOn[0], AssetLibrary.ScreenOff, light);
+        }
+
+        static void BuildMonitorGroup(Transform t, string name, Vector3 localPos, float yaw, int style)
+        {
+            var g = new GameObject(name);
+            g.transform.SetParent(t, false); g.transform.localPosition = localPos; g.transform.localRotation = Quaternion.Euler(0, yaw, 0);
+            Round(g.transform, "Panel", new Vector3(0, 0.335f, 0), new Vector3(0.61f, 0.365f, 0.034f), 0.014f, AssetLibrary.BlackPlastic);
+            var screen = Box(g.transform, "Screen", new Vector3(0, 0.337f, 0.019f), new Vector3(0.575f, 0.33f, 0.006f), AssetLibrary.ScreenOff, default, false, -1, false);
+            Box(g.transform, "Neck", new Vector3(0, 0.115f, -0.025f), new Vector3(0.065f, 0.19f, 0.04f), AssetLibrary.MetalDark);
+            Round(g.transform, "Base", new Vector3(0, 0.008f, -0.015f), new Vector3(0.25f, 0.016f, 0.17f), 0.007f, AssetLibrary.MetalDark);
+            Box(g.transform, "Led", new Vector3(0.22f, 0.162f, 0.021f), new Vector3(0.015f, 0.008f, 0.005f), AssetLibrary.RgbDim, default, false, -1, false);
+            var light = AddPointLight(g.transform, "ScreenLight", new Vector3(0, 0.34f, 0.22f), new Color(0.36f, 0.62f, 1f), 1.8f, 0.45f);
+            AddGlow(screen.GetComponent<Renderer>(), AssetLibrary.ScreenOn[style % 3], AssetLibrary.ScreenOff, light);
+        }
+
+        static void BuildKeyboardMouse(Transform t)
+        {
+            Round(t, "DeskMat", new Vector3(0, 0.004f, 0), new Vector3(0.84f, 0.008f, 0.36f), 0.004f, AssetLibrary.FabricDark);
+            Box(t, "MatLine", new Vector3(0, 0.009f, -0.17f), new Vector3(0.8f, 0.003f, 0.008f), AssetLibrary.AccentTeal, default, false, -1, false);
+            Round(t, "Keyboard", new Vector3(-0.06f, 0.021f, -0.015f), new Vector3(0.45f, 0.022f, 0.155f), 0.008f, AssetLibrary.BlackPlastic);
+            for (int r = 0; r < 4; r++) for (int c = 0; c < 12; c++)
+                Box(t, "Key", new Vector3(-0.06f - 0.153f + c * 0.0275f, 0.035f, -0.058f + r * 0.028f), new Vector3(0.022f, 0.008f, 0.021f), r == 0 ? AssetLibrary.MetalDark : AssetLibrary.FabricDark, default, false, -1, false);
+            Box(t, "Spacebar", new Vector3(-0.06f, 0.034f, 0.034f), new Vector3(0.15f, 0.008f, 0.021f), AssetLibrary.MetalDark, default, false, -1, false);
+            Box(t, "RgbStrip", new Vector3(-0.06f, 0.015f, 0.065f), new Vector3(0.4f, 0.006f, 0.008f), AssetLibrary.RgbOn, default, false, -1, false);
+            Prim(t, PrimitiveType.Sphere, "Mouse", new Vector3(0.295f, 0.024f, 0.025f), new Vector3(0.062f, 0.034f, 0.105f), AssetLibrary.BlackPlastic);
+            Box(t, "ScrollWheel", new Vector3(0.295f, 0.041f, 0.005f), new Vector3(0.012f, 0.009f, 0.024f), AssetLibrary.RgbOn, default, false, -1, false);
+            Box(t, "MouseLine", new Vector3(0.295f, 0.0415f, 0.045f), new Vector3(0.003f, 0.004f, 0.035f), AssetLibrary.MetalDark, default, false, -1, false);
+        }
+
+        static void BuildSpeakers(Transform t)
+        {
+            for (int s = -1; s <= 1; s += 2)
+            {
+                float x = s * 0.2f;
+                Round(t, "Cabinet", new Vector3(x, 0.145f, 0), new Vector3(0.17f, 0.28f, 0.2f), 0.018f, AssetLibrary.WoodDark);
+                Round(t, "Baffle", new Vector3(x, 0.145f, 0.1f), new Vector3(0.14f, 0.24f, 0.012f), 0.01f, AssetLibrary.BlackPlastic);
+                Prim(t, PrimitiveType.Cylinder, "Woofer", new Vector3(x, 0.09f, 0.108f), new Vector3(0.11f, 0.012f, 0.11f), AssetLibrary.MetalDark, new Vector3(90, 0, 0));
+                Prim(t, PrimitiveType.Cylinder, "WooferCone", new Vector3(x, 0.09f, 0.121f), new Vector3(0.055f, 0.006f, 0.055f), AssetLibrary.Rubber, new Vector3(90, 0, 0));
+                Prim(t, PrimitiveType.Cylinder, "Tweeter", new Vector3(x, 0.205f, 0.108f), new Vector3(0.05f, 0.01f, 0.05f), AssetLibrary.MetalDark, new Vector3(90, 0, 0));
+                var ring = Prim(t, PrimitiveType.Cylinder, "RgbRing", new Vector3(x, 0.022f, 0.108f), new Vector3(0.13f, 0.004f, 0.13f), AssetLibrary.RgbDim, new Vector3(90, 0, 0));
+                AddGlow(ring.GetComponent<Renderer>(), AssetLibrary.RgbDim, AssetLibrary.RgbDim);
+            }
+        }
+
+        static void BuildHeadphones(Transform t)
+        {
+            Prim(t, PrimitiveType.Cylinder, "StandBase", new Vector3(0, 0.012f, 0), new Vector3(0.22f, 0.012f, 0.22f), AssetLibrary.MetalDark);
+            Prim(t, PrimitiveType.Cylinder, "StandPole", new Vector3(0, 0.14f, 0), new Vector3(0.024f, 0.125f, 0.024f), AssetLibrary.MetalDark);
+            for (int i = 0; i < 7; i++)
+            {
+                float a = Mathf.Lerp(-80f, 80f, i / 6f) * Mathf.Deg2Rad;
+                Vector3 p = new Vector3(Mathf.Sin(a) * 0.105f, 0.26f + Mathf.Cos(a) * 0.085f, 0);
+                Round(t, "Band", p, new Vector3(0.036f, 0.024f, 0.075f), 0.01f, AssetLibrary.Leather, new Vector3(0, 0, -a * Mathf.Rad2Deg));
+            }
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Prim(t, PrimitiveType.Cylinder, "EarCup", new Vector3(s * 0.09f, 0.2f, 0), new Vector3(0.105f, 0.045f, 0.115f), AssetLibrary.Leather, new Vector3(0, 0, 90));
+                Prim(t, PrimitiveType.Cylinder, "EarRing", new Vector3(s * 0.113f, 0.2f, 0), new Vector3(0.09f, 0.009f, 0.1f), AssetLibrary.AccentRed, new Vector3(0, 0, 90));
+            }
+        }
+
+        static void BuildGamingChair(Transform t)
+        {
+            // Five-star base and casters
+            for (int i = 0; i < 5; i++)
+            {
+                float a = i * 72f;
+                Box(t, "Spoke", new Vector3(0, 0.075f, 0), new Vector3(0.055f, 0.035f, 0.31f), AssetLibrary.MetalDark, new Vector3(0, a, 0));
+                float rad = a * Mathf.Deg2Rad;
+                Prim(t, PrimitiveType.Cylinder, "Caster", new Vector3(Mathf.Sin(rad) * 0.3f, 0.035f, Mathf.Cos(rad) * 0.3f), new Vector3(0.065f, 0.03f, 0.065f), AssetLibrary.Rubber, new Vector3(0, 0, 90));
+            }
+            Prim(t, PrimitiveType.Cylinder, "Lift", new Vector3(0, 0.27f, 0), new Vector3(0.07f, 0.18f, 0.07f), AssetLibrary.Chrome);
+            Prim(t, PrimitiveType.Cylinder, "LiftSleeve", new Vector3(0, 0.22f, 0), new Vector3(0.095f, 0.1f, 0.095f), AssetLibrary.BlackPlastic);
+            Round(t, "SeatPlate", new Vector3(0, 0.455f, 0), new Vector3(0.31f, 0.045f, 0.31f), 0.02f, AssetLibrary.MetalDark);
+            Round(t, "Seat", new Vector3(0, 0.52f, 0.05f), new Vector3(0.53f, 0.14f, 0.5f), 0.055f, AssetLibrary.Leather);
+            Box(t, "SeatAccentL", new Vector3(-0.24f, 0.52f, 0.05f), new Vector3(0.055f, 0.125f, 0.48f), AssetLibrary.AccentRed);
+            Box(t, "SeatAccentR", new Vector3(0.24f, 0.52f, 0.05f), new Vector3(0.055f, 0.125f, 0.48f), AssetLibrary.AccentRed);
+            var back = new GameObject("BackGroup"); back.transform.SetParent(t, false); back.transform.localPosition = new Vector3(0, 0.62f, -0.18f); back.transform.localRotation = Quaternion.Euler(-9f, 0, 0);
+            Round(back.transform, "Backrest", new Vector3(0, 0.38f, 0), new Vector3(0.53f, 0.8f, 0.14f), 0.06f, AssetLibrary.Leather);
+            Round(back.transform, "BackAccentL", new Vector3(-0.24f, 0.4f, 0.035f), new Vector3(0.075f, 0.72f, 0.11f), 0.03f, AssetLibrary.AccentRed);
+            Round(back.transform, "BackAccentR", new Vector3(0.24f, 0.4f, 0.035f), new Vector3(0.075f, 0.72f, 0.11f), 0.03f, AssetLibrary.AccentRed);
+            Round(back.transform, "Lumbar", new Vector3(0, 0.21f, 0.075f), new Vector3(0.34f, 0.19f, 0.06f), 0.025f, AssetLibrary.AccentRed);
+            Round(back.transform, "Headrest", new Vector3(0, 0.85f, 0.015f), new Vector3(0.32f, 0.19f, 0.13f), 0.05f, AssetLibrary.Leather);
+            Box(back.transform, "HeadAccent", new Vector3(0, 0.85f, 0.085f), new Vector3(0.13f, 0.035f, 0.015f), AssetLibrary.AccentRed);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Box(t, "ArmPost", new Vector3(s * 0.31f, 0.63f, -0.03f), new Vector3(0.055f, 0.22f, 0.07f), AssetLibrary.MetalDark);
+                Round(t, "ArmPad", new Vector3(s * 0.31f, 0.755f, 0.035f), new Vector3(0.085f, 0.055f, 0.33f), 0.025f, AssetLibrary.Leather);
+            }
+        }
+
+        static void BuildCamperBed(Transform t)
+        {
+            Round(t, "Frame", new Vector3(0, 0.2f, 0), new Vector3(0.68f, 0.12f, 1.84f), 0.025f, AssetLibrary.WoodFurniture);
+            Round(t, "Mattress", new Vector3(0, 0.355f, 0.01f), new Vector3(0.64f, 0.17f, 1.77f), 0.05f, AssetLibrary.BedSheet);
+            Round(t, "Pillow", new Vector3(0, 0.47f, -0.7f), new Vector3(0.42f, 0.1f, 0.28f), 0.045f, AssetLibrary.FabricLight);
+            Round(t, "Blanket", new Vector3(0, 0.447f, 0.36f), new Vector3(0.655f, 0.035f, 0.94f), 0.017f, AssetLibrary.BedBlanket);
+            Box(t, "BlanketFold", new Vector3(0, 0.471f, -0.1f), new Vector3(0.655f, 0.018f, 0.13f), AssetLibrary.FabricLight);
+            for (int sx = -1; sx <= 1; sx += 2) for (int sz = -1; sz <= 1; sz += 2)
+                Box(t, "Leg", new Vector3(sx * 0.29f, 0.07f, sz * 0.82f), new Vector3(0.055f, 0.14f, 0.055f), AssetLibrary.MetalDark);
+        }
+
+        static void BuildCamperDesk(Transform t)
+        {
+            Round(t, "Top", new Vector3(0, 0.715f, 0), new Vector3(0.43f, 0.035f, 0.99f), 0.014f, AssetLibrary.WoodFurniture);
+            for (int sx = -1; sx <= 1; sx += 2) for (int sz = -1; sz <= 1; sz += 2)
+                Box(t, "Leg", new Vector3(sx * 0.17f, 0.35f, sz * 0.43f), new Vector3(0.045f, 0.7f, 0.045f), AssetLibrary.MetalDark);
+            Round(t, "Drawer", new Vector3(0, 0.62f, -0.12f), new Vector3(0.36f, 0.11f, 0.5f), 0.015f, AssetLibrary.WoodTrim);
+            Box(t, "DrawerPull", new Vector3(0.185f, 0.62f, -0.12f), new Vector3(0.018f, 0.025f, 0.14f), AssetLibrary.Chrome);
+            Box(t, "Apron", new Vector3(0, 0.675f, 0), new Vector3(0.36f, 0.06f, 0.86f), AssetLibrary.WoodTrim);
+        }
+
+        static void BuildCamperKitchenette(Transform t)
+        {
+            Round(t, "Cabinet", new Vector3(0, 0.36f, 0), new Vector3(0.5f, 0.7f, 0.68f), 0.02f, AssetLibrary.Cream);
+            Box(t, "Kick", new Vector3(0, 0.04f, 0), new Vector3(0.44f, 0.08f, 0.6f), AssetLibrary.MetalDark);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Round(t, "Door", new Vector3(s * 0.125f, 0.39f, 0.345f), new Vector3(0.235f, 0.58f, 0.022f), 0.012f, AssetLibrary.InteriorWood);
+                Box(t, "Handle", new Vector3(s * 0.045f, 0.42f, 0.366f), new Vector3(0.018f, 0.16f, 0.022f), AssetLibrary.Chrome);
+            }
+            Round(t, "Counter", new Vector3(0, 0.755f, 0), new Vector3(0.54f, 0.045f, 0.72f), 0.015f, AssetLibrary.StoneTop);
+            Round(t, "Cooktop", new Vector3(0, 0.785f, 0.12f), new Vector3(0.4f, 0.012f, 0.36f), 0.008f, AssetLibrary.BlackPlastic);
+            for (int s = -1; s <= 1; s += 2)
+                Prim(t, PrimitiveType.Cylinder, "Burner", new Vector3(s * 0.1f, 0.793f, 0.12f + s * 0.07f), new Vector3(0.15f, 0.008f, 0.15f), AssetLibrary.StoveOff);
+            Round(t, "Sink", new Vector3(0, 0.779f, -0.2f), new Vector3(0.36f, 0.012f, 0.23f), 0.02f, AssetLibrary.MetalLight);
+            Round(t, "SinkBasin", new Vector3(0, 0.787f, -0.2f), new Vector3(0.29f, 0.008f, 0.17f), 0.02f, AssetLibrary.MetalDark);
+            Prim(t, PrimitiveType.Cylinder, "FaucetBase", new Vector3(0.19f, 0.82f, -0.25f), new Vector3(0.035f, 0.045f, 0.035f), AssetLibrary.Chrome);
+            Prim(t, PrimitiveType.Cylinder, "FaucetNeck", new Vector3(0.19f, 0.9f, -0.25f), new Vector3(0.024f, 0.045f, 0.024f), AssetLibrary.Chrome);
+            Box(t, "FaucetSpout", new Vector3(0.155f, 0.94f, -0.25f), new Vector3(0.15f, 0.024f, 0.024f), AssetLibrary.Chrome);
+        }
+
+        static void BuildCamperCabinet(Transform t)
+        {
+            Round(t, "Body", new Vector3(0, 0.84f, 0), new Vector3(0.48f, 1.68f, 0.52f), 0.02f, AssetLibrary.InteriorWood);
+            Round(t, "Top", new Vector3(0, 1.695f, 0), new Vector3(0.5f, 0.05f, 0.54f), 0.015f, AssetLibrary.WoodTrim);
+            Box(t, "Kick", new Vector3(0, 0.035f, 0.01f), new Vector3(0.44f, 0.07f, 0.48f), AssetLibrary.MetalDark);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Round(t, "Door", new Vector3(s * 0.12f, 0.88f, 0.265f), new Vector3(0.232f, 1.54f, 0.024f), 0.012f, AssetLibrary.Cream);
+                Box(t, "Handle", new Vector3(s * 0.04f, 1.0f, 0.286f), new Vector3(0.016f, 0.2f, 0.02f), AssetLibrary.Chrome);
+            }
+        }
+
+        static void BuildWaterSystem(Transform t)
+        {
+            Prim(t, PrimitiveType.Cylinder, "Tank", new Vector3(-0.04f, 0.31f, -0.03f), new Vector3(0.3f, 0.21f, 0.3f), AssetLibrary.WhitePlastic);
+            for (int i = 0; i < 3; i++)
+                Prim(t, PrimitiveType.Cylinder, "Band", new Vector3(-0.04f, 0.19f + i * 0.11f, -0.03f), new Vector3(0.32f, 0.012f, 0.32f), AssetLibrary.BluePlastic);
+            Round(t, "Pump", new Vector3(0.03f, 0.11f, 0.09f), new Vector3(0.3f, 0.22f, 0.22f), 0.03f, AssetLibrary.MetalDark);
+            Prim(t, PrimitiveType.Cylinder, "Motor", new Vector3(0.03f, 0.2f, 0.06f), new Vector3(0.13f, 0.08f, 0.13f), AssetLibrary.MetalLight);
+            Prim(t, PrimitiveType.Cylinder, "PipeVertical", new Vector3(0.14f, 0.34f, 0.02f), new Vector3(0.035f, 0.22f, 0.035f), AssetLibrary.Copper);
+            Prim(t, PrimitiveType.Cylinder, "PipeElbow", new Vector3(0.08f, 0.54f, 0.02f), new Vector3(0.035f, 0.06f, 0.035f), AssetLibrary.Copper, new Vector3(0, 0, 90));
+            Prim(t, PrimitiveType.Cylinder, "Gauge", new Vector3(-0.04f, 0.31f, 0.125f), new Vector3(0.09f, 0.012f, 0.09f), AssetLibrary.Cream, new Vector3(90, 0, 0));
+            Box(t, "GaugeNeedle", new Vector3(-0.04f, 0.32f, 0.14f), new Vector3(0.008f, 0.045f, 0.008f), AssetLibrary.AccentRed, new Vector3(0, 0, -35f));
+        }
+
+        static void BuildLantern(Transform t)
+        {
+            Prim(t, PrimitiveType.Cylinder, "Base", new Vector3(0, 0.02f, 0), new Vector3(0.17f, 0.02f, 0.17f), AssetLibrary.MetalDark);
+            Prim(t, PrimitiveType.Cylinder, "Top", new Vector3(0, 0.245f, 0), new Vector3(0.18f, 0.022f, 0.18f), AssetLibrary.MetalDark);
+            Prim(t, PrimitiveType.Cylinder, "Glass", new Vector3(0, 0.135f, 0), new Vector3(0.145f, 0.07f, 0.145f), AssetLibrary.Glass, default, false);
+            var core = Prim(t, PrimitiveType.Cylinder, "Core", new Vector3(0, 0.135f, 0), new Vector3(0.085f, 0.075f, 0.085f), AssetLibrary.LampOff, default, false);
+            for (int i = 0; i < 4; i++)
+            {
+                float a = i * Mathf.PI * 0.5f + 0.78f;
+                Box(t, "Cage", new Vector3(Mathf.Cos(a) * 0.075f, 0.135f, Mathf.Sin(a) * 0.075f), new Vector3(0.012f, 0.18f, 0.012f), AssetLibrary.MetalDark);
+            }
+            for (int i = 0; i < 5; i++)
+            {
+                float a = Mathf.Lerp(-85f, 85f, i / 4f) * Mathf.Deg2Rad;
+                Round(t, "Handle", new Vector3(Mathf.Sin(a) * 0.07f, 0.29f + Mathf.Cos(a) * 0.055f, 0), new Vector3(0.014f, 0.014f, 0.024f), 0.006f, AssetLibrary.MetalDark, default, false);
+            }
+            var light = AddPointLight(t, "LanternLight", new Vector3(0, 0.16f, 0), new Color(1f, 0.76f, 0.46f), 8.5f, 3.4f);
+            AddGlow(core.GetComponent<Renderer>(), AssetLibrary.LampOn, AssetLibrary.LampOff, light);
+        }
+
+        // -----------------------------------------------------------------------------------------
+        // Animals: smooth, natural-coloured bodies built from rounded shapes
+        // -----------------------------------------------------------------------------------------
+        public static GameObject CreateAnimalVisual(string species, Transform parent)
+        {
+            AssetLibrary.EnsureReady();
+            var root = new GameObject("Visual_" + species);
+            root.transform.SetParent(parent, false);
+            float s = species == "Rabbit" ? 0.22f : species == "Wolf" ? 0.62f : species == "Deer" ? 0.95f : 1.05f;
+            float len = species == "Rabbit" ? 0.52f : species == "Wolf" ? 1.22f : species == "Deer" ? 1.55f : 1.75f;
+            float bodyH = species == "Rabbit" ? 0.42f : species == "Wolf" ? 0.62f : species == "Deer" ? 0.72f : 0.95f;
+            Color baseCol = species == "Rabbit" ? new Color(0.52f, 0.44f, 0.34f) : species == "Wolf" ? new Color(0.37f, 0.35f, 0.33f) : species == "Deer" ? new Color(0.48f, 0.32f, 0.2f) : new Color(0.24f, 0.17f, 0.12f);
+            Color lightCol = species == "Rabbit" ? new Color(0.8f, 0.76f, 0.67f) : species == "Wolf" ? new Color(0.62f, 0.59f, 0.54f) : species == "Deer" ? new Color(0.78f, 0.69f, 0.54f) : new Color(0.4f, 0.29f, 0.2f);
+            var bodyMat = MakeAnimalMat(species + "_body", baseCol);
+            var lightMat = MakeAnimalMat(species + "_light", lightCol);
+            var darkMat = MakeAnimalMat(species + "_dark", new Color(0.045f, 0.04f, 0.038f));
+
+            // Body at shoulder height; local +Z is forward.
+            float by = species == "Rabbit" ? 0.28f : species == "Wolf" ? 0.6f : species == "Deer" ? 0.85f : 1.05f;
+            Round(root.transform, "Body", new Vector3(0, by, 0), new Vector3(s * 0.68f, bodyH, len * 0.72f), Mathf.Min(bodyH, s * 0.68f) * 0.46f, bodyMat);
+            Round(root.transform, "Chest", new Vector3(0, by + bodyH * 0.08f, len * 0.25f), new Vector3(s * 0.6f, bodyH * 0.9f, len * 0.3f), bodyH * 0.4f, bodyMat);
+            Round(root.transform, "Belly", new Vector3(0, by - bodyH * 0.34f, 0f), new Vector3(s * 0.5f, bodyH * 0.36f, len * 0.5f), bodyH * 0.17f, lightMat);
+            Round(root.transform, "Rump", new Vector3(0, by + bodyH * 0.02f, -len * 0.28f), new Vector3(s * 0.66f, bodyH * 0.92f, len * 0.25f), bodyH * 0.42f, bodyMat);
+
+            // Legs
+            float legR = s * 0.11f;
+            float legLen = species == "Rabbit" ? 0.16f : by - bodyH * 0.2f;
+            float legY = legLen * 0.5f;
+            for (int sx = -1; sx <= 1; sx += 2) for (int sz = -1; sz <= 1; sz += 2)
+            {
+                float lx = sx * s * 0.22f, lz = sz * (species == "Rabbit" ? len * 0.2f : len * 0.27f);
+                var leg = Round(root.transform, "Leg", new Vector3(lx, legY, lz), new Vector3(legR * 1.35f, legLen, legR * 1.55f), legR * 0.6f, bodyMat);
+                Round(leg, "Paw", new Vector3(0, -legLen * 0.47f, species == "Rabbit" ? 0.08f : 0.03f), new Vector3(s * 0.16f, s * 0.08f, s * 0.22f), s * 0.035f, darkMat);
+            }
+
+            // Tail
+            Round(root.transform, "Tail", new Vector3(0, by + bodyH * 0.15f, -len * 0.42f), new Vector3(s * (species == "Rabbit" ? 0.2f : 0.16f), s * 0.17f, s * 0.25f), s * 0.08f, species == "Rabbit" ? lightMat : bodyMat);
+
+            // Neck and head
+            float neckForward = species == "Rabbit" ? len * 0.36f : len * 0.39f;
+            float headY = species == "Rabbit" ? by + 0.06f : by + bodyH * 0.55f + (species == "Wolf" ? 0.04f : 0.18f);
+            var neck = new GameObject("Neck"); neck.transform.SetParent(root.transform, false);
+            neck.transform.localPosition = new Vector3(0, by + bodyH * 0.2f, len * 0.27f);
+            neck.transform.localRotation = Quaternion.Euler(species == "Rabbit" ? 8f : 38f, 0, 0);
+            Round(neck.transform, "NeckShape", new Vector3(0, species == "Deer" ? 0.22f : 0.08f, 0), new Vector3(s * 0.36f, species == "Deer" ? 0.52f : 0.26f, s * 0.4f), s * 0.13f, bodyMat);
+            var head = new GameObject("Head"); head.transform.SetParent(root.transform, false);
+            head.transform.localPosition = new Vector3(0, headY, neckForward + (species == "Rabbit" ? 0.02f : 0.05f));
+            float hr = species == "Rabbit" ? 0.13f : species == "Wolf" ? 0.21f : species == "Deer" ? 0.2f : 0.29f;
+            Round(head.transform, "Skull", Vector3.zero, new Vector3(hr * 1.4f, hr * 1.25f, hr * 1.55f), hr * 0.55f, bodyMat);
+            Round(head.transform, "Muzzle", new Vector3(0, -hr * 0.18f, hr * 0.9f), new Vector3(hr * 0.9f, hr * 0.72f, hr * 1.0f), hr * 0.3f, species == "Deer" || species == "Rabbit" ? lightMat : bodyMat);
+            Round(head.transform, "Nose", new Vector3(0, -hr * 0.1f, hr * 1.46f), new Vector3(hr * 0.34f, hr * 0.28f, hr * 0.2f), hr * 0.1f, darkMat);
+            for (int sx = -1; sx <= 1; sx += 2)
+            {
+                var eye = Prim(head.transform, PrimitiveType.Sphere, "Eye", new Vector3(sx * hr * 0.55f, hr * 0.18f, hr * 0.67f), Vector3.one * hr * 0.15f, darkMat, default, false, -1, false);
+                var glint = Prim(eye, PrimitiveType.Sphere, "Glint", new Vector3(sx * 0.12f, 0.12f, 0.42f), Vector3.one * 0.28f, AssetLibrary.WhitePlastic, default, false, -1, false);
+                if (species == "Rabbit")
+                {
+                    Round(head.transform, "Ear", new Vector3(sx * hr * 0.45f, hr * 1.2f, -hr * 0.1f), new Vector3(hr * 0.38f, hr * 2.5f, hr * 0.36f), hr * 0.14f, bodyMat, new Vector3(-8f, 0, sx * 9f));
+                    Round(head.transform, "EarInner", new Vector3(sx * hr * 0.45f, hr * 1.23f, hr * 0.02f), new Vector3(hr * 0.2f, hr * 2.1f, hr * 0.14f), hr * 0.07f, lightMat, new Vector3(-8f, 0, sx * 9f));
+                }
+                else
+                {
+                    Round(head.transform, "Ear", new Vector3(sx * hr * 0.7f, hr * 0.72f, -hr * 0.12f), new Vector3(hr * 0.42f, hr * (species == "Deer" ? 1.05f : 0.7f), hr * 0.3f), hr * 0.12f, bodyMat, new Vector3(0, 0, sx * -18f));
+                }
+                if (species == "Deer" || species == "Wolf" || species == "Bear") Round(head.transform, "Cheek", new Vector3(sx * hr * 0.62f, -hr * 0.08f, hr * 0.36f), new Vector3(hr * 0.44f, hr * 0.48f, hr * 0.55f), hr * 0.2f, lightMat);
+
+                if (species == "Deer")
+                {
+                    var antler = new GameObject("Antler"); antler.transform.SetParent(head.transform, false); antler.transform.localPosition = new Vector3(sx * hr * 0.35f, hr * 0.72f, -hr * 0.08f); antler.transform.localRotation = Quaternion.Euler(-12f, 0, sx * -24f);
+                    MeshObject(antler.transform, "Main", MeshFactory.TaperedCylinder(0.028f, 0.012f, 0.58f, 6), new Vector3(0, 0.28f, 0), Vector3.one, AssetLibrary.WoodTrim);
+                    var tine = new GameObject("Tine"); tine.transform.SetParent(antler.transform, false); tine.transform.localPosition = new Vector3(0, 0.23f, 0); tine.transform.localRotation = Quaternion.Euler(0, 0, sx * -46f);
+                    MeshObject(tine.transform, "TineMesh", MeshFactory.TaperedCylinder(0.022f, 0.008f, 0.3f, 6), new Vector3(0, 0.14f, 0), Vector3.one, AssetLibrary.WoodTrim);
+                    var tine2 = new GameObject("Tine2"); tine2.transform.SetParent(antler.transform, false); tine2.transform.localPosition = new Vector3(0, 0.38f, 0); tine2.transform.localRotation = Quaternion.Euler(0, 0, sx * -38f);
+                    MeshObject(tine2.transform, "TineMesh", MeshFactory.TaperedCylinder(0.018f, 0.007f, 0.25f, 6), new Vector3(0.01f, 0.11f, 0), Vector3.one, AssetLibrary.WoodTrim);
+                }
+            }
+            return root;
+        }
+
+        static Material MakeAnimalMat(string name, Color c)
+        {
+            var m = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = name };
+            m.SetColor("_BaseColor", c); m.SetFloat("_Smoothness", 0.12f); m.SetFloat("_Metallic", 0f);
+            return m;
+        }
+    }
+}

@@ -1,0 +1,539 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Vanlife
+{
+    /// <summary>Generates the 240 m open world at runtime. Everything is deterministic, so saves only store changes.</summary>
+    public class WorldBuilder : MonoBehaviour
+    {
+        public const float WorldSize = 240f;
+        public const float WaterLevel = -0.6f;
+        public const float CampHeight = 3.0f;
+        public const float TownHeight = 3.6f;
+        public static readonly Vector3 CampCenter = new Vector3(0f, 3f, -38f);
+        public static readonly Vector3 TownCenter = new Vector3(42f, 3.6f, 33f);
+        public static readonly Vector2 LakeCenter = new Vector2(-48f, 26f);
+
+        public Light Sun;
+        public Light Moon;
+        public readonly List<BuildingPiece> StaticPieces = new List<BuildingPiece>();
+        public readonly List<VehicleHome> Vehicles = new List<VehicleHome>();
+        public readonly List<ResourceNode> Nodes = new List<ResourceNode>();
+        public readonly List<PlacedObject> StaticPlaced = new List<PlacedObject>();
+        public readonly List<AnimalAI> Animals = new List<AnimalAI>();
+
+        Transform terrainRoot, natureRoot, townRoot, resourcesRoot, animalsRoot;
+
+        public static float HeightAt(float x, float z)
+        {
+            float edge = Mathf.Max(Mathf.Abs(x), Mathf.Abs(z));
+            float hills = Mathf.PerlinNoise(x * 0.018f + 13.1f, z * 0.018f + 7.7f) * 7.8f
+                        + Mathf.PerlinNoise(x * 0.052f + 3.3f, z * 0.052f + 9.1f) * 1.7f - 1.0f;
+            float h = 2.8f + hills;
+            float rim = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(94f, 123f, edge));
+            h += rim * rim * 34f;
+
+            float dc = Mathf.Sqrt((x - CampCenter.x) * (x - CampCenter.x) + (z - CampCenter.z) * (z - CampCenter.z));
+            float camp = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(19f, 31f, dc));
+            h = Mathf.Lerp(h, CampHeight, camp);
+
+            float dt = Mathf.Sqrt((x - TownCenter.x) * (x - TownCenter.x) + (z - TownCenter.z) * (z - TownCenter.z));
+            float town = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(25f, 39f, dt));
+            h = Mathf.Lerp(h, TownHeight, town);
+
+            float dl = Mathf.Sqrt((x - LakeCenter.x) * (x - LakeCenter.x) + (z - LakeCenter.y) * (z - LakeCenter.y));
+            float lake = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(15f, 29f, dl));
+            h = Mathf.Lerp(h, -4.2f, lake);
+            return h;
+        }
+
+        static float Dist2(float x, float z, float cx, float cz) => Mathf.Sqrt((x - cx) * (x - cx) + (z - cz) * (z - cz));
+
+        public void Build()
+        {
+            AssetLibrary.EnsureReady();
+            terrainRoot = Child("Terrain"); natureRoot = Child("Nature"); townRoot = Child("Hamlet"); resourcesRoot = Child("Resources"); animalsRoot = Child("Animals");
+            BuildTerrain();
+            BuildWater();
+            BuildRoads();
+            BuildSunAndMoon();
+            BuildTrees();
+            BuildRocks();
+            BuildShrubs();
+            BuildStarterCamp();
+            BuildHamlet();
+            SpawnAnimals();
+        }
+
+        Transform Child(string name)
+        {
+            var go = new GameObject(name); go.transform.SetParent(transform, false); return go.transform;
+        }
+
+        // --------------------------------------------------------------------------------------
+        // Terrain and water
+        // --------------------------------------------------------------------------------------
+        void BuildTerrain()
+        {
+            const int N = 160; float cell = WorldSize / N; float half = WorldSize * 0.5f;
+            var verts = new Vector3[(N + 1) * (N + 1)]; var uvs = new Vector2[verts.Length];
+            for (int z = 0; z <= N; z++)
+            for (int x = 0; x <= N; x++)
+            {
+                float wx = -half + x * cell, wz = -half + z * cell;
+                int i = z * (N + 1) + x;
+                verts[i] = new Vector3(wx, HeightAt(wx, wz), wz);
+                uvs[i] = new Vector2(wx / 4.2f, wz / 4.2f);
+            }
+            var triGrass = new List<int>(); var triRock = new List<int>(); var triSand = new List<int>();
+            for (int z = 0; z < N; z++)
+            for (int x = 0; x < N; x++)
+            {
+                int v00 = z * (N + 1) + x, v10 = v00 + 1, v01 = v00 + N + 1, v11 = v01 + 1;
+                Vector3 a = verts[v00], b = verts[v10], c = verts[v01];
+                Vector3 n = Vector3.Cross(c - a, b - a).normalized;
+                float cy = (a.y + verts[v10].y + verts[v01].y + verts[v11].y) * 0.25f;
+                float cx = (a.x + verts[v10].x + verts[v01].x + verts[v11].x) * 0.25f;
+                float cz = (a.z + verts[v10].z + verts[v01].z + verts[v11].z) * 0.25f;
+                float dl = Dist2(cx, cz, LakeCenter.x, LakeCenter.y);
+                List<int> target;
+                if (dl < 33f && cy > WaterLevel - 0.9f && cy < WaterLevel + 1.05f) target = triSand;
+                else if (n.y < 0.78f || cy > 18.5f) target = triRock;
+                else target = triGrass;
+                target.Add(v00); target.Add(v01); target.Add(v11);
+                target.Add(v00); target.Add(v11); target.Add(v10);
+            }
+            var mesh = new Mesh { name = "Terrain", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+            mesh.vertices = verts; mesh.uv = uvs;
+            mesh.subMeshCount = 3;
+            mesh.SetTriangles(triGrass, 0); mesh.SetTriangles(triRock, 1); mesh.SetTriangles(triSand, 2);
+            mesh.RecalculateNormals(); mesh.RecalculateBounds();
+
+            var go = new GameObject("GroundMesh"); go.transform.SetParent(terrainRoot, false);
+            go.layer = Layers.Ground;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterials = new[] { AssetLibrary.Grass, AssetLibrary.Rock, AssetLibrary.Sand };
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            var mc = go.AddComponent<MeshCollider>(); mc.sharedMesh = mesh;
+        }
+
+        void BuildWater()
+        {
+            var water = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            water.name = "LakeWater"; water.transform.SetParent(terrainRoot, false);
+            water.transform.position = new Vector3(LakeCenter.x, WaterLevel, LakeCenter.y);
+            water.transform.localScale = new Vector3(7f, 1f, 7f);
+            var mr = water.GetComponent<MeshRenderer>(); mr.sharedMaterial = AssetLibrary.Water; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            var oldCol = water.GetComponent<Collider>(); if (oldCol != null) Destroy(oldCol);
+            var bc = water.AddComponent<BoxCollider>(); bc.isTrigger = true; bc.center = new Vector3(0, 0.02f, 0); bc.size = new Vector3(10f, 0.04f, 10f);
+            water.layer = Layers.Interact;
+            var node = water.AddComponent<ResourceNode>();
+            node.Initialize("water_lake", ResourceKind.Water, 999999f, "Lake water", false);
+            Nodes.Add(node);
+
+            // Reachable water interaction zones along the shoreline (lake radius is about 22 m).
+            Vector2[] shoreDirs = { new Vector2(0.6f, -0.8f), new Vector2(0.05f, 1f), new Vector2(-1f, -0.15f) };
+            for (int i = 0; i < shoreDirs.Length; i++)
+            {
+                Vector2 d = shoreDirs[i].normalized;
+                var edge = new GameObject("WaterEdge_" + i);
+                edge.transform.SetParent(resourcesRoot, false);
+                edge.transform.position = new Vector3(LakeCenter.x + d.x * 21.9f, WaterLevel + 0.05f, LakeCenter.y + d.y * 21.9f);
+                edge.transform.rotation = Quaternion.Euler(0f, Mathf.Atan2(d.x, d.y) * Mathf.Rad2Deg, 0f);
+                edge.layer = Layers.Interact;
+                var ec = edge.AddComponent<BoxCollider>();
+                ec.center = new Vector3(0f, 0.4f, 0f); ec.size = new Vector3(4.2f, 1.0f, 2.2f);
+                var en = edge.AddComponent<ResourceNode>();
+                en.Initialize("water_edge_" + i, ResourceKind.Water, 999999f, "Lake shore", false);
+                Nodes.Add(en);
+            }
+        }
+
+        static Vector3[] Resample(Vector3[] pts, float step)
+        {
+            var list = new List<Vector3> { pts[0] };
+            for (int i = 0; i < pts.Length - 1; i++)
+            {
+                Vector3 a = pts[i], b = pts[i + 1]; float len = Vector3.Distance(a, b); int n = Mathf.Max(1, Mathf.CeilToInt(len / step));
+                for (int k = 1; k <= n; k++)
+                {
+                    Vector3 p = Vector3.Lerp(a, b, k / (float)n);
+                    p.y = HeightAt(p.x, p.z) + 0.065f;
+                    list.Add(p);
+                }
+            }
+            return list.ToArray();
+        }
+
+        void BuildRoads()
+        {
+            var road = new GameObject("DirtRoads"); road.transform.SetParent(terrainRoot, false);
+            Vector3[] main = { new Vector3(2, 0, -45), new Vector3(2, 0, -28), new Vector3(11, 0, -16), new Vector3(23, 0, -4), new Vector3(31, 0, 9), new Vector3(36, 0, 21), new Vector3(42, 0, 30) };
+            AddRibbon(road.transform, "CampToHamletRoad", Resample(main, 1.4f), 4.8f);
+            Vector3[] town = { new Vector3(29, 0, 33), new Vector3(38, 0, 33), new Vector3(46, 0, 34.5f), new Vector3(55, 0, 35.5f) };
+            AddRibbon(road.transform, "HamletStreet", Resample(town, 1.4f), 4.2f);
+            Vector3[] camp = { new Vector3(2, 0, -43), new Vector3(-2, 0, -38), new Vector3(-1.8f, 0, -34.4f) };
+            AddRibbon(road.transform, "CampPath", Resample(camp, 1.0f), 2.2f);
+        }
+
+        void AddRibbon(Transform parent, string name, Vector3[] pts, float width)
+        {
+            var go = new GameObject(name); go.transform.SetParent(parent, false);
+            var mesh = MeshFactory.Ribbon(pts, width);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = AssetLibrary.Dirt; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            // The road is part of the ground: the player walks on it and items placed on it sit on the road
+            // surface instead of sinking to the terrain below.
+            go.layer = Layers.Ground;
+            go.AddComponent<MeshCollider>().sharedMesh = mesh;
+        }
+
+        // --------------------------------------------------------------------------------------
+        // Sun and moon
+        // --------------------------------------------------------------------------------------
+        void BuildSunAndMoon()
+        {
+            var sunGo = new GameObject("Sun"); sunGo.transform.SetParent(transform, false);
+            Sun = sunGo.AddComponent<Light>(); Sun.type = LightType.Directional; Sun.intensity = 1.25f; Sun.color = new Color(1f, 0.95f, 0.86f);
+            Sun.shadows = LightShadows.Soft; Sun.shadowStrength = 0.86f; Sun.shadowBias = 0.05f; Sun.shadowNormalBias = 0.5f;
+            var moonGo = new GameObject("Moon"); moonGo.transform.SetParent(transform, false);
+            Moon = moonGo.AddComponent<Light>(); Moon.type = LightType.Directional; Moon.intensity = 0.18f; Moon.color = new Color(0.55f, 0.68f, 0.95f); Moon.shadows = LightShadows.None;
+        }
+
+        // --------------------------------------------------------------------------------------
+        // Forest
+        // --------------------------------------------------------------------------------------
+        bool NearRoad(float x, float z)
+        {
+            Vector2[] pts = { new Vector2(2, -45), new Vector2(2, -28), new Vector2(11, -16), new Vector2(23, -4), new Vector2(31, 9), new Vector2(36, 21), new Vector2(42, 30), new Vector2(29, 33), new Vector2(38, 33), new Vector2(46, 34.5f), new Vector2(55, 35.5f) };
+            for (int i = 0; i < pts.Length - 1; i++)
+            {
+                Vector2 a = pts[i], b = pts[i + 1], p = new Vector2(x, z);
+                Vector2 ab = b - a; float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude);
+                if (Vector2.Distance(p, a + ab * t) < 5.6f) return true;
+            }
+            return false;
+        }
+
+        void BuildTrees()
+        {
+            var rng = new System.Random(27);
+            int count = 0, attempts = 0, index = 0;
+            while (count < 82 && attempts++ < 1500)
+            {
+                float x = (float)(rng.NextDouble() * 204 - 102), z = (float)(rng.NextDouble() * 204 - 102);
+                if (Mathf.Abs(x) > 104 || Mathf.Abs(z) > 104) continue;
+                float h = HeightAt(x, z);
+                if (h < 0.3f || h > 15f) continue;
+                if (Dist2(x, z, CampCenter.x, CampCenter.z) < 24f) continue;
+                if (Dist2(x, z, TownCenter.x, TownCenter.z) < 31f) continue;
+                if (Dist2(x, z, LakeCenter.x, LakeCenter.y) < 29f) continue;
+                if (NearRoad(x, z)) continue;
+                // Keep a few clearings in the forest for wildlife and views.
+                if (!(count < 12)) { float clear = Mathf.PerlinNoise(x * 0.03f + 4.2f, z * 0.03f + 8.8f); if (clear > 0.61f) continue; }
+                float scale = 0.82f + (float)rng.NextDouble() * 0.48f;
+                CreateTree(new Vector3(x, h, z), scale, index, rng);
+                index++; count++;
+            }
+        }
+
+        void CreateTree(Vector3 pos, float scale, int index, System.Random rng)
+        {
+            var root = new GameObject("Tree_" + index); root.transform.SetParent(resourcesRoot, false);
+            root.transform.position = pos; root.transform.rotation = Quaternion.Euler(0, (float)rng.NextDouble() * 360f, 0); root.layer = Layers.Interact;
+
+            var full = new GameObject("FullTree"); full.transform.SetParent(root.transform, false); full.transform.localScale = Vector3.one * scale;
+            VisualFactory.MeshObject(full.transform, "Trunk", MeshFactory.TaperedCylinder(0.44f, 0.22f, 4.9f, 10), new Vector3(0, 2.45f, 0), Vector3.one, AssetLibrary.Bark);
+            for (int b = 0; b < 4; b++)
+            {
+                float ang = b * 1.57f + index * 0.7f; float tilt = 0.62f + (b % 2) * 0.15f;
+                Vector3 dir = new Vector3(Mathf.Cos(ang) * Mathf.Sin(tilt), Mathf.Cos(tilt), Mathf.Sin(ang) * Mathf.Sin(tilt)).normalized;
+                Vector3 center = new Vector3(0, 3.35f + b * 0.26f, 0) + dir * 0.95f;
+                VisualFactory.MeshObject(full.transform, "Branch", MeshFactory.TaperedCylinder(0.13f, 0.045f, 2.0f, 6), center, Vector3.one, AssetLibrary.Bark, Quaternion.FromToRotation(Vector3.up, dir).eulerAngles);
+            }
+            int clusters = 7;
+            for (int c = 0; c < clusters; c++)
+            {
+                float ang = c * 2.399f + index * 0.37f; float rad = c == 0 ? 0f : 1.05f + (c % 3) * 0.33f;
+                Vector3 p = new Vector3(Mathf.Cos(ang) * rad, 5.45f + (c == 0 ? 0.85f : (c % 3) * 0.38f - 0.25f), Mathf.Sin(ang) * rad);
+                float r = c == 0 ? 1.85f : 1.25f + (c % 3) * 0.19f;
+                var leaf = VisualFactory.MeshObject(full.transform, "Canopy", MeshFactory.NoisySphere(20 + (index + c) % 9, 0.28f, 10, 7), p, new Vector3(r, r * 0.82f, r), AssetLibrary.Foliage[(index + c) % AssetLibrary.Foliage.Length], new Vector3(index * 13f + c * 21f, c * 47f, c * 31f));
+            }
+            var stump = new GameObject("Stump"); stump.transform.SetParent(root.transform, false);
+            VisualFactory.MeshObject(stump.transform, "StumpMesh", MeshFactory.TaperedCylinder(0.5f, 0.4f, 0.85f, 10), new Vector3(0, 0.425f, 0), Vector3.one, AssetLibrary.Bark);
+            VisualFactory.Prim(stump.transform, PrimitiveType.Cylinder, "Cut", new Vector3(0, 0.86f, 0), new Vector3(0.78f, 0.012f, 0.78f), AssetLibrary.WoodFurniture);
+            stump.SetActive(false);
+
+            var cap = root.AddComponent<CapsuleCollider>(); cap.radius = Mathf.Max(0.3f, 0.4f * scale); cap.height = 4.2f * scale; cap.center = new Vector3(0, 2.1f * scale, 0);
+            var node = root.AddComponent<ResourceNode>(); node.FullVisual = full; node.StumpVisual = stump;
+            node.Initialize("tree_" + index, ResourceKind.Wood, 8 + rng.Next(0, 5), "Tree", true);
+            Nodes.Add(node);
+        }
+
+        void BuildRocks()
+        {
+            var rng = new System.Random(911);
+            var rockKeys = new[] { "rock_07", "rock_09" };
+            Vector3[] fixedPos = { new Vector3(9, 0, -20), new Vector3(-11, 0, -21), new Vector3(20, 0, -28), new Vector3(-22, 0, -41), new Vector3(14, 0, 20), new Vector3(58, 0, 8), new Vector3(-34, 0, 52), new Vector3(15, 0, 59), new Vector3(60, 0, 58), new Vector3(-72, 0, -4), new Vector3(-5, 0, 74), new Vector3(81, 0, 22) };
+            for (int i = 0; i < fixedPos.Length; i++)
+            {
+                float x = fixedPos[i].x, z = fixedPos[i].z; float h = HeightAt(x, z);
+                if (h < 0.2f) { x += 8f; z += 4f; h = HeightAt(x, z); }
+                var root = new GameObject("Rock_" + i); root.transform.SetParent(resourcesRoot, false);
+                root.transform.position = new Vector3(x, h, z); root.transform.rotation = Quaternion.Euler(0, (float)rng.NextDouble() * 360f, 0); root.layer = Layers.Interact;
+                string key = rockKeys[i % 2]; float fit = 1.7f + (i % 3) * 0.55f;
+                VisualFactory.PH(root.transform, key, fit, new Vector3(0, (float)rng.NextDouble() * 12f, 0));
+                var bc = root.AddComponent<BoxCollider>(); bc.center = new Vector3(0, fit * 0.32f, 0); bc.size = new Vector3(fit * 0.85f, fit * 0.64f, fit * 0.75f);
+                var node = root.AddComponent<ResourceNode>(); node.DepletedScale = 0.62f;
+                node.Initialize("rock_" + i, ResourceKind.Stone, 10f + rng.Next(0, 4), "Rock formation");
+                Nodes.Add(node);
+            }
+        }
+
+        void BuildShrubs()
+        {
+            var rng = new System.Random(4421);
+            int fiber = 0, attempts = 0;
+            while (fiber < 32 && attempts++ < 800)
+            {
+                float ang = (float)rng.NextDouble() * Mathf.PI * 2f;
+                float rad = 13f + (float)rng.NextDouble() * 28f;
+                float x = CampCenter.x + Mathf.Cos(ang) * rad, z = CampCenter.z + Mathf.Sin(ang) * rad;
+                if (Mathf.Abs(x) > 100 || Mathf.Abs(z) > 100) continue;
+                float h = HeightAt(x, z); if (h < 0.2f) continue;
+                if (Dist2(x, z, TownCenter.x, TownCenter.z) < 28f) continue;
+                if (Dist2(x, z, LakeCenter.x, LakeCenter.y) < 26f) continue;
+                if (NearRoad(x, z)) continue;
+                bool berry = fiber % 3 == 2;
+                CreateShrub(new Vector3(x, h, z), fiber, berry, rng);
+                fiber++;
+            }
+        }
+
+        void CreateShrub(Vector3 pos, int index, bool berry, System.Random rng)
+        {
+            var root = new GameObject((berry ? "BerryBush_" : "FiberPlant_") + index); root.transform.SetParent(resourcesRoot, false);
+            root.transform.position = pos; root.transform.rotation = Quaternion.Euler(0, (float)rng.NextDouble() * 360f, 0); root.layer = Layers.Interact;
+            var vis = new GameObject("Plant"); vis.transform.SetParent(root.transform, false);
+            float size = berry ? 0.72f : 0.62f;
+            for (int c = 0; c < 5; c++)
+            {
+                float a = c * 1.257f; float rad = c == 0 ? 0f : 0.3f;
+                Vector3 p = new Vector3(Mathf.Cos(a) * rad, 0.34f + (c % 2) * 0.12f, Mathf.Sin(a) * rad);
+                VisualFactory.MeshObject(vis.transform, "Leaves", MeshFactory.NoisySphere(50 + index % 7 + c, 0.34f, 8, 5), p, new Vector3(0.56f, 0.48f, 0.56f) * (size / 0.65f), berry ? AssetLibrary.FoliageBerry : AssetLibrary.Foliage[(index + c) % 4], new Vector3(c * 31f, c * 47f, 0));
+            }
+            if (berry)
+            {
+                for (int b = 0; b < 12; b++)
+                {
+                    float a = b * 2.3f; float rr = 0.22f + (b % 3) * 0.075f;
+                    Vector3 p = new Vector3(Mathf.Cos(a) * rr, 0.35f + (b % 4) * 0.075f, Mathf.Sin(a) * rr);
+                    VisualFactory.Prim(vis.transform, PrimitiveType.Sphere, "Berry", p, Vector3.one * 0.062f, AssetLibrary.Flower, default, false, -1, false);
+                }
+            }
+            else
+            {
+                for (int c = 0; c < 4; c++)
+                {
+                    float a = c * 1.67f + 0.4f;
+                    VisualFactory.MeshObject(vis.transform, "Stem", MeshFactory.TaperedCylinder(0.018f, 0.008f, 0.52f, 5), new Vector3(Mathf.Cos(a) * 0.12f, 0.48f, Mathf.Sin(a) * 0.12f), Vector3.one, AssetLibrary.Foliage[2], new Vector3(Mathf.Sin(a) * 16f, 0, -Mathf.Cos(a) * 16f));
+                }
+            }
+            var bc = root.AddComponent<BoxCollider>(); bc.center = new Vector3(0, 0.36f, 0); bc.size = new Vector3(0.9f, 0.72f, 0.9f);
+            var node = root.AddComponent<ResourceNode>();
+            node.Initialize((berry ? "berry_" : "plant_") + index, berry ? ResourceKind.Berry : ResourceKind.Plant, berry ? 5f : 4f, berry ? "Berry bush" : "Fiber plant");
+            node.DepletedScale = 0.46f;
+            Nodes.Add(node);
+        }
+
+        // --------------------------------------------------------------------------------------
+        // Starter camp
+        // --------------------------------------------------------------------------------------
+        void BuildStarterCamp()
+        {
+            AssetLibrary.EnsureReady();
+            var camperDef = PlaceableCatalog.Get("camper_van");
+            // Static vehicles use ids of 1000 or more, so saved furniture stays parented to them.
+            var camper = VehicleFactory.Create(camperDef, new Vector3(-3.3f, CampHeight, -31.8f), 0f, transform, 1000, true);
+            Vehicles.Add(camper);
+
+            var fireDef = PlaceableCatalog.Get("campfire");
+            var fire = VisualFactory.SpawnPlaced(fireDef, new Vector3(5.6f, CampHeight, -38.2f), Quaternion.Euler(0, 25f, 0), transform, true, 0);
+            StaticPlaced.Add(fire);
+
+            // A weathered camp sign made from local materials
+            var sign = new GameObject("CampSign"); sign.transform.SetParent(transform, false); sign.transform.position = new Vector3(4.2f, CampHeight, -42.5f); sign.transform.rotation = Quaternion.Euler(0, -25f, 0);
+            VisualFactory.Box(sign.transform, "Post", new Vector3(0, 0.9f, 0), new Vector3(0.1f, 1.8f, 0.1f), AssetLibrary.WoodTrim);
+            VisualFactory.Box(sign.transform, "Board", new Vector3(0, 1.55f, 0.02f), new Vector3(1.2f, 0.42f, 0.05f), AssetLibrary.WoodSiding, new Vector3(0, 0, 2f));
+            var lblGo = new GameObject("Label"); lblGo.transform.SetParent(sign.transform, false); lblGo.transform.localPosition = new Vector3(0, 1.56f, 0.06f); lblGo.transform.localRotation = Quaternion.identity;
+            var tm = lblGo.AddComponent<TextMesh>(); tm.text = "BASE CAMP"; tm.fontSize = 44; tm.characterSize = 0.052f; tm.anchor = TextAnchor.MiddleCenter; tm.alignment = TextAlignment.Center; tm.color = new Color(0.16f, 0.1f, 0.06f);
+            lblGo.GetComponent<MeshRenderer>().sharedMaterial = AssetLibrary.WoodTrim; // TextMesh needs a font material; create a dark one below
+            var fontMat = new Material(Shader.Find("GUI/Text Shader")); fontMat.color = new Color(0.12f, 0.08f, 0.05f, 1f);
+            lblGo.GetComponent<MeshRenderer>().sharedMaterial = fontMat; tm.color = Color.white;
+
+            // Immediate loot near the spawn so scavenging can be tried at once.
+            SpawnLoot("Scavenge_Toolbox_Camp", "metal_toolbox", 0.6f, new Vector3(8.6f, CampHeight, -37.6f), 17f, 20, 1, "Toolbox");
+            SpawnLoot("Scavenge_Box_Camp", "cardboard_box_01", 0.64f, new Vector3(8.3f, CampHeight, -45.0f), -14f, 20, 2, "Supply box");
+        }
+
+        // --------------------------------------------------------------------------------------
+        // Abandoned hamlet (renovate it by filling wall/roof gaps)
+        // --------------------------------------------------------------------------------------
+        void BuildHamlet()
+        {
+            AssetLibrary.EnsureReady();
+            var cellsA = new List<Vector2Int> { new Vector2Int(8, 5), new Vector2Int(9, 5), new Vector2Int(10, 5), new Vector2Int(8, 6), new Vector2Int(9, 6), new Vector2Int(10, 6) };
+            var cellsB = new List<Vector2Int> { new Vector2Int(11, 10), new Vector2Int(12, 10), new Vector2Int(11, 11), new Vector2Int(12, 11) };
+            var cellsC = new List<Vector2Int> { new Vector2Int(7, 10), new Vector2Int(8, 10), new Vector2Int(7, 11), new Vector2Int(8, 11) };
+            BuildHouse(0, cellsA, new Vector3Int(9, 5, -1), 2, 0);
+            BuildHouse(1, cellsB, new Vector3Int(11, 10, -1), 2, 1);
+            BuildHouse(2, cellsC, new Vector3Int(8, 10, -1), 3, 2);
+
+            float top = 4.052f;
+            SpawnStaticPlaced("sofa", new Vector3(32.1f, top, 24.7f), 180f);
+            SpawnStaticPlaced("coffee_table", new Vector3(32.1f, top, 23.0f), 0f);
+            SpawnStaticPlaced("sideboard", new Vector3(40.45f, top, 24.95f), 180f);
+            SpawnStaticPlaced("plant", new Vector3(40.8f, top, 19.2f), 0f);
+            SpawnStaticPlaced("bed", new Vector3(39.7f, top, 21.1f), 0f);
+            SpawnStaticPlaced("gaming_chair", new Vector3(46.0f, top, 44.3f), 180f);
+            SpawnStaticPlaced("pc_desk", new Vector3(45.8f, top, 45.15f), 180f);
+            SpawnStaticPlaced("bed", new Vector3(49.05f, top, 44.3f), 0f);
+            SpawnStaticPlaced("cabinet", new Vector3(42.75f, top, 41.2f), 90f);
+            SpawnStaticPlaced("stove", new Vector3(47.7f, top, 38.8f), 180f);
+            SpawnStaticPlaced("bookshelf", new Vector3(33.3f, top, 44.95f), 180f);
+            SpawnStaticPlaced("plant", new Vector3(26.9f, top, 38.9f), 0f);
+            SpawnStaticPlaced("camper_cabinet", new Vector3(33.35f, top, 39.3f), 90f);
+
+            SpawnLoot("Scavenge_Toolbox_HouseA", "metal_toolbox", 0.58f, new Vector3(33.4f, top, 20.5f), 22f, 20, 3, "Toolbox");
+            SpawnLoot("Scavenge_Box_HouseA", "cardboard_box_01", 0.62f, new Vector3(37.2f, top, 24.9f), -12f, 20, 4, "Cardboard box");
+            SpawnLoot("Scavenge_Toolbox_HouseB", "metal_toolbox", 0.58f, new Vector3(47.2f, top, 42.1f), -20f, 20, 5, "Toolbox");
+            SpawnLoot("Scavenge_Box_HouseB", "cardboard_box_01", 0.62f, new Vector3(43.2f, top, 44.8f), 8f, 20, 6, "Cardboard box");
+            SpawnLoot("Scavenge_Box_HouseC", "cardboard_box_01", 0.62f, new Vector3(30.4f, top, 43.7f), 33f, 20, 7, "Cardboard box");
+
+            // Abandoned covered car at the edge of the hamlet
+            var car = new GameObject("AbandonedCar"); car.transform.SetParent(townRoot, false);
+            car.transform.position = new Vector3(51.7f, TownHeight, 29.8f); car.transform.rotation = Quaternion.Euler(0, 28f, 0); car.layer = Layers.Interact;
+            VisualFactory.PH(car.transform, "covered_car", 4.3f);
+            var cbc = car.AddComponent<BoxCollider>(); cbc.center = new Vector3(0, 0.72f, 0); cbc.size = new Vector3(1.9f, 1.44f, 4.0f);
+            var cnode = car.AddComponent<ResourceNode>(); cnode.FullVisual = null; cnode.DepletedScale = 1f; cnode.LootSeed = 80;
+            cnode.Initialize("loot_car", ResourceKind.Loot, 1f, "Abandoned car"); Nodes.Add(cnode);
+
+            SpawnLoot("Scavenge_Box_Hamlet1", "cardboard_box_01", 0.64f, new Vector3(25.2f, TownHeight, 34.0f), 15f, 20, 8, "Supply box");
+            SpawnLoot("Scavenge_Toolbox_Hamlet1", "metal_toolbox", 0.58f, new Vector3(24.8f, TownHeight, 35.0f), 40f, 20, 9, "Toolbox");
+        }
+
+        void SpawnStaticPlaced(string defId, Vector3 pos, float yaw)
+        {
+            var def = PlaceableCatalog.Get(defId); if (def == null) return;
+            var obj = VisualFactory.SpawnPlaced(def, pos, Quaternion.Euler(0, yaw, 0), transform, true, 0);
+            StaticPlaced.Add(obj);
+        }
+
+        struct Edge { public Vector3 pos; public float yaw; public Vector2Int cell; public int side; public long key; }
+
+        void BuildHouse(int houseIndex, List<Vector2Int> cells, Vector3Int doorCellSide, int ruinGaps, int unused)
+        {
+            float groundY = TownHeight; float floorTop = groundY + 0.25f; float wallBase = floorTop + 0.20f; float wallTop = wallBase + 3f; float roofBase = wallTop;
+            var foundation = PlaceableCatalog.Get("foundation"); var floor = PlaceableCatalog.Get("floor"); var roof = PlaceableCatalog.Get("roof");
+            var wall = PlaceableCatalog.Get("wall"); var door = PlaceableCatalog.Get("door"); var window = PlaceableCatalog.Get("window");
+            var set = new HashSet<Vector2Int>(cells);
+
+            foreach (var c in cells)
+            {
+                StaticPieces.Add(VisualFactory.CreateStructureVisual(foundation, new Vector3(c.x * 4f, groundY, c.y * 4f), 0f, townRoot, true));
+                StaticPieces.Add(VisualFactory.CreateStructureVisual(floor, new Vector3(c.x * 4f, floorTop, c.y * 4f), 0f, townRoot, true));
+            }
+
+            // Determine the perimeter edges, deterministically sorted.
+            var edges = new List<Edge>();
+            foreach (var c in cells)
+            {
+                for (int side = 0; side < 4; side++)
+                {
+                    Vector2Int d = side == 0 ? Vector2Int.down : side == 1 ? Vector2Int.right : side == 2 ? Vector2Int.up : Vector2Int.left;
+                    if (set.Contains(c + d)) continue;
+                    Vector3 p; float yaw;
+                    if (side == 0) { p = new Vector3(c.x * 4f, wallBase, c.y * 4f - 2f); yaw = 0f; }
+                    else if (side == 2) { p = new Vector3(c.x * 4f, wallBase, c.y * 4f + 2f); yaw = 0f; }
+                    else if (side == 3) { p = new Vector3(c.x * 4f - 2f, wallBase, c.y * 4f); yaw = 90f; }
+                    else { p = new Vector3(c.x * 4f + 2f, wallBase, c.y * 4f); yaw = 90f; }
+                    edges.Add(new Edge { pos = p, yaw = yaw, cell = c, side = side });
+                }
+            }
+            edges.Sort((a, b) =>
+            {
+                int c = a.pos.x.CompareTo(b.pos.x); if (c != 0) return c;
+                c = a.pos.z.CompareTo(b.pos.z); if (c != 0) return c;
+                return a.side.CompareTo(b.side);
+            });
+            int doorIndex = -1;
+            for (int i = 0; i < edges.Count; i++)
+                if (edges[i].cell.x == doorCellSide.x && edges[i].cell.y == doorCellSide.y && edges[i].side == doorCellSide.z) { doorIndex = i; break; }
+            if (doorIndex < 0) doorIndex = 0;
+
+            int n = edges.Count;
+            var skip = new HashSet<int>();
+            int[] offsets = { n / 3, (2 * n) / 3, 1, (3 * n) / 4 };
+            for (int g = 0; g < ruinGaps; g++)
+            {
+                int idx = (doorIndex + offsets[g % offsets.Length]) % n;
+                int guard = 0;
+                while ((idx == doorIndex || skip.Contains(idx)) && guard++ < n) idx = (idx + 1) % n;
+                if (idx != doorIndex) skip.Add(idx);
+            }
+
+            for (int i = 0; i < edges.Count; i++)
+            {
+                if (i == doorIndex) { StaticPieces.Add(VisualFactory.CreateStructureVisual(door, edges[i].pos, edges[i].yaw, townRoot, true)); continue; }
+                if (skip.Contains(i)) continue;
+                var def = (i % 4 == 2) ? window : wall;
+                StaticPieces.Add(VisualFactory.CreateStructureVisual(def, edges[i].pos, edges[i].yaw, townRoot, true));
+            }
+
+            for (int ci = 0; ci < cells.Count; ci++)
+            {
+                var c = cells[ci];
+                bool missing;
+                if (houseIndex == 0) missing = (ci == 4);
+                else if (houseIndex == 1) missing = (ci == 1);
+                else missing = (ci % 2 == 1);
+                if (missing) continue;
+                StaticPieces.Add(VisualFactory.CreateStructureVisual(roof, new Vector3(c.x * 4f, roofBase, c.y * 4f), 0f, townRoot, true));
+            }
+        }
+
+        // --------------------------------------------------------------------------------------
+        // Loot and animals
+        // --------------------------------------------------------------------------------------
+        ResourceNode SpawnLoot(string id, string modelKey, float fit, Vector3 pos, float yaw, int unused, int seed, string display)
+        {
+            var root = new GameObject(id); root.transform.SetParent(resourcesRoot, false);
+            root.transform.position = pos; root.transform.rotation = Quaternion.Euler(0, yaw, 0); root.layer = Layers.Interact;
+            float h = 0.6f;
+            if (!string.IsNullOrEmpty(modelKey)) { VisualFactory.PH(root.transform, modelKey, fit); h = fit * 0.75f; }
+            else { VisualFactory.Round(root.transform, "Box", new Vector3(0, 0.25f, 0), new Vector3(0.7f, 0.5f, 0.6f), 0.04f, AssetLibrary.WoodFurniture); h = 0.55f; }
+            var bc = root.AddComponent<BoxCollider>(); bc.center = new Vector3(0, h * 0.5f, 0); bc.size = new Vector3(fit * 0.95f, h, fit * 0.85f);
+            var node = root.AddComponent<ResourceNode>(); node.LootSeed = seed; node.FullVisual = null; node.DepletedScale = 1f;
+            node.Initialize(id, ResourceKind.Loot, 1f, display);
+            Nodes.Add(node);
+            return node;
+        }
+
+        void SpawnAnimals()
+        {
+            var rng = new System.Random(808);
+            SpawnAnimal("Deer", -26, -6); SpawnAnimal("Deer", 15, 5); SpawnAnimal("Deer", 24, -19); SpawnAnimal("Deer", 63, -8); SpawnAnimal("Deer", -16, 57);
+            SpawnAnimal("Rabbit", -10, -39.5f); SpawnAnimal("Rabbit", 12, -34); SpawnAnimal("Rabbit", -19, -46); SpawnAnimal("Rabbit", 18, -9); SpawnAnimal("Rabbit", 7, 39); SpawnAnimal("Rabbit", 68, 22);
+            SpawnAnimal("Wolf", 30, -10); SpawnAnimal("Wolf", -31, 2);
+            SpawnAnimal("Bear", 72, -27); SpawnAnimal("Bear", -65, -15);
+        }
+
+        void SpawnAnimal(string species, float x, float z)
+        {
+            float h = HeightAt(x, z); if (h < 0.2f) { h = 0.2f; }
+            var go = new GameObject(species + "_Wild"); go.transform.SetParent(animalsRoot, false); go.transform.position = new Vector3(x, h + 0.08f, z);
+            var ai = go.AddComponent<AnimalAI>(); ai.Initialize(species, go.transform.position); Animals.Add(ai);
+        }
+    }
+}

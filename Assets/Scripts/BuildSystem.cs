@@ -1,0 +1,665 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Vanlife
+{
+    public class BuildingPiece : MonoBehaviour
+    {
+        public PlaceableDef Def = null!;
+        public BuildPieceType PieceType;
+        public bool StaticWorld;
+        public float Stability = 100f;
+        public string OccKey = "";
+        public float BaseY => transform.position.y;
+        public float TopY => transform.position.y + Def.Height;
+
+        public void Initialize(PlaceableDef def, bool staticWorld, BuildPieceType type)
+        {
+            Def = def; StaticWorld = staticWorld; PieceType = type;
+            OccKey = BuildSystem.MakeKey(type, transform.position);
+        }
+
+        public void RefreshKey() => OccKey = BuildSystem.MakeKey(PieceType, transform.position);
+    }
+
+    /// <summary>
+    /// Modular construction, grid snapping, ghost previews, support stability, demolition, moving placed furniture
+    /// and vehicle parking. Structural pieces and furniture are saved by GameManager.
+    /// </summary>
+    public class BuildSystem : MonoBehaviour
+    {
+        public static BuildSystem I = null!;
+
+        public PlaceableDef? CurrentDef { get; private set; }
+        public bool IsMoving { get; private set; }
+        public bool GhostHasSurface { get; private set; }
+        public bool GhostValid { get; private set; }
+        public float GhostStability { get; private set; } = 100f;
+        public string GhostReason { get; private set; } = "";
+        public Vector3 GhostPosition => ghostPos;
+        public float GhostYaw => ghostYaw;
+        public bool InPlacement => CurrentDef != null && !IsMoving;
+        public bool IsBusy => CurrentDef != null;
+
+        GameManager game = null!;
+        PlayerController player = null!;
+        GameObject? ghost;
+        Renderer[] ghostRenderers = Array.Empty<Renderer>();
+        bool lastAppliedGhostValid;
+        float ghostYaw;
+        Vector3 ghostPos;
+        Quaternion ghostRot = Quaternion.identity;
+        VehicleHome? ghostSurfaceVehicle;
+        PlacedObject? movingObj;
+
+        readonly Dictionary<string, BuildingPiece> occ = new Dictionary<string, BuildingPiece>();
+        readonly List<BuildingPiece> staticPieces = new List<BuildingPiece>();
+        readonly List<BuildingPiece> dynamicPieces = new List<BuildingPiece>();
+        public IReadOnlyList<BuildingPiece> DynamicPieces => dynamicPieces;
+
+        const float WallHeight = 3f;
+
+        public static string MakeKey(BuildPieceType type, Vector3 pos)
+        {
+            bool horizontal = type == BuildPieceType.Foundation || type == BuildPieceType.Floor || type == BuildPieceType.Roof;
+            return (horizontal ? "H:" : "W:") + Mathf.RoundToInt(pos.x * 4f) + ":" + Mathf.RoundToInt(pos.z * 4f) + ":" + Mathf.RoundToInt(pos.y * 4f);
+        }
+
+        public void Initialize(GameManager gm, PlayerController p, IEnumerable<BuildingPiece> worldStatic)
+        {
+            I = this; game = gm; player = p;
+            foreach (var piece in worldStatic) { staticPieces.Add(piece); occ[piece.OccKey] = piece; }
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Placement mode control
+        // ------------------------------------------------------------------------------------
+        public void BeginPlacement(PlaceableDef def)
+        {
+            CancelPlacement(true);
+            CurrentDef = def; IsMoving = false; movingObj = null;
+            var g = VisualFactory.CreateGhost(def); ghost = g;
+            ghostRenderers = CollectGhostRenderers(g);
+            float step = def.IsStructural ? 90f : 45f;
+            ghostYaw = Mathf.Round((player.Yaw + 180f) / step) * step;
+            GhostHasSurface = false; GhostValid = false; GhostReason = "Aim at a surface";
+            lastAppliedGhostValid = true;
+            ghost.SetActive(false);
+        }
+
+        public bool BeginMove(PlacedObject obj)
+        {
+            if (obj == null || obj.IsStaticWorld) return false;
+            CancelPlacement(true);
+            movingObj = obj; IsMoving = true; CurrentDef = obj.Def;
+            var g = VisualFactory.CreateGhost(obj.Def); ghost = g;
+            ghostRenderers = CollectGhostRenderers(g);
+            ghostYaw = obj.transform.eulerAngles.y;
+            ghostPos = obj.transform.position; ghostRot = obj.transform.rotation;
+            obj.gameObject.SetActive(false);
+            GhostHasSurface = false; GhostValid = false; GhostReason = "Aim at a surface";
+            return true;
+        }
+
+        static Renderer[] CollectGhostRenderers(GameObject g)
+        {
+            var list = new List<Renderer>();
+            foreach (var r in g.GetComponentsInChildren<Renderer>(true)) if (r is MeshRenderer || r is SkinnedMeshRenderer) list.Add(r);
+            return list.ToArray();
+        }
+
+        public void CancelPlacement(bool silent = false)
+        {
+            if (ghost != null) { Destroy(ghost); ghost = null; }
+            ghostRenderers = Array.Empty<Renderer>();
+            if (movingObj != null) { movingObj.gameObject.SetActive(true); movingObj = null; }
+            IsMoving = false; CurrentDef = null; GhostHasSurface = false; GhostValid = false;
+            GhostReason = ""; ghostSurfaceVehicle = null;
+        }
+
+        public void ResetForReload()
+        {
+            CancelPlacement(true);
+            dynamicPieces.Clear();
+            occ.Clear();
+            foreach (var p in staticPieces) occ[p.OccKey] = p;
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Frame update: rotate, validate, place, demolish
+        // ------------------------------------------------------------------------------------
+        void Update()
+        {
+            if (CurrentDef == null || game == null || player == null) return;
+            if (game.Ui != null && game.Ui.ModalOpen) return;
+            if (!game.Started) return;
+
+            float rotStep = CurrentDef.IsStructural ? 90f : (Input.GetKey(KeyCode.LeftShift) ? 15f : 45f);
+            if (Input.GetKeyDown(KeyCode.R)) ghostYaw = Mathf.Repeat(ghostYaw + rotStep, 360f);
+            if (Input.GetKeyDown(KeyCode.X) && !IsMoving) TryRemoveAimedPiece();
+
+            UpdateGhostPose();
+            if (ghost != null)
+            {
+                ghost.SetActive(GhostHasSurface);
+                if (GhostHasSurface) { ghost.transform.SetPositionAndRotation(ghostPos, ghostRot); ApplyGhostColor(); }
+            }
+
+            if (Input.GetMouseButtonDown(0)) TryPlaceGhost();
+            else if (Input.GetMouseButtonDown(1)) { game.Notify(IsMoving ? "Move cancelled." : "Placement cancelled."); CancelPlacement(true); }
+        }
+
+        void ApplyGhostColor()
+        {
+            if (ghost == null || lastAppliedGhostValid == GhostValid) return;
+            lastAppliedGhostValid = GhostValid;
+            VisualFactory.ApplyGhostMaterial(ghost, GhostValid);
+        }
+
+        static RaycastHit[] SortedHits(Ray ray, float dist, int mask)
+        {
+            var hits = Physics.RaycastAll(ray, dist, mask, QueryTriggerInteraction.Ignore);
+            Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+            return hits;
+        }
+
+        void UpdateGhostPose()
+        {
+            var def = CurrentDef!;
+            GhostHasSurface = false; GhostValid = false; ghostSurfaceVehicle = null; GhostReason = "Aim at a surface";
+            Camera cam = player.Cam;
+            Ray ray = new Ray(cam.transform.position, cam.transform.forward);
+
+            if (def.IsVehicle)
+            {
+                if (FindVehicleSpot(ray, def, out Vector3 pos, out float yaw, out string reason)) { ghostPos = pos; ghostYaw = yaw; GhostHasSurface = true; GhostValid = true; GhostReason = ""; }
+                else if (TryFindTerrainAim(ray, out RaycastHit hit)) { ghostPos = SnapVehicle(hit.point, yaw, out yaw); ghostYaw = yaw; GhostHasSurface = true; GhostValid = false; GhostReason = reason; }
+                ghostRot = Quaternion.Euler(0, ghostYaw, 0);
+                return;
+            }
+
+            if (def.IsStructural)
+            {
+                var hits = SortedHits(ray, 13f, Layers.SurfaceMask);
+                if (FindStructureSurface(hits, def, out Vector3 pos, out float baseY, out float yaw, out string reason))
+                {
+                    ghostPos = pos; ghostYaw = yaw; GhostHasSurface = true; GhostReason = "";
+                    ghostRot = Quaternion.Euler(0, ghostYaw, 0);
+                    var key = MakeKey(def.PieceType, ghostPos);
+                    if (occ.ContainsKey(key)) { GhostValid = false; GhostReason = "That space is already occupied. Press R to rotate."; }
+                    else if (IsMoving) { GhostValid = true; }
+                    else if (!game.Inventory.CanAfford(def.Costs)) { GhostValid = false; GhostReason = "Not enough materials: " + def.CostText(); }
+                    else if (def.PieceType == BuildPieceType.Foundation) { GhostValid = true; GhostStability = 100f; }
+                    else if (CanAddStructural(def, ghostPos, yaw, out float stability, out string supportReason)) { GhostValid = true; GhostStability = stability; }
+                    else { GhostValid = false; GhostReason = supportReason; }
+                }
+                else
+                {
+                    if (TryShowRedTerrain(ray, out Vector3 rp, out float ryaw, false, def, out string rreason))
+                    {
+                        ghostPos = rp; ghostYaw = ryaw; ghostRot = Quaternion.Euler(0, ryaw, 0); GhostHasSurface = true; GhostValid = false; GhostReason = rreason;
+                    }
+                }
+                return;
+            }
+
+            // Furniture, workstation parts and camp devices
+            var fhits = SortedHits(ray, 10f, Layers.SurfaceMask | Layers.PlacedBit);
+            foreach (var hit in fhits)
+            {
+                if (hit.normal.y < 0.5f) continue;
+                var bp = hit.collider.GetComponentInParent<BuildingPiece>();
+                if (bp != null && bp.Def.IsWallLike) continue;
+                var vh = hit.collider.GetComponentInParent<VehicleHome>();
+                Vector3 p = hit.point;
+                // On the ground the item is centred on the aimed spot (0.25 m grid). Inside a vehicle it
+                // snaps in the vehicle's own space, so it also works when the vehicle is parked at an angle.
+                Vector3 ghostWorld;
+                if (vh != null)
+                {
+                    Vector3 local = vh.transform.InverseTransformPoint(p);
+                    local.x = Mathf.Round((local.x - 0.005f) * 8f) / 8f;
+                    local.z = Mathf.Round((local.z - 0.005f) * 8f) / 8f;
+                    ghostWorld = vh.transform.TransformPoint(local);
+                    ghostWorld.y = p.y + 0.004f;
+                    ghostYaw = Mathf.Round(ghostYaw);
+                }
+                else
+                {
+                    float snappedX = Mathf.Round((p.x - 0.005f) * 4f) / 4f, snappedZ = Mathf.Round((p.z - 0.005f) * 4f) / 4f;
+                    ghostWorld = new Vector3(snappedX, p.y + 0.004f, snappedZ);
+                    ghostYaw = Mathf.Round(ghostYaw);
+                }
+                ghostPos = ghostWorld; ghostRot = Quaternion.Euler(0, ghostYaw, 0);
+                ghostSurfaceVehicle = vh; GhostHasSurface = true;
+                if (!IsMoving && !game.Inventory.CanAfford(def.Costs)) { GhostValid = false; GhostReason = "Not enough materials: " + def.CostText(); return; }
+                if (PlacedFootprintFree(def, ghostPos, ghostRot)) { GhostValid = true; GhostReason = ""; }
+                else { GhostValid = false; GhostReason = "Space is blocked. Press R to rotate."; }
+                return;
+            }
+        }
+
+        bool PlacedFootprintFree(PlaceableDef def, Vector3 pos, Quaternion rot)
+        {
+            // 0.8 leaves a small tolerance for walls and neighbours, so furniture can also stand against a
+            // wall or fit in the narrow camper interior.
+            Vector3 center = pos + Vector3.up * (def.Height * 0.5f + 0.03f);
+            Vector3 half = new Vector3(Mathf.Max(0.04f, def.Footprint.x * 0.5f * 0.8f), Mathf.Max(0.005f, def.Height * 0.5f - 0.02f), Mathf.Max(0.04f, def.Footprint.y * 0.5f * 0.8f));
+            var cols = Physics.OverlapBox(center, half, rot, Layers.BuildBlockMask, QueryTriggerInteraction.Ignore);
+            return cols.Length == 0;
+        }
+
+        bool TryFindTerrainAim(Ray ray, out RaycastHit best)
+        {
+            best = default;
+            var hits = SortedHits(ray, 13f, Layers.GroundBit);
+            if (hits.Length == 0) return false;
+            best = hits[0]; return true;
+        }
+
+        Vector3 SnapVehicle(Vector3 hitPoint, float yaw, out float roundedYaw)
+        {
+            roundedYaw = Mathf.Round(ghostYaw / 45f) * 45f;
+            return new Vector3(Mathf.Round(hitPoint.x / 2f) * 2f, hitPoint.y, Mathf.Round(hitPoint.z / 2f) * 2f);
+        }
+
+        bool FindVehicleSpot(Ray ray, PlaceableDef def, out Vector3 pos, out float yaw, out string reason)
+        {
+            yaw = Mathf.Round(ghostYaw / 45f) * 45f; pos = Vector3.zero; reason = "Aim at flat ground";
+            var hits = SortedHits(ray, 13f, Layers.GroundBit);
+            if (hits.Length == 0) return false;
+            var hit = hits[0];
+            pos = SnapVehicle(hit.point, yaw, out yaw);
+            if (hit.normal.y < 0.86f) { reason = "A vehicle needs flat ground"; return false; }
+            if (pos.y < WorldBuilder.WaterLevel + 0.25f) { reason = "A vehicle cannot be parked in water"; return false; }
+            // Check corner heights for a flat parking spot.
+            Quaternion rot = Quaternion.Euler(0, yaw, 0); float min = float.MaxValue, max = float.MinValue;
+            for (int sx = -1; sx <= 1; sx += 2) for (int sz = -1; sz <= 1; sz += 2)
+            {
+                Vector3 c = pos + rot * new Vector3(sx * def.Footprint.x * 0.42f, 0, sz * def.Footprint.y * 0.42f);
+                float h = WorldBuilder.HeightAt(c.x, c.z); min = Mathf.Min(min, h); max = Mathf.Max(max, h);
+            }
+            if (max - min > 0.38f) { reason = "A vehicle needs a flat parking spot"; return false; }
+            if (Mathf.Abs(pos.x) > 106f || Mathf.Abs(pos.z) > 106f) { reason = "Too close to the mountain boundary"; return false; }
+            Vector3 center = pos + Vector3.up * (def.Height * 0.5f + 0.42f);
+            Vector3 half = new Vector3(def.Footprint.x * 0.5f * 0.94f, def.Height * 0.5f, def.Footprint.y * 0.5f * 0.94f);
+            var cols = Physics.OverlapBox(center, half, rot, Layers.GroundBit | Layers.StructureBit | Layers.PlacedBit | Layers.InteractBit, QueryTriggerInteraction.Ignore);
+            if (cols.Length > 0) { reason = "Space is blocked for this vehicle"; return false; }
+            return true;
+        }
+
+        bool FindStructureSurface(RaycastHit[] hits, PlaceableDef def, out Vector3 pos, out float baseY, out float yaw, out string reason)
+        {
+            pos = Vector3.zero; baseY = 0f; yaw = ghostYaw; reason = "Aim at the ground, a foundation, floor or wall";
+            foreach (var hit in hits)
+            {
+                var vh = hit.collider.GetComponentInParent<VehicleHome>();
+                if (vh != null) { reason = "Structures cannot be placed on or inside a vehicle"; return false; }
+                var bp = hit.collider.GetComponentInParent<BuildingPiece>();
+                if (def.PieceType == BuildPieceType.Foundation)
+                {
+                    if (bp != null) continue;
+                    if (hit.collider.gameObject.layer != Layers.Ground || hit.normal.y < 0.62f) continue;
+                    baseY = hit.point.y - 0.01f;
+                    pos = new Vector3(Mathf.Round(hit.point.x / 4f) * 4f, baseY, Mathf.Round(hit.point.z / 4f) * 4f);
+                    yaw = 0f; return true;
+                }
+                if (bp != null)
+                {
+                    bool horizontalGhost = def.IsHorizontal;
+                    if (bp.Def.IsHorizontal)
+                    {
+                        if (hit.normal.y > 0.55f || horizontalGhost)
+                        {
+                            baseY = bp.TopY;
+                            if (horizontalGhost)
+                            {
+                                // Floors and roofs go on top of a cell or on top of a wall cell, always over the cell centre.
+                                pos = bp.Def.IsWallLike ? SnapHorizontalNearPlayer(hit.point, true) : SnapHorizontal(hit.point);
+                                pos.y = baseY + 0.002f; yaw = 0f; return true;
+                            }
+                            // Walls, doors and windows snap to the nearest cell edge on top of a foundation or floor.
+                            SnapWall(hit.point, baseY + 0.002f, out pos, out yaw);
+                            return true;
+                        }
+                    }
+                    else if (bp.Def.IsWallLike && horizontalGhost)
+                    {
+                        baseY = bp.TopY;
+                        pos = SnapHorizontalNearPlayer(hit.point, true);
+                        pos.y = baseY + 0.002f; yaw = 0f; return true;
+                    }
+                    continue;
+                }
+                if ((hit.collider.gameObject.layer == Layers.Ground || hit.collider.gameObject.layer == Layers.Surface) && hit.normal.y > 0.58f)
+                {
+                    baseY = hit.point.y - 0.005f;
+                    if (def.IsHorizontal) { pos = SnapHorizontal(hit.point); pos.y = baseY; yaw = 0f; return true; }
+                    return SnapWall(hit.point, baseY, out pos, out yaw);
+                }
+            }
+            return false;
+        }
+
+        static Vector3 SnapHorizontal(Vector3 hit)
+            => new Vector3(Mathf.Round(hit.x / 4f) * 4f, hit.y, Mathf.Round(hit.z / 4f) * 4f);
+
+        Vector3 SnapHorizontalNearPlayer(Vector3 hit, bool biasToPlayer)
+        {
+            if (!biasToPlayer) return SnapHorizontal(hit);
+            float bx = Mathf.Floor((hit.x + 2f) / 4f) * 4f, bz = Mathf.Floor((hit.z + 2f) / 4f) * 4f;
+            float px = player.transform.position.x, pz = player.transform.position.z;
+            float x = (Mathf.Abs(px - bx) <= Mathf.Abs(px - (bx + 4f))) ? bx : bx + 4f;
+            float z = (Mathf.Abs(pz - bz) <= Mathf.Abs(pz - (bz + 4f))) ? bz : bz + 4f;
+            return new Vector3(x, hit.y, z);
+        }
+
+        bool SnapWall(Vector3 hit, float baseY, out Vector3 pos, out float yaw)
+        {
+            int step = Mathf.RoundToInt(Mathf.Repeat(ghostYaw, 360f) / 90f) % 4;
+            yaw = step * 90f;
+            if (step % 2 == 0)
+            {
+                // Yaw 0 / 180: the wall spans along X, so it sits on a cell edge line in Z and on the cell centre line in X.
+                float x = Mathf.Round(hit.x / 4f) * 4f;
+                float z = (Mathf.Round(hit.z / 4f - 0.5f) + 0.5f) * 4f;
+                pos = new Vector3(x, baseY, z);
+            }
+            else
+            {
+                // Yaw 90 / 270: the wall spans along Z, so it sits on a cell edge line in X and on the cell centre line in Z.
+                float x = (Mathf.Round(hit.x / 4f - 0.5f) + 0.5f) * 4f;
+                float z = Mathf.Round(hit.z / 4f) * 4f;
+                pos = new Vector3(x, baseY, z);
+            }
+            return true;
+        }
+
+        bool TryShowRedTerrain(Ray ray, out Vector3 pos, out float yaw, bool dummy, PlaceableDef def, out string reason)
+        {
+            pos = Vector3.zero; yaw = ghostYaw; reason = "Aim at a surface";
+            var hits = SortedHits(ray, 13f, Layers.SurfaceMask);
+            foreach (var hit in hits)
+            {
+                var vh = hit.collider.GetComponentInParent<VehicleHome>();
+                if (vh != null) { reason = "Structures cannot be placed on or inside a vehicle"; pos = hit.point; yaw = ghostYaw; return true; }
+                var bp = hit.collider.GetComponentInParent<BuildingPiece>();
+                bool horizontal = def.IsHorizontal;
+                if (bp != null)
+                {
+                    if (bp.Def.IsHorizontal && (horizontal || hit.normal.y > 0.5f))
+                    {
+                        float baseY = (def.PieceType == BuildPieceType.Foundation) ? hit.point.y : bp.TopY;
+                        if (horizontal) { pos = SnapHorizontal(hit.point); pos.y = baseY; yaw = 0; }
+                        else SnapWall(hit.point, baseY, out pos, out yaw);
+                        return true;
+                    }
+                    continue;
+                }
+                else if ((hit.collider.gameObject.layer == Layers.Ground || hit.collider.gameObject.layer == Layers.Surface) && hit.normal.y > 0.5f)
+                {
+                    if (def.IsHorizontal) { pos = SnapHorizontal(hit.point); yaw = 0; reason = "A roof or floor needs a foundation, wall, floor or flat ground"; return true; }
+                    yaw = ghostYaw; return SnapWall(hit.point, hit.point.y, out pos, out yaw);
+                }
+            }
+            return false;
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Support / stability graph
+        // ------------------------------------------------------------------------------------
+        struct SNode
+        {
+            public Vector3 pos; public float baseY, topY; public bool isStatic, horizontal, foundation, wallLike;
+        }
+
+        List<SNode> CollectNodes(PlaceableDef? candidateDef, Vector3 candidatePos)
+        {
+            var nodes = new List<SNode>();
+            foreach (var p in staticPieces) if (p != null) nodes.Add(ToNode(p, true));
+            foreach (var p in dynamicPieces) if (p != null) nodes.Add(ToNode(p, false));
+            if (candidateDef != null)
+            {
+                nodes.Add(new SNode
+                {
+                    pos = candidatePos, baseY = candidatePos.y, topY = candidatePos.y + candidateDef.Height,
+                    isStatic = false, horizontal = candidateDef.IsHorizontal, foundation = candidateDef.PieceType == BuildPieceType.Foundation,
+                    wallLike = candidateDef.IsWallLike
+                });
+            }
+            return nodes;
+        }
+
+        static SNode ToNode(BuildingPiece p, bool isStatic)
+        {
+            return new SNode
+            {
+                pos = p.transform.position, baseY = p.BaseY, topY = p.TopY, isStatic = isStatic || p.StaticWorld,
+                horizontal = p.Def.IsHorizontal, foundation = p.PieceType == BuildPieceType.Foundation, wallLike = p.Def.IsWallLike
+            };
+        }
+
+        static int[] ComputeDepths(List<SNode> nodes)
+        {
+            int n = nodes.Count; var adj = new List<int>[n]; for (int i = 0; i < n; i++) adj[i] = new List<int>();
+            for (int i = 0; i < n; i++) for (int j = i + 1; j < n; j++)
+            {
+                if (!Connected(nodes[i], nodes[j])) continue;
+                adj[i].Add(j); adj[j].Add(i);
+            }
+            var depth = new int[n]; for (int i = 0; i < n; i++) depth[i] = int.MaxValue;
+            var q = new Queue<int>();
+            for (int i = 0; i < n; i++)
+            {
+                float ground = WorldBuilder.HeightAt(nodes[i].pos.x, nodes[i].pos.z);
+                bool root = nodes[i].isStatic || nodes[i].foundation || Mathf.Abs(nodes[i].baseY - ground) <= 0.5f;
+                if (root) { depth[i] = 0; q.Enqueue(i); }
+            }
+            while (q.Count > 0)
+            {
+                int a = q.Dequeue();
+                foreach (int b in adj[a]) if (depth[b] == int.MaxValue) { depth[b] = depth[a] + 1; q.Enqueue(b); }
+            }
+            return depth;
+        }
+
+        static bool Connected(SNode a, SNode b)
+        {
+            float dx = a.pos.x - b.pos.x, dz = a.pos.z - b.pos.z; float dxz = Mathf.Sqrt(dx * dx + dz * dz);
+            if (Mathf.Abs(a.baseY - b.baseY) <= 0.22f && dxz <= 4.15f) return true;
+            if (Mathf.Abs(a.topY - b.baseY) <= 0.22f && dxz <= 3.15f) return true;
+            if (Mathf.Abs(b.topY - a.baseY) <= 0.22f && dxz <= 3.15f) return true;
+            return false;
+        }
+
+        public bool CanAddStructural(PlaceableDef def, Vector3 pos, float yaw, out float stability, out string reason)
+        {
+            stability = 0f; reason = "";
+            var nodes = CollectNodes(def, pos);
+            var depth = ComputeDepths(nodes);
+            int idx = nodes.Count - 1;
+            if (depth[idx] == int.MaxValue)
+            {
+                reason = def.PieceType == BuildPieceType.Floor || def.PieceType == BuildPieceType.Roof
+                    ? "This floor or roof is not supported. Build walls underneath or beside it."
+                    : "This piece is not connected to a foundation or another stable piece.";
+                return false;
+            }
+            stability = Mathf.Clamp(100f - depth[idx] * 18f, 12f, 100f);
+            return true;
+        }
+
+        void RecomputeAllStability()
+        {
+            var nodes = CollectNodes(null, Vector3.zero);
+            var depth = ComputeDepths(nodes);
+            int offset = staticPieces.Count;
+            for (int i = 0; i < dynamicPieces.Count; i++)
+            {
+                int d = depth[offset + i];
+                dynamicPieces[i].Stability = d == int.MaxValue ? 0f : Mathf.Clamp(100f - d * 18f, 12f, 100f);
+            }
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Placing
+        // ------------------------------------------------------------------------------------
+        void TryPlaceGhost()
+        {
+            if (!GhostHasSurface) { game.Notify("Aim at a surface to place " + CurrentDef!.Name + "."); return; }
+            if (!GhostValid) { game.Notify(string.IsNullOrEmpty(GhostReason) ? "Cannot place here." : GhostReason); return; }
+            var def = CurrentDef!;
+            bool wasMoving = IsMoving; var target = movingObj;
+
+            if (!wasMoving && !game.Inventory.Spend(def.Costs)) { game.Notify("Not enough materials: " + def.CostText()); return; }
+
+            if (wasMoving && target != null)
+            {
+                VehicleHome? vh = ghostSurfaceVehicle;
+                Transform par = vh != null ? vh.transform : game.DynamicPlacedRoot;
+                target.transform.SetParent(par, true);
+                target.transform.SetPositionAndRotation(ghostPos, ghostRot);
+                target.VehicleId = vh != null ? vh.Id : 0;
+                target.gameObject.SetActive(true);
+                Physics.SyncTransforms();
+                game.Notify("Moved " + def.Name + ".");
+                float oldYaw = ghostYaw;
+                if (ghost != null) Destroy(ghost);
+                ghost = null; ghostRenderers = Array.Empty<Renderer>();
+                movingObj = null; IsMoving = false; CurrentDef = null; GhostHasSurface = false; GhostValid = false;
+                return;
+            }
+
+            if (def.IsStructural)
+            {
+                if (occ.ContainsKey(MakeKey(def.PieceType, ghostPos))) { game.Inventory.Refund(def.Costs, 1f); game.Notify("That space was just occupied."); return; }
+                float stability = 100f;
+                if (!CanAddStructural(def, ghostPos, ghostYaw, out stability, out string why)) { game.Inventory.Refund(def.Costs, 1f); game.Notify(why); return; }
+                var piece = VisualFactory.CreateStructureVisual(def, ghostPos, ghostYaw, game.DynamicStructureRoot, false);
+                piece.Stability = stability;
+                occ[piece.OccKey] = piece; dynamicPieces.Add(piece);
+                RecomputeAllStability();
+                game.Notify($"Placed {def.Name}. Stability {Mathf.RoundToInt(stability)}%.");
+            }
+            else if (def.IsVehicle)
+            {
+                int id = game.NextVehicleId++;
+                var vh = VehicleFactory.Create(def, ghostPos, ghostYaw, game.DynamicVehicleRoot, id, false);
+                game.RegisterVehicle(vh, true);
+                VehicleHome? _ = vh;
+                Physics.SyncTransforms();
+                game.Notify($"Parked {def.Name}. Aim at it and press [E] to drive. Enter at the rear door.");
+                CancelPlacement(true);
+                return;
+            }
+            else
+            {
+                VehicleHome? vh = ghostSurfaceVehicle;
+                Transform par = vh != null ? vh.transform : game.DynamicPlacedRoot;
+                int vid = vh != null ? vh.Id : 0;
+                var obj = VisualFactory.SpawnPlaced(def, ghostPos, ghostRot, par, false, vid);
+                game.RegisterPlaced(obj);
+                game.Notify("Placed " + def.Name + ".");
+            }
+
+            // Make new colliders visible to physics queries at once (aiming, footprint checks, driving).
+            Physics.SyncTransforms();
+            if (!game.Inventory.CanAfford(def.Costs) || def.IsVehicle) { game.Notify("Placement finished for " + def.Name + "."); CancelPlacement(true); }
+        }
+
+        void TryRemoveAimedPiece()
+        {
+            Camera cam = player.Cam; Ray ray = new Ray(cam.transform.position, cam.transform.forward);
+            var hits = SortedHits(ray, 8f, Layers.StructureBit | Layers.InteractBit);
+            foreach (var hit in hits)
+            {
+                var bp = hit.collider.GetComponentInParent<BuildingPiece>();
+                if (bp == null) continue;
+                if (bp.StaticWorld) { game.Notify("Abandoned settlement parts are fixed. Renovate around them, or build your own walls."); return; }
+                RemovePiece(bp, 0.5f);
+                return;
+            }
+            game.Notify("Aim at one of your own structural pieces to demolish it.");
+        }
+
+        public bool RemovePiece(BuildingPiece piece, float refundFactor)
+        {
+            if (piece == null || piece.StaticWorld) return false;
+            dynamicPieces.Remove(piece);
+            if (occ.TryGetValue(piece.OccKey, out var cur) && cur == piece) occ.Remove(piece.OccKey);
+            game.Inventory.Refund(piece.Def.Costs, refundFactor);
+            string name = piece.Def.Name;
+            Destroy(piece.gameObject);
+            int collapsed = CollapseUnsupported();
+            RecomputeAllStability();
+            game.Notify(collapsed > 0 ? $"Removed {name}. {collapsed} unsupported piece(s) collapsed." : $"Removed {name}. Refunded 50%.");
+            return true;
+        }
+
+        int CollapseUnsupported()
+        {
+            if (dynamicPieces.Count == 0) return 0;
+            var nodes = CollectNodes(null, Vector3.zero);
+            var depth = ComputeDepths(nodes);
+            int offset = staticPieces.Count; var collapse = new List<BuildingPiece>();
+            for (int i = 0; i < dynamicPieces.Count; i++) if (depth[offset + i] == int.MaxValue) collapse.Add(dynamicPieces[i]);
+            foreach (var p in collapse)
+            {
+                dynamicPieces.Remove(p);
+                if (occ.TryGetValue(p.OccKey, out var cur) && cur == p) occ.Remove(p.OccKey);
+                game.Inventory.Refund(p.Def.Costs, 0.25f);
+                Destroy(p.gameObject);
+            }
+            return collapse.Count;
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Direct APIs (save loading and automated checks)
+        // ------------------------------------------------------------------------------------
+        public BuildingPiece? PlaceLoadedStructure(PlaceableDef def, Vector3 pos, float yaw)
+        {
+            if (def == null || !def.IsStructural) return null;
+            string key = MakeKey(def.PieceType, pos);
+            if (occ.ContainsKey(key)) return null;
+            var piece = VisualFactory.CreateStructureVisual(def, pos, yaw, game.DynamicStructureRoot, false);
+            occ[piece.OccKey] = piece; dynamicPieces.Add(piece);
+            return piece;
+        }
+
+        public void FinishLoadingStructures() => RecomputeAllStability();
+
+        /// <summary>Direct placement, used by the automated self-test and save loading.</summary>
+        public GameObject? PlaceDirect(string defId, Vector3 pos, float yaw, bool consumeCosts = false, int vehicleId = 0, bool requireSupport = true, float? forcedY = null)
+        {
+            var def = PlaceableCatalog.Get(defId); if (def == null) return null;
+            if (def.IsStructural)
+            {
+                if (occ.ContainsKey(MakeKey(def.PieceType, pos))) return null;
+                if (requireSupport && def.PieceType != BuildPieceType.Foundation && !CanAddStructural(def, pos, yaw, out _, out _)) return null;
+                if (consumeCosts && !game.Inventory.Spend(def.Costs)) return null;
+                var piece = VisualFactory.CreateStructureVisual(def, pos, yaw, game.DynamicStructureRoot, false);
+                occ[piece.OccKey] = piece; dynamicPieces.Add(piece); RecomputeAllStability();
+                return piece.gameObject;
+            }
+            if (def.IsVehicle)
+            {
+                if (consumeCosts && !game.Inventory.Spend(def.Costs)) return null;
+                int id = game.NextVehicleId++;
+                var vh = VehicleFactory.Create(def, pos, yaw, game.DynamicVehicleRoot, id, false);
+                game.RegisterVehicle(vh, true);
+                return vh.gameObject;
+            }
+            if (consumeCosts && !game.Inventory.Spend(def.Costs)) return null;
+            Transform par = game.DynamicPlacedRoot; int vid = 0;
+            if (vehicleId != 0)
+            {
+                var vh = game.FindVehicle(vehicleId);
+                if (vh != null) { par = vh.transform; vid = vehicleId; }
+            }
+            var obj = VisualFactory.SpawnPlaced(def, pos, Quaternion.Euler(0, yaw, 0), par, false, vid);
+            game.RegisterPlaced(obj);
+            return obj.gameObject;
+        }
+    }
+}

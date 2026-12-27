@@ -1,0 +1,296 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Vanlife
+{
+    public enum ItemId
+    {
+        Axe, Food, Water, Meal, CleanWater, Bandage,
+        Wood, Stone, Scrap, Electronics, Fiber, Cloth, Fuel, Herb
+    }
+
+    public enum PlaceCategory
+    {
+        Structure, Survival, Furniture, Workstation, Camper, Vehicles
+    }
+
+    public enum BuildPieceType
+    {
+        None, Foundation, Floor, Wall, Door, Window, Roof, VehicleCamper, VehicleRV
+    }
+
+    public enum ResourceKind { Wood, Stone, Plant, Berry, Loot, Water }
+
+    public enum DeviceType
+    {
+        None, Bed, Campfire, Storage, Stove, WaterSource, PcTower, Monitor, Laptop,
+        DeskLamp, Lantern, Sideboard, Bookshelf, Cabinet
+    }
+
+    public enum WeatherKind { Clear, Cloudy, Rain, Fog, Storm }
+
+    [Serializable]
+    public struct InvSlot
+    {
+        public ItemId item;
+        public int count;
+        public InvSlot(ItemId item, int count) { this.item = item; this.count = count; }
+    }
+
+    public struct Cost
+    {
+        public ItemId item;
+        public int amount;
+        public Cost(ItemId item, int amount) { this.item = item; this.amount = amount; }
+    }
+
+    public class ItemDef
+    {
+        public ItemId Id;
+        public string Name;
+        public string Description;
+        public Color UiColor;
+        public bool Tool;
+        public bool Consumable;
+
+        public ItemDef(ItemId id, string name, string description, Color color, bool tool = false, bool consumable = false)
+        {
+            Id = id; Name = name; Description = description; UiColor = color; Tool = tool; Consumable = consumable;
+        }
+    }
+
+    public class PlaceableDef
+    {
+        public string Id;
+        public string Name;
+        public string Description;
+        public PlaceCategory Category;
+        public BuildPieceType PieceType;
+        public DeviceType Device;
+        public string ModelKey;
+        public float FitMax;
+        public Vector3 ModelEuler;
+        public Vector2 Footprint;
+        public float Height;
+        public Cost[] Costs;
+
+        public bool IsVehicle => PieceType == BuildPieceType.VehicleCamper || PieceType == BuildPieceType.VehicleRV;
+        public bool IsStructural => PieceType != BuildPieceType.None && !IsVehicle;
+        public bool IsHorizontal => PieceType == BuildPieceType.Foundation || PieceType == BuildPieceType.Floor || PieceType == BuildPieceType.Roof;
+        public bool IsWallLike => PieceType == BuildPieceType.Wall || PieceType == BuildPieceType.Door || PieceType == BuildPieceType.Window;
+
+        public string CostText()
+        {
+            var s = "";
+            for (int i = 0; i < Costs.Length; i++)
+            {
+                if (i > 0) s += "  ";
+                s += $"{ItemCatalog.Get(Costs[i].item).Name} x{Costs[i].amount}";
+            }
+            return s;
+        }
+    }
+
+    public class RecipeDef
+    {
+        public string Id;
+        public string Name;
+        public string Description;
+        public Cost[] Costs;
+        public ItemId Output;
+        public int OutputCount;
+
+        public string CostText()
+        {
+            var s = "";
+            for (int i = 0; i < Costs.Length; i++)
+            {
+                if (i > 0) s += "  ";
+                s += $"{ItemCatalog.Get(Costs[i].item).Name} x{Costs[i].amount}";
+            }
+            return s;
+        }
+    }
+
+    public static class ItemCatalog
+    {
+        public const int MaxStack = 99;
+        public static readonly List<ItemDef> All = new List<ItemDef>();
+        static readonly Dictionary<ItemId, ItemDef> byId = new Dictionary<ItemId, ItemDef>();
+
+        static ItemCatalog()
+        {
+            Add(ItemId.Axe, "Stone Axe", "Faster gathering and a close-range weapon. Select it and click to swing.", new Color(0.72f, 0.55f, 0.32f), true);
+            Add(ItemId.Food, "Food", "A can or a ration. Eat to restore hunger.", new Color(0.86f, 0.55f, 0.24f), false, true);
+            Add(ItemId.Water, "Water", "A bottle of water. Drink to restore thirst.", new Color(0.25f, 0.62f, 0.9f), false, true);
+            Add(ItemId.Meal, "Cooked Meal", "A hot meal. Restores a lot of hunger and some health.", new Color(0.95f, 0.72f, 0.36f), false, true);
+            Add(ItemId.CleanWater, "Purified Water", "Clean drinking water. Restores a lot of thirst.", new Color(0.45f, 0.84f, 0.95f), false, true);
+            Add(ItemId.Bandage, "Bandage", "Stops bleeding and restores health.", new Color(0.95f, 0.92f, 0.86f), false, true);
+            Add(ItemId.Wood, "Wood", "Basic building material. Gather it from trees.", new Color(0.62f, 0.43f, 0.25f));
+            Add(ItemId.Stone, "Stone", "Strong building material. Gather it from rocks.", new Color(0.56f, 0.58f, 0.6f));
+            Add(ItemId.Scrap, "Scrap", "Metal parts for tools, vehicles and electronics.", new Color(0.72f, 0.35f, 0.24f));
+            Add(ItemId.Electronics, "Electronics", "Circuit boards, screens and computer parts.", new Color(0.25f, 0.75f, 0.68f));
+            Add(ItemId.Fiber, "Fiber", "Plant fibers for cloth, beds and insulation.", new Color(0.47f, 0.7f, 0.28f));
+            Add(ItemId.Cloth, "Cloth", "Soft fabric for beds, chairs and bandages.", new Color(0.78f, 0.7f, 0.58f));
+            Add(ItemId.Fuel, "Fuel", "Fuel for cooking and purifying water.", new Color(0.88f, 0.66f, 0.2f));
+            Add(ItemId.Herb, "Herb", "A medicinal herb for bandages.", new Color(0.36f, 0.66f, 0.4f));
+        }
+
+        static void Add(ItemId id, string name, string desc, Color color, bool tool = false, bool consumable = false)
+        {
+            var d = new ItemDef(id, name, desc, color, tool, consumable);
+            All.Add(d); byId[id] = d;
+        }
+
+        public static ItemDef Get(ItemId id) => byId[id];
+    }
+
+    public static class PlaceableCatalog
+    {
+        public static readonly List<PlaceableDef> All = new List<PlaceableDef>();
+        static readonly Dictionary<string, PlaceableDef> byId = new Dictionary<string, PlaceableDef>();
+
+        public static readonly string[] CategoryNames = { "Structure", "Survival", "Furniture", "Workstation", "Camper Fit", "Vehicles" };
+
+        static PlaceableCatalog()
+        {
+            // --- Modular structure ---
+            Add("foundation", "Foundation", "A 4 x 4 m concrete platform. It supports walls, floors and roofs.",
+                PlaceCategory.Structure, BuildPieceType.Foundation, Vector2.one * 4f, 0.25f, null, 0f,
+                DeviceType.None, C(ItemId.Wood, 6), C(ItemId.Stone, 4));
+            Add("floor", "Floor", "A 4 x 4 m timber floor. Aim at walls to snap a second story.",
+                PlaceCategory.Structure, BuildPieceType.Floor, Vector2.one * 4f, 0.20f, null, 0f,
+                DeviceType.None, C(ItemId.Wood, 5));
+            Add("wall", "Timber Wall", "A 4 x 3 m wall. Snaps to foundations and to neighboring walls.",
+                PlaceCategory.Structure, BuildPieceType.Wall, new Vector2(4f, 0.22f), 3.0f, null, 0f,
+                DeviceType.None, C(ItemId.Wood, 4));
+            Add("door", "Door", "A wooden door in a 4 m wall frame. Press E to open or close it.",
+                PlaceCategory.Structure, BuildPieceType.Door, new Vector2(4f, 0.24f), 3.0f, null, 0f,
+                DeviceType.None, C(ItemId.Wood, 4), C(ItemId.Scrap, 1));
+            Add("window", "Window", "A framed window in a 4 m wall section.",
+                PlaceCategory.Structure, BuildPieceType.Window, new Vector2(4f, 0.24f), 3.0f, null, 0f,
+                DeviceType.None, C(ItemId.Wood, 3), C(ItemId.Scrap, 1));
+            Add("roof", "Roof", "A 4 x 4 m roof panel. Snaps to the top of walls.",
+                PlaceCategory.Structure, BuildPieceType.Roof, new Vector2(4.1f, 4.1f), 0.22f, null, 0f,
+                DeviceType.None, C(ItemId.Wood, 5), C(ItemId.Scrap, 1));
+
+            // --- Survival and home furniture ---
+            Add("campfire", "Campfire", "Warmth, light and a place to cook a meal.",
+                PlaceCategory.Survival, BuildPieceType.None, new Vector2(1.0f, 1.0f), 0.50f, "stone_fire_pit", 0.95f,
+                DeviceType.Campfire, C(ItemId.Stone, 6), C(ItemId.Wood, 3));
+            Add("chest", "Storage Chest", "A sturdy chest. Store raw materials and take them back later.",
+                PlaceCategory.Survival, BuildPieceType.None, new Vector2(0.9f, 0.55f), 0.55f, null, 0f,
+                DeviceType.Storage, C(ItemId.Wood, 5), C(ItemId.Scrap, 2));
+            Add("water_barrel", "Water Barrel", "Collects rain. Press E to fill a water bottle.",
+                PlaceCategory.Survival, BuildPieceType.None, new Vector2(0.6f, 0.6f), 0.9f, null, 0f,
+                DeviceType.WaterSource, C(ItemId.Wood, 4), C(ItemId.Scrap, 2));
+
+            Add("sofa", "Sofa", "A comfortable two-seat sofa.", PlaceCategory.Furniture, BuildPieceType.None,
+                new Vector2(1.95f, 0.88f), 0.84f, "sofa_02", 1.85f, DeviceType.None, C(ItemId.Wood, 4), C(ItemId.Cloth, 5), C(ItemId.Scrap, 2));
+            Add("coffee_table", "Coffee Table", "A round coffee table with a stone top.", PlaceCategory.Furniture, BuildPieceType.None,
+                new Vector2(1.15f, 1.15f), 0.5f, "coffee_table_round_01", 1.1f, DeviceType.None, C(ItemId.Wood, 3), C(ItemId.Scrap, 1));
+            Add("sideboard", "Sideboard", "A low cabinet with room for camp supplies.", PlaceCategory.Furniture, BuildPieceType.None,
+                new Vector2(2.15f, 0.6f), 0.72f, "modern_wooden_cabinet", 2.1f, DeviceType.Sideboard, C(ItemId.Wood, 6), C(ItemId.Scrap, 2));
+            Add("bookshelf", "Bookshelf", "A tall timber bookshelf.", PlaceCategory.Furniture, BuildPieceType.None,
+                new Vector2(1.3f, 0.55f), 1.85f, "wooden_bookshelf_worn", 1.85f, DeviceType.Bookshelf, C(ItemId.Wood, 6), C(ItemId.Scrap, 2));
+            Add("cabinet", "Drawer Cabinet", "A tall storage cabinet.", PlaceCategory.Furniture, BuildPieceType.None,
+                new Vector2(1.0f, 0.55f), 1.6f, "drawer_cabinet", 1.6f, DeviceType.Cabinet, C(ItemId.Wood, 5), C(ItemId.Scrap, 2));
+            Add("stove", "Electric Stove", "A real stove model. Press E to cook Food and Fuel into a hot meal.",
+                PlaceCategory.Furniture, BuildPieceType.None, new Vector2(0.55f, 0.68f), 0.9f, "electric_stove", 0.9f,
+                DeviceType.Stove, C(ItemId.Scrap, 6), C(ItemId.Electronics, 2));
+            Add("bed", "Bed", "A full bed. Press E to sleep until morning and restore energy.",
+                PlaceCategory.Furniture, BuildPieceType.None, new Vector2(1.05f, 2.05f), 1.1f, "old_bed_frame", 2.0f,
+                DeviceType.Bed, C(ItemId.Wood, 6), C(ItemId.Cloth, 6), C(ItemId.Fiber, 2));
+            Add("dining_chair", "Dining Chair", "A simple dining chair.", PlaceCategory.Furniture, BuildPieceType.None,
+                new Vector2(0.55f, 0.58f), 0.95f, "dining_chair_02", 0.95f, DeviceType.None, C(ItemId.Wood, 3), C(ItemId.Cloth, 1));
+            Add("plant", "Potted Plant", "A leafy indoor plant in a ceramic pot.", PlaceCategory.Furniture, BuildPieceType.None,
+                new Vector2(0.55f, 0.55f), 1.25f, null, 0f, DeviceType.None, C(ItemId.Fiber, 3), C(ItemId.Stone, 1));
+
+            // --- Modern computer workstation ---
+            Add("pc_desk", "Computer Desk", "A metal office desk. Put the PC and monitors on top.", PlaceCategory.Workstation, BuildPieceType.None,
+                new Vector2(1.95f, 0.92f), 0.79f, "metal_office_desk", 1.9f, DeviceType.None, C(ItemId.Wood, 5), C(ItemId.Scrap, 5));
+            Add("pc_tower", "Desktop PC Tower", "A tempered-glass gaming PC. Press E to boot the monitors nearby.", PlaceCategory.Workstation, BuildPieceType.None,
+                new Vector2(0.26f, 0.48f), 0.52f, null, 0f, DeviceType.PcTower, C(ItemId.Scrap, 5), C(ItemId.Electronics, 4));
+            Add("laptop", "Laptop", "A portable computer. Press E to switch the screen on or off.", PlaceCategory.Workstation, BuildPieceType.None,
+                new Vector2(0.42f, 0.34f), 0.28f, null, 0f, DeviceType.Laptop, C(ItemId.Scrap, 2), C(ItemId.Electronics, 2));
+            Add("monitor", "Single Monitor", "One 24-inch monitor. Connect it to a PC tower.", PlaceCategory.Workstation, BuildPieceType.None,
+                new Vector2(0.64f, 0.26f), 0.5f, null, 0f, DeviceType.Monitor, C(ItemId.Scrap, 3), C(ItemId.Electronics, 2));
+            Add("dual_monitor", "Dual Monitors", "Two angled monitors on one stand.", PlaceCategory.Workstation, BuildPieceType.None,
+                new Vector2(1.3f, 0.28f), 0.52f, null, 0f, DeviceType.Monitor, C(ItemId.Scrap, 5), C(ItemId.Electronics, 4));
+            Add("triple_monitor", "Triple Monitors", "Three monitors for a full workstation or gaming room.", PlaceCategory.Workstation, BuildPieceType.None,
+                new Vector2(2.0f, 0.32f), 0.54f, null, 0f, DeviceType.Monitor, C(ItemId.Scrap, 8), C(ItemId.Electronics, 6));
+            Add("keyboard_mouse", "Keyboard & Mouse", "A mechanical keyboard, mouse and desk mat.", PlaceCategory.Workstation, BuildPieceType.None,
+                new Vector2(0.86f, 0.38f), 0.05f, null, 0f, DeviceType.None, C(ItemId.Scrap, 2), C(ItemId.Electronics, 1));
+            Add("speakers", "Speaker Pair", "Two powered studio speakers.", PlaceCategory.Workstation, BuildPieceType.None,
+                new Vector2(0.58f, 0.28f), 0.32f, null, 0f, DeviceType.None, C(ItemId.Scrap, 2), C(ItemId.Electronics, 2));
+            Add("headphones", "Headphones", "Over-ear headphones on a stand.", PlaceCategory.Workstation, BuildPieceType.None,
+                new Vector2(0.28f, 0.28f), 0.37f, null, 0f, DeviceType.None, C(ItemId.Scrap, 1), C(ItemId.Electronics, 1), C(ItemId.Cloth, 1));
+            Add("desk_lamp", "Desk Lamp", "An articulated arm lamp. Press E to switch it on or off.", PlaceCategory.Workstation, BuildPieceType.None,
+                new Vector2(0.32f, 0.42f), 0.56f, "desk_lamp_arm_01", 0.56f, DeviceType.DeskLamp, C(ItemId.Scrap, 2), C(ItemId.Electronics, 1));
+            Add("gaming_chair", "Gaming Chair", "A high-back racing chair on casters.", PlaceCategory.Workstation, BuildPieceType.None,
+                new Vector2(0.78f, 0.72f), 1.56f, null, 0f, DeviceType.None, C(ItemId.Scrap, 4), C(ItemId.Cloth, 4), C(ItemId.Electronics, 1));
+            Add("accessories", "Desk Accessories", "Notepads, a mug and a pen cup.", PlaceCategory.Workstation, BuildPieceType.None,
+                new Vector2(0.55f, 0.4f), 0.1f, "office_notepads", 0.55f, DeviceType.None, C(ItemId.Scrap, 2), C(ItemId.Cloth, 1));
+
+            // --- Compact camper interior pieces ---
+            Add("camper_bed", "Camper Bed", "A compact bed that fits across a van or RV.", PlaceCategory.Camper, BuildPieceType.None,
+                new Vector2(0.7f, 1.86f), 0.55f, null, 0f, DeviceType.Bed, C(ItemId.Wood, 3), C(ItemId.Cloth, 4), C(ItemId.Fiber, 1));
+            Add("camper_desk", "Camper Desk", "A narrow desk for a laptop or a small computer setup.", PlaceCategory.Camper, BuildPieceType.None,
+                new Vector2(0.44f, 1.0f), 0.73f, null, 0f, DeviceType.None, C(ItemId.Wood, 3), C(ItemId.Scrap, 2));
+            Add("camper_kitchenette", "Camper Kitchenette", "A small kitchen unit with a stove and sink. Press E to cook.", PlaceCategory.Camper, BuildPieceType.None,
+                new Vector2(0.56f, 0.74f), 0.96f, null, 0f, DeviceType.Stove, C(ItemId.Wood, 3), C(ItemId.Scrap, 3), C(ItemId.Electronics, 1));
+            Add("camper_cabinet", "Camper Cabinet", "A slim wardrobe and storage cabinet for a van or RV.", PlaceCategory.Camper, BuildPieceType.None,
+                new Vector2(0.5f, 0.55f), 1.72f, null, 0f, DeviceType.Storage, C(ItemId.Wood, 3), C(ItemId.Scrap, 1));
+            Add("water_system", "Water System", "A pressure tank and pump. Press E to fill a water bottle.", PlaceCategory.Camper, BuildPieceType.None,
+                new Vector2(0.36f, 0.34f), 0.58f, null, 0f, DeviceType.WaterSource, C(ItemId.Scrap, 3), C(ItemId.Electronics, 1), C(ItemId.Cloth, 1));
+            Add("lantern", "LED Lantern", "A rechargeable camp lantern. Press E to switch it on or off.", PlaceCategory.Camper, BuildPieceType.None,
+                new Vector2(0.22f, 0.22f), 0.34f, null, 0f, DeviceType.Lantern, C(ItemId.Scrap, 1), C(ItemId.Electronics, 1));
+
+            // --- Vehicles ---
+            Add("camper_van", "Camper Van", "A driveable-size camper shell with a walk-in living space. Enter from the rear, then place compact furniture inside.",
+                PlaceCategory.Vehicles, BuildPieceType.VehicleCamper, new Vector2(2.25f, 5.75f), 2.85f, null, 0f, DeviceType.None,
+                C(ItemId.Wood, 10), C(ItemId.Scrap, 18), C(ItemId.Electronics, 4), C(ItemId.Cloth, 4));
+            Add("rv", "RV Motorhome", "A large Class C motorhome with a tall, long living space for a full mobile home and workstation.",
+                PlaceCategory.Vehicles, BuildPieceType.VehicleRV, new Vector2(2.5f, 7.2f), 3.15f, null, 0f, DeviceType.None,
+                C(ItemId.Wood, 16), C(ItemId.Scrap, 28), C(ItemId.Electronics, 7), C(ItemId.Cloth, 6));
+        }
+
+        static Cost C(ItemId id, int amount) => new Cost(id, amount);
+
+        static void Add(string id, string name, string desc, PlaceCategory cat, BuildPieceType piece, Vector2 footprint, float height,
+            string modelKey, float fitMax, DeviceType device, params Cost[] costs)
+        {
+            var d = new PlaceableDef
+            {
+                Id = id, Name = name, Description = desc, Category = cat, PieceType = piece, Footprint = footprint,
+                Height = height, ModelKey = modelKey, FitMax = fitMax, Device = device, Costs = costs, ModelEuler = Vector3.zero
+            };
+            All.Add(d); byId[id] = d;
+        }
+
+        public static PlaceableDef Get(string id) => id != null && byId.TryGetValue(id, out var d) ? d : null;
+
+        public static List<PlaceableDef> InCategory(PlaceCategory category)
+        {
+            var list = new List<PlaceableDef>();
+            foreach (var d in All) if (d.Category == category) list.Add(d);
+            return list;
+        }
+    }
+
+    public static class RecipeCatalog
+    {
+        public static readonly List<RecipeDef> All = new List<RecipeDef>
+        {
+            new RecipeDef { Id = "axe", Name = "Stone Axe", Description = "A sharp axe for fast gathering and defense.", Output = ItemId.Axe, OutputCount = 1,
+                Costs = new[] { new Cost(ItemId.Wood, 2), new Cost(ItemId.Stone, 2) } },
+            new RecipeDef { Id = "bandage", Name = "Bandage", Description = "Heals 35 health. Needs Cloth and a Herb.", Output = ItemId.Bandage, OutputCount = 1,
+                Costs = new[] { new Cost(ItemId.Cloth, 1), new Cost(ItemId.Herb, 1) } },
+            new RecipeDef { Id = "meal", Name = "Cooked Meal", Description = "Restores 65 hunger and 15 health.", Output = ItemId.Meal, OutputCount = 1,
+                Costs = new[] { new Cost(ItemId.Food, 2), new Cost(ItemId.Fuel, 1) } },
+            new RecipeDef { Id = "clean_water", Name = "Purified Water", Description = "Restores 70 thirst and 5 health.", Output = ItemId.CleanWater, OutputCount = 1,
+                Costs = new[] { new Cost(ItemId.Water, 1), new Cost(ItemId.Fuel, 1) } }
+        };
+    }
+}

@@ -1,0 +1,456 @@
+using UnityEngine;
+using UnityEngine.Rendering.Universal;
+
+namespace Vanlife
+{
+    /// <summary>First-person movement, mouse look, survival stats, gathering, combat and interaction.</summary>
+    public class PlayerController : MonoBehaviour
+    {
+        public GameManager game = null!;
+        public CharacterController CC = null!;
+        public Camera Cam = null!;
+        public Transform CamPivot = null!;
+        public InventorySystem Inventory => game.Inventory;
+
+        public float Yaw;
+        public float Pitch;
+        public float Health = 100f, Hunger = 86f, Thirst = 82f, Stamina = 100f, Energy = 82f, Warmth = 92f;
+        public bool IsDead;
+        public bool IsSwimming;
+        public VehicleHome? Driving;
+        public string PromptText = "";
+        public string TargetHint = "";
+        public float DamageFlash;
+
+        float verticalVel;
+        float bobTimer;
+        float staminaDelay;
+        float attackCooldown;
+        float interactCooldown;
+        float lastDamageTime = -99f;
+        float swimDelay;
+        Transform? viewAxe;
+        float swingT;
+        InteractableBase? targetInteractable;
+        PlacedObject? targetPlaced;
+        VehicleHome? targetVehicle;
+        const float DayLengthSeconds = 720f;
+
+        public Vector3 EyePosition => Cam != null ? Cam.transform.position : transform.position + Vector3.up * 1.62f;
+
+        public void Setup(GameManager gm)
+        {
+            game = gm;
+            gameObject.name = "Player";
+            CC = gameObject.AddComponent<CharacterController>();
+            CC.height = 1.8f; CC.radius = 0.3f; CC.center = new Vector3(0, 0.9f, 0); CC.stepOffset = 0.42f; CC.slopeLimit = 46f; CC.skinWidth = 0.04f; CC.minMoveDistance = 0f;
+
+            CamPivot = new GameObject("CameraPivot").transform;
+            CamPivot.SetParent(transform, false); CamPivot.localPosition = new Vector3(0, 1.62f, 0);
+
+            var camGo = new GameObject("PlayerCamera");
+            camGo.transform.SetParent(CamPivot, false);
+            camGo.tag = "MainCamera";
+            Cam = camGo.AddComponent<Camera>();
+            Cam.fieldOfView = 68f; Cam.nearClipPlane = 0.06f; Cam.farClipPlane = 420f;
+            Cam.allowHDR = true;
+            camGo.AddComponent<AudioListener>();
+            var data = Cam.GetUniversalAdditionalCameraData();
+            data.renderPostProcessing = true;
+            data.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
+            data.renderShadows = true;
+
+            BuildViewAxe();
+        }
+
+        void BuildViewAxe()
+        {
+            var root = new GameObject("ViewAxe");
+            root.transform.SetParent(Cam.transform, false);
+            root.transform.localPosition = new Vector3(0.33f, -0.32f, 0.55f);
+            root.transform.localRotation = Quaternion.Euler(-18f, -28f, 12f);
+            root.transform.localScale = Vector3.one * 0.62f;
+            VisualFactory.Round(root.transform, "Handle", new Vector3(0, 0.03f, 0), new Vector3(0.04f, 0.52f, 0.045f), 0.016f, AssetLibrary.WoodTrim, default, false);
+            VisualFactory.Round(root.transform, "Grip", new Vector3(0, -0.12f, 0), new Vector3(0.046f, 0.2f, 0.051f), 0.018f, AssetLibrary.FabricDark, default, false);
+            VisualFactory.Round(root.transform, "Head", new Vector3(-0.075f, 0.27f, 0), new Vector3(0.21f, 0.12f, 0.06f), 0.022f, AssetLibrary.MetalLight, default, false);
+            VisualFactory.Round(root.transform, "Blade", new Vector3(-0.165f, 0.255f, 0), new Vector3(0.1f, 0.17f, 0.035f), 0.015f, AssetLibrary.Chrome, new Vector3(0, 0, 8f), false);
+            VisualFactory.Round(root.transform, "Back", new Vector3(0.035f, 0.27f, 0), new Vector3(0.075f, 0.1f, 0.065f), 0.02f, AssetLibrary.MetalDark, default, false);
+            viewAxe = root.transform;
+            viewAxe.gameObject.SetActive(false);
+        }
+
+        public void Teleport(Vector3 pos, float yaw, float pitch = 0f)
+        {
+            if (Driving != null) StopDriving(false);
+            bool was = CC.enabled; CC.enabled = false;
+            transform.position = pos; Yaw = yaw; Pitch = pitch; verticalVel = 0f;
+            transform.rotation = Quaternion.Euler(0, Yaw, 0); CamPivot.localRotation = Quaternion.Euler(Pitch, 0, 0);
+            CC.enabled = was;
+        }
+
+        public void ResetStats()
+        {
+            Health = 100f; Hunger = 88f; Thirst = 86f; Stamina = 100f; Energy = 84f; Warmth = 95f; IsDead = false; DamageFlash = 0;
+        }
+
+        public void RestoreAfterSleep()
+        {
+            Energy = 100f; Stamina = 100f; Health = Mathf.Min(100f, Health + 22f);
+            Hunger = Mathf.Max(5f, Hunger - 12f); Thirst = Mathf.Max(5f, Thirst - 15f); Warmth = Mathf.Min(100f, Warmth + 45f);
+        }
+
+        void Update()
+        {
+            if (!game.Started || game.Ui == null) return;
+            if (game.Ui.PauseMenuOpen) { if (viewAxe != null) viewAxe.gameObject.SetActive(false); return; }
+
+            float dt = Time.deltaTime;
+            DamageFlash = Mathf.Max(0f, DamageFlash - dt * 2.5f);
+            UpdateSurvival(dt);
+            if (IsDead) { if (Driving != null) StopDriving(false); PromptText = ""; TargetHint = ""; if (viewAxe != null) viewAxe.gameObject.SetActive(false); return; }
+            if (game.InputBlocked || game.Ui.AnyModalOpen)
+            {
+                PromptText = ""; TargetHint = ""; targetInteractable = null; targetPlaced = null; targetVehicle = null;
+                if (viewAxe != null) viewAxe.gameObject.SetActive(false);
+                return;
+            }
+
+            HandleHotbar();
+            if (Driving != null) { UpdateDriving(); return; }
+            HandleLook();
+            HandleMovement(dt);
+            // While placing a piece the player keeps looking and walking to aim the ghost,
+            // but interactions, eating and axe swings wait until placement ends.
+            if (game.Build != null && game.Build.IsBusy)
+            {
+                PromptText = ""; TargetHint = ""; targetInteractable = null; targetPlaced = null; targetVehicle = null;
+            }
+            else
+            {
+                UpdateTarget();
+                HandleActions(dt);
+            }
+            UpdateViewModel(dt);
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Survival
+        // ------------------------------------------------------------------------------------
+        void UpdateSurvival(float dt)
+        {
+            bool moving = CC != null && CC.velocity.sqrMagnitude > 0.5f;
+            bool sheltered = IsShelteredNow();
+            bool nearFire = game.IsNearFire(transform.position);
+            bool coldWeather = game.Weather == WeatherKind.Rain || game.Weather == WeatherKind.Storm;
+            float hungerRate = 0.075f + (moving ? 0.015f : 0f) + (Energy < 15f ? 0f : 0f);
+            Hunger = Mathf.Max(0f, Hunger - hungerRate * dt);
+            Thirst = Mathf.Max(0f, Thirst - 0.115f * dt);
+            Energy = Mathf.Max(0f, Energy - (0.038f + (moving ? 0.014f : 0f)) * dt);
+
+            if (nearFire) Warmth = Mathf.Min(100f, Warmth + 4.5f * dt);
+            else if ((game.IsNight || coldWeather) && !sheltered) Warmth = Mathf.Max(0f, Warmth - (coldWeather ? 0.55f : 0.36f) * dt);
+            else Warmth = Mathf.Min(100f, Warmth + (sheltered ? 0.7f : 0.3f) * dt);
+
+            if (Hunger <= 0.01f) Health -= 0.32f * dt;
+            if (Thirst <= 0.01f) Health -= 0.5f * dt;
+            if (Warmth <= 0.01f) Health -= 0.45f * dt;
+            if (Health < 99f && Hunger > 40f && Thirst > 40f && Warmth > 30f && Time.time - lastDamageTime > 5f) Health += 0.32f * dt;
+
+            if (Health <= 0f && !IsDead)
+            {
+                Health = 0f; IsDead = true;
+                game.OnPlayerDied();
+            }
+            Health = Mathf.Clamp(Health, 0f, 100f);
+        }
+
+        bool IsShelteredNow()
+        {
+            Vector3 origin = transform.position + Vector3.up * 1.0f;
+            return Physics.Raycast(origin, Vector3.up, 10f, Layers.StructureBit | Layers.GroundBit, QueryTriggerInteraction.Ignore);
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Input
+        // ------------------------------------------------------------------------------------
+        void HandleHotbar()
+        {
+            for (int i = 0; i < InventorySystem.HotbarCount; i++)
+                if (Input.GetKeyDown(KeyCode.Alpha1 + i)) { Inventory.SelectedIndex = i; }
+        }
+
+        void HandleLook()
+        {
+            if (Cursor.lockState != CursorLockMode.Locked) return;
+            float mx = Input.GetAxisRaw("Mouse X") * 2.15f;
+            float my = Input.GetAxisRaw("Mouse Y") * 2.15f;
+            Yaw += mx; Pitch = Mathf.Clamp(Pitch - my, -82f, 82f);
+            transform.rotation = Quaternion.Euler(0, Yaw, 0);
+            CamPivot.localRotation = Quaternion.Euler(Pitch, 0, 0);
+        }
+
+        void HandleMovement(float dt)
+        {
+            float h = Input.GetAxisRaw("Horizontal"), v = Input.GetAxisRaw("Vertical");
+            Vector3 input = new Vector3(h, 0, v); if (input.sqrMagnitude > 1f) input.Normalize();
+            Quaternion yawRot = Quaternion.Euler(0, Yaw, 0);
+            Vector3 wish = yawRot * input;
+
+            Vector3 pos = transform.position;
+            float lakeH = WorldBuilder.HeightAt(pos.x, pos.z);
+            if (lakeH < WorldBuilder.WaterLevel - 0.25f && pos.y < WorldBuilder.WaterLevel - 0.82f) IsSwimming = true;
+            else if (lakeH > WorldBuilder.WaterLevel - 0.1f) IsSwimming = false;
+
+            bool grounded = CC.isGrounded;
+            bool wantsSprint = Input.GetKey(KeyCode.LeftShift) && v > 0.1f && !IsSwimming && Stamina > 1f;
+            float speed = IsSwimming ? 2.7f : (wantsSprint ? 6.4f : 4.25f);
+            if (Energy <= 5f) speed *= 0.8f;
+
+            if (wantsSprint && input.sqrMagnitude > 0.05f)
+            {
+                Stamina = Mathf.Max(0f, Stamina - 13f * dt); staminaDelay = 0.6f;
+                Energy = Mathf.Max(0f, Energy - 0.05f * dt);
+            }
+            else
+            {
+                if (staminaDelay > 0f) staminaDelay -= dt;
+                else Stamina = Mathf.Min(100f, Stamina + 17f * dt);
+            }
+
+            if (grounded && !IsSwimming && Input.GetKeyDown(KeyCode.Space) && Stamina > 8f)
+            {
+                verticalVel = 6.6f; Stamina = Mathf.Max(0f, Stamina - 8f); grounded = false;
+            }
+
+            if (IsSwimming)
+            {
+                swimDelay += dt;
+                float targetFloat = WorldBuilder.WaterLevel - 1.25f; // eye stays above the surface
+                float err = targetFloat - pos.y;
+                if (pos.y < targetFloat - 0.05f) verticalVel = Mathf.MoveTowards(verticalVel, Mathf.Clamp(err * 4.5f, -1.8f, 3.4f), 16f * dt);
+                else verticalVel = Mathf.MoveTowards(verticalVel, grounded ? 0f : (err - 0.05f) * 2f, 10f * dt);
+                if (grounded && err < 0f) verticalVel = Mathf.Max(verticalVel, 1.6f);
+            }
+            else
+            {
+                swimDelay = 0f;
+                if (grounded && verticalVel < 0f) verticalVel = -2.5f;
+                verticalVel -= 22f * dt;
+                if (verticalVel < -30f) verticalVel = -30f;
+            }
+
+            Vector3 move = wish * speed * dt + Vector3.up * verticalVel * dt;
+            CC.Move(move);
+
+            // Keep the player inside the mountain ring.
+            Vector3 p = transform.position;
+            if (Mathf.Abs(p.x) > 114f || Mathf.Abs(p.z) > 114f || p.y < -20f)
+            {
+                float cx = Mathf.Clamp(p.x, -113f, 113f), cz = Mathf.Clamp(p.z, -113f, 113f);
+                if (p.y < -20f) { cx = WorldBuilder.CampCenter.x; cz = WorldBuilder.CampCenter.z + 2f; }
+                Teleport(new Vector3(cx, WorldBuilder.HeightAt(cx, cz) + 0.15f, cz), Yaw, Pitch);
+            }
+
+            // Camera head-bob
+            bool moving = wish.sqrMagnitude > 0.05f && (grounded || IsSwimming);
+            if (moving) bobTimer += dt * (wantsSprint ? 11.5f : 8.2f);
+            float bob = moving ? Mathf.Sin(bobTimer) * (wantsSprint ? 0.035f : 0.022f) : 0f;
+            float targetY = 1.62f + (IsSwimming ? 0.03f : 0f) + bob;
+            CamPivot.localPosition = new Vector3(CamPivot.localPosition.x, Mathf.Lerp(CamPivot.localPosition.y, targetY, dt * 10f), CamPivot.localPosition.z);
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Driving
+        // ------------------------------------------------------------------------------------
+        public bool StartDriving(VehicleHome vh)
+        {
+            if (vh == null || Driving != null || IsDead) return false;
+            if (game.Build != null && game.Build.IsBusy) return false;
+            Driving = vh; vh.BeginDriving();
+            CC.enabled = false; verticalVel = 0f; IsSwimming = false;
+            if (viewAxe != null) viewAxe.gameObject.SetActive(false);
+            PromptText = ""; TargetHint = ""; targetInteractable = null; targetVehicle = null; targetPlaced = null;
+            game.Notify($"Driving {vh.Def.Name}. W/S drive or reverse, A/D steer, Space brake, E exit.", 5f);
+            return true;
+        }
+
+        public void StopDriving(bool placePlayer)
+        {
+            var vh = Driving;
+            if (vh == null) return;
+            Driving = null;
+            vh.EndDriving();
+            CamPivot.localPosition = new Vector3(0f, 1.62f, 0f);
+            CamPivot.localRotation = Quaternion.identity;
+            CC.enabled = true;
+            if (placePlayer && vh != null)
+            {
+                Vector3 p = vh.ExitPoint();
+                Teleport(p, vh.DriveYaw, 2f);
+            }
+            PromptText = ""; TargetHint = "";
+            if (game != null) game.Notify("You left the vehicle.");
+        }
+
+        void UpdateDriving()
+        {
+            var vh = Driving!;
+            Vector3 vp = vh.transform.position;
+            transform.position = new Vector3(vp.x, vp.y + 1f, vp.z);
+            Yaw = vh.DriveYaw; Pitch = 0f;
+            transform.rotation = Quaternion.Euler(0f, Yaw, 0f);
+            // Chase camera behind and above the vehicle
+            CamPivot.localPosition = new Vector3(0f, 3.7f, -8.4f);
+            CamPivot.localRotation = Quaternion.Euler(13f, 0f, 0f);
+            if (viewAxe != null && viewAxe.gameObject.activeSelf) viewAxe.gameObject.SetActive(false);
+            // The bottom-left control panel switches to the driving keys while driving.
+            TargetHint = "";
+            PromptText = "";
+            if (Input.GetKeyDown(KeyCode.E)) StopDriving(true);
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Target and actions
+        // ------------------------------------------------------------------------------------
+        void UpdateTarget()
+        {
+            PromptText = ""; TargetHint = ""; targetInteractable = null; targetPlaced = null; targetVehicle = null;
+            Ray ray = new Ray(Cam.transform.position, Cam.transform.forward);
+            if (!Physics.Raycast(ray, out RaycastHit hit, 4.3f, Layers.InteractMask, QueryTriggerInteraction.Collide)) return;
+            targetInteractable = hit.collider.GetComponentInParent<InteractableBase>();
+            targetPlaced = targetInteractable as PlacedObject;
+            if (targetInteractable != null)
+            {
+                string p = targetInteractable.Prompt(this);
+                if (!string.IsNullOrEmpty(p)) PromptText = p + (targetPlaced != null && !targetPlaced.IsStaticWorld ? "     [G] Move / rotate furniture" : "");
+                else if (targetPlaced != null && !targetPlaced.IsStaticWorld) PromptText = "[G] Move / rotate " + targetPlaced.Def.Name;
+            }
+            else
+            {
+                var vh = hit.collider.GetComponentInParent<VehicleHome>();
+                if (vh != null)
+                {
+                    targetVehicle = vh;
+                    PromptText = $"[E] Drive {vh.Def.Name}";
+                    TargetHint = vh.Def.Name + " — W/S drive, A/D steer, Space brake. Walk in at the rear to place furniture.";
+                }
+                var ai = hit.collider.GetComponentInParent<AnimalAI>();
+                if (ai != null) TargetHint = ai.DisplayName + " — select the Stone Axe [1] and click to hunt.";
+            }
+        }
+
+        void HandleActions(float dt)
+        {
+            attackCooldown -= dt; interactCooldown -= dt;
+            if (Input.GetKeyDown(KeyCode.F)) UseSelected();
+            if (Input.GetKeyDown(KeyCode.L) && interactCooldown <= 0f && targetInteractable is DoorInteractable aimedDoor)
+            {
+                aimedDoor.ToggleLock();
+                interactCooldown = 0.3f;
+                return;
+            }
+            if (Input.GetKeyDown(KeyCode.E) && interactCooldown <= 0f && targetVehicle != null && targetInteractable == null)
+            {
+                if (StartDriving(targetVehicle!)) interactCooldown = 0.7f;
+            }
+            if (Input.GetKeyDown(KeyCode.E) && interactCooldown <= 0f && targetInteractable != null)
+            {
+                targetInteractable.Interact(this);
+                interactCooldown = 0.35f;
+            }
+            if (Input.GetKeyDown(KeyCode.G) && targetPlaced != null)
+            {
+                if (targetPlaced.IsStaticWorld) game.Notify("That furniture is fixed in place.");
+                else if (game.Build.BeginMove(targetPlaced)) { PromptText = ""; }
+                return;
+            }
+            if (Input.GetMouseButtonDown(0) && attackCooldown <= 0f && Inventory.SelectedIs(ItemId.Axe))
+                AxeSwing();
+        }
+
+        void AxeSwing()
+        {
+            attackCooldown = 0.58f; swingT = 1f;
+            Ray ray = new Ray(Cam.transform.position, Cam.transform.forward);
+            var hits = Physics.RaycastAll(ray, 3.5f, Layers.InteractBit | Layers.StructureBit, QueryTriggerInteraction.Collide);
+            System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+            foreach (var hit in hits)
+            {
+                var animal = hit.collider.GetComponentInParent<AnimalAI>();
+                if (animal != null) { animal.DamageFrom(36f, transform.position); return; }
+                var node = hit.collider.GetComponentInParent<ResourceNode>();
+                if (node != null)
+                {
+                    if (node.Kind == ResourceKind.Wood || node.Kind == ResourceKind.Stone || node.Kind == ResourceKind.Plant || node.Kind == ResourceKind.Berry)
+                    {
+                        node.Gather(this, true);
+                        attackCooldown = 0.72f;
+                    }
+                    else if (node.Kind == ResourceKind.Water) game.Notify("Hold [E] at the shore to collect water.");
+                    return;
+                }
+                // Don't swing through a wall or a closed door at an animal behind it.
+                if (hit.collider.gameObject.layer == Layers.Structure && hit.collider.GetComponentInParent<BuildingPiece>() != null) return;
+                if (hit.collider.GetComponentInParent<VehicleHome>() != null) return;
+            }
+        }
+
+        void UseSelected()
+        {
+            var slot = Inventory.Selected;
+            if (slot.count <= 0)
+            {
+                int idx = -1;
+                for (int i = 0; i < InventorySystem.HotbarCount; i++) if (Inventory.Slots[i].count > 0) { idx = i; break; }
+                if (idx < 0) return;
+                Inventory.SelectedIndex = idx; slot = Inventory.Selected;
+            }
+            bool used = true; string msg = "";
+            switch (slot.item)
+            {
+                case ItemId.Food: Hunger = Mathf.Min(100f, Hunger + 34f); Health = Mathf.Min(100f, Health + 2f); msg = "Ate some food."; break;
+                case ItemId.Water: Thirst = Mathf.Min(100f, Thirst + 40f); msg = "Drank water."; break;
+                case ItemId.Meal: Hunger = Mathf.Min(100f, Hunger + 68f); Health = Mathf.Min(100f, Health + 16f); msg = "Ate a hot meal."; break;
+                case ItemId.CleanWater: Thirst = Mathf.Min(100f, Thirst + 72f); Health = Mathf.Min(100f, Health + 5f); msg = "Drank purified water."; break;
+                case ItemId.Bandage:
+                    if (Health >= 99.5f) { game.Notify("You do not need a bandage now."); used = false; break; }
+                    Health = Mathf.Min(100f, Health + 38f); msg = "Bandaged your wounds."; break;
+                default: used = false; break;
+            }
+            if (!used) return;
+            Inventory.Remove(slot.item, 1);
+            game.Notify(msg);
+            Inventory.EnsureSelectedValid();
+        }
+
+        void UpdateViewModel(float dt)
+        {
+            if (viewAxe != null)
+            {
+                bool show = Inventory.SelectedIs(ItemId.Axe) && !(game.Build != null && game.Build.IsBusy);
+                if (viewAxe.gameObject.activeSelf != show) viewAxe.gameObject.SetActive(show);
+                if (show)
+                {
+                    swingT = Mathf.Max(0f, swingT - dt * 4.4f);
+                    float sw = Mathf.Sin(swingT * Mathf.PI);
+                    viewAxe.localPosition = new Vector3(0.33f - sw * 0.12f, -0.32f + sw * 0.04f - Mathf.Abs(Mathf.Sin(bobTimer)) * 0.006f, 0.55f + sw * 0.09f);
+                    viewAxe.localRotation = Quaternion.Euler(-18f - sw * 62f, -28f + sw * 18f, 12f - sw * 28f);
+                }
+            }
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Damage
+        // ------------------------------------------------------------------------------------
+        public void TakeDamage(float amount, string source)
+        {
+            if (IsDead) return;
+            Health -= amount; lastDamageTime = Time.time; DamageFlash = 1f;
+            if (Health <= 0f)
+            {
+                Health = 0f; IsDead = true;
+                game.OnPlayerDied();
+            }
+        }
+    }
+}

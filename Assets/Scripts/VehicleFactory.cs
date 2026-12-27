@@ -1,0 +1,292 @@
+using UnityEngine;
+
+namespace Vanlife
+{
+    /// <summary>Builds the camper van and RV with a hollow, walk-in living space and a real exterior.</summary>
+    public static class VehicleFactory
+    {
+        public static VehicleHome Create(PlaceableDef def, Vector3 pos, float yaw, Transform parent, int id, bool staticWorld)
+        {
+            AssetLibrary.EnsureReady();
+            bool rv = def.PieceType == BuildPieceType.VehicleRV;
+            var root = new GameObject(def.Name);
+            if (parent != null) root.transform.SetParent(parent, true);
+            root.transform.SetPositionAndRotation(pos, Quaternion.Euler(0, yaw, 0));
+            root.layer = Layers.Structure;
+            var vh = root.AddComponent<VehicleHome>();
+
+            float W = rv ? 2.4f : 2.2f;
+            float L = rv ? 7.0f : 5.6f;
+            float floorTop = rv ? 0.78f : 0.62f;
+            float interiorH = rv ? 2.15f : 1.88f;
+            float ceiling = floorTop + interiorH;
+            float wallT = 0.1f;
+            float outerHalf = W * 0.5f;
+            float innerHalf = outerHalf - wallT;
+            float rearZ = -L * 0.5f;
+            float frontZ = L * 0.5f;
+            float livingFrontZ = rv ? 2.35f : 1.05f;
+            float livingLen = livingFrontZ - rearZ;
+            float livingCenter = (livingFrontZ + rearZ) * 0.5f;
+            float rearInner = rearZ + wallT;
+            float frontInner = livingFrontZ - wallT;
+            // Wide rear doorway (1.05 m) so a player can walk in; the door hinges on the right edge.
+            float doorX0 = -0.25f, doorX1 = 0.80f, doorW = doorX1 - doorX0;
+            float doorH = Mathf.Min(1.9f, interiorH - 0.02f);
+            // The wheels stay below the floor line, so the tyres never cut through the interior floor.
+            float axleR = rv ? 0.37f : 0.29f;
+            float wheelW = rv ? 0.28f : 0.24f;
+            float rearAxleZ = rv ? -2.15f : -1.65f;
+            float frontAxleZ = frontZ - (rv ? 1.12f : 1.02f);
+            float cabLen = frontZ - livingFrontZ;
+            float roofTop = ceiling + 0.16f;
+
+            var t = root.transform;
+            var bodyMat = rv ? AssetLibrary.BodyWhite : AssetLibrary.BodyTeal;
+            var stripeMat = rv ? AssetLibrary.BodyStripe : AssetLibrary.WoodFurniture;
+            var trimMat = AssetLibrary.MetalDark;
+
+            vh.Configure(def, id, staticWorld, floorTop);
+
+            // ---- Chassis / underbody ------------------------------------------------------------
+            // The underbody is a narrow central chassis rail between the wheels. Its top stays 1 cm below
+            // the floor surface, so it never pokes up through the interior floor.
+            float wheelX = outerHalf - wheelW * 0.5f + 0.01f;      // outer tyre face sits 1 cm proud of the body side
+            float wheelInner = wheelX - wheelW * 0.5f;
+            float chassisW = wheelInner * 2f - 0.08f;
+            float archHalf = axleR + 0.085f;                        // half length of each wheel arch opening
+            float skirtH = 0.26f, skirtBottom = floorTop - skirtH;  // rocker panel below the floor
+            VisualFactory.Round(t, "Underbody", new Vector3(0, floorTop - 0.112f, 0f), new Vector3(chassisW, 0.2f, L - 0.22f), 0.05f, AssetLibrary.MetalDark);
+            VisualFactory.Round(t, "BumperRear", new Vector3(0, floorTop - 0.27f, rearZ - 0.04f), new Vector3(W + 0.02f, 0.2f, 0.18f), 0.04f, trimMat);
+            VisualFactory.Round(t, "BumperFront", new Vector3(0, floorTop - 0.23f, frontZ + 0.04f), new Vector3(W + 0.02f, 0.22f, 0.2f), 0.05f, trimMat);
+            VisualFactory.Box(t, "PlateRear", new Vector3(-0.45f, floorTop - 0.1f, rearZ - 0.1f), new Vector3(0.42f, 0.13f, 0.025f), AssetLibrary.TrimWhite);
+            VisualFactory.Box(t, "PlateFront", new Vector3(0f, floorTop - 0.2f, frontZ + 0.15f), new Vector3(0.42f, 0.13f, 0.025f), AssetLibrary.TrimWhite);
+
+            // ---- Wheels (pivots so they can spin and the front pair can steer) --------------------
+            var wheels = new Transform[4];
+            var frontFlags = new bool[4];
+            wheels[0] = BuildWheel(t, "WheelRL", new Vector3(-wheelX, axleR, rearAxleZ), axleR, wheelW, -1f);
+            wheels[1] = BuildWheel(t, "WheelRR", new Vector3(wheelX, axleR, rearAxleZ), axleR, wheelW, 1f);
+            wheels[2] = BuildWheel(t, "WheelFL", new Vector3(-wheelX, axleR, frontAxleZ), axleR, wheelW, -1f);
+            wheels[3] = BuildWheel(t, "WheelFR", new Vector3(wheelX, axleR, frontAxleZ), axleR, wheelW, 1f);
+            frontFlags[2] = true; frontFlags[3] = true;
+            vh.ConfigureWheels(wheels, frontFlags, axleR, W * 0.5f, L * 0.5f, frontAxleZ - rearAxleZ);
+            float[] archZ = { rearAxleZ, frontAxleZ };
+            for (int s = -1; s <= 1; s += 2)
+            {
+                // Rocker panels below the floor, split around the wheel arches so the tyres show in full.
+                float xs = s * (outerHalf - wallT * 0.5f);
+                AddPanel(t, "Rocker", xs, wallT, rearZ, rearAxleZ - archHalf, skirtBottom, floorTop, bodyMat, Layers.Structure);
+                AddPanel(t, "Rocker", xs, wallT, rearAxleZ + archHalf, frontAxleZ - archHalf, skirtBottom, floorTop, bodyMat, Layers.Structure);
+                AddPanel(t, "Rocker", xs, wallT, frontAxleZ + archHalf, frontZ, skirtBottom, floorTop, bodyMat, Layers.Structure);
+                for (int a = 0; a < archZ.Length; a++)
+                {
+                    float az = archZ[a];
+                    // Dark wheel-well liner inboard of the tyre, so the arch reads as a deep opening.
+                    VisualFactory.Box(t, "WheelWell", new Vector3(s * (wheelInner - 0.04f), axleR + 0.02f, az), new Vector3(0.05f, axleR * 2f + 0.05f, archHalf * 2f + 0.04f), AssetLibrary.BlackPlastic);
+                    // Black arch trim: one bar over the opening and one on each side.
+                    VisualFactory.Round(t, "ArchTrimTop", new Vector3(s * (outerHalf - 0.012f), floorTop + 0.012f, az), new Vector3(0.05f, 0.055f, archHalf * 2f + 0.17f), 0.02f, trimMat);
+                    for (int e = -1; e <= 1; e += 2)
+                        VisualFactory.Round(t, "ArchTrimSide", new Vector3(s * (outerHalf - 0.012f), (skirtBottom + floorTop) * 0.5f, az + e * (archHalf + 0.045f)), new Vector3(0.05f, skirtH + 0.02f, 0.09f), 0.02f, trimMat);
+                }
+                // Mud flap behind each rear wheel.
+                VisualFactory.Box(t, "MudFlap", new Vector3(s * wheelX, axleR * 0.62f, rearAxleZ - archHalf - 0.035f), new Vector3(wheelW + 0.02f, axleR * 1.1f, 0.03f), AssetLibrary.Rubber);
+            }
+
+            // ---- Interior floor and walk surface -------------------------------------------------
+            VisualFactory.Round(t, "FloorFinish", new Vector3(0, floorTop - 0.017f, (rearInner + frontInner) * 0.5f), new Vector3(innerHalf * 2f + 0.02f, 0.034f, frontInner - rearInner + 0.02f), 0.008f, AssetLibrary.WoodFloor);
+            VisualFactory.Box(t, "FloorCollider", new Vector3(0, floorTop - 0.05f, (rearInner + frontInner) * 0.5f), new Vector3(innerHalf * 2f + 0.04f, 0.1f, frontInner - rearInner + 0.04f), AssetLibrary.WoodFloor, default, true, Layers.Surface);
+            // Threshold + exterior step
+            VisualFactory.Box(t, "Threshold", new Vector3((doorX0 + doorX1) * 0.5f, floorTop - 0.025f, rearZ + 0.04f), new Vector3(doorW + 0.02f, 0.05f, 0.18f), trimMat, default, true, Layers.Surface);
+            VisualFactory.Box(t, "RearStep", new Vector3((doorX0 + doorX1) * 0.5f, 0.17f, rearZ - 0.2f), new Vector3(doorW + 0.16f, 0.34f, 0.38f), trimMat, default, true, Layers.Structure);
+            VisualFactory.Box(t, "StepTread", new Vector3((doorX0 + doorX1) * 0.5f, 0.345f, rearZ - 0.2f), new Vector3(doorW + 0.06f, 0.02f, 0.3f), AssetLibrary.MetalLight);
+
+            // ---- Roof ----------------------------------------------------------------------------
+            VisualFactory.Box(t, "Roof", new Vector3(0, ceiling + 0.08f, 0f), new Vector3(W + 0.06f, 0.16f, L + 0.08f), bodyMat, default, true, Layers.Structure);
+            VisualFactory.Box(t, "Headliner", new Vector3(0, ceiling - 0.02f, (rearInner + frontInner) * 0.5f), new Vector3(innerHalf * 2f + 0.02f, 0.035f, frontInner - rearInner + 0.02f), AssetLibrary.Cream);
+            // roof rails
+            for (int s = -1; s <= 1; s += 2)
+                VisualFactory.Box(t, "RoofRail", new Vector3(s * (outerHalf - 0.16f), roofTop + 0.06f, -0.4f), new Vector3(0.05f, 0.05f, livingLen * 0.72f), trimMat);
+            if (rv)
+            {
+                VisualFactory.Round(t, "RoofAC", new Vector3(0, roofTop + 0.11f, -0.5f), new Vector3(0.9f, 0.2f, 1.2f), 0.05f, AssetLibrary.WhitePlastic);
+                VisualFactory.Box(t, "ACVent", new Vector3(0, roofTop + 0.11f, -0.5f + 0.605f), new Vector3(0.62f, 0.1f, 0.02f), AssetLibrary.MetalDark);
+            }
+            else
+            {
+                VisualFactory.Round(t, "RoofVent", new Vector3(0, roofTop + 0.055f, -0.5f), new Vector3(0.56f, 0.1f, 0.56f), 0.045f, AssetLibrary.WhitePlastic);
+                VisualFactory.Round(t, "RoofVentCap", new Vector3(0, roofTop + 0.15f, -0.5f), new Vector3(0.6f, 0.045f, 0.6f), 0.04f, bodyMat);
+                VisualFactory.Box(t, "RoofVentGap", new Vector3(0, roofTop + 0.12f, -0.5f), new Vector3(0.42f, 0.03f, 0.42f), AssetLibrary.BlackPlastic);
+            }
+
+            // ---- Living box side walls ------------------------------------------------------------
+            Vector2[] windows = rv
+                ? new[] { new Vector2(0.62f, 1.55f), new Vector2(2.02f, 2.95f), new Vector2(3.42f, 4.35f), new Vector2(4.82f, 5.55f) }
+                : new[] { new Vector2(0.7f, 1.65f), new Vector2(2.05f, 3.0f) };
+            float sillH = 0.55f, topBand = 0.47f;
+            float bandBottom = floorTop + sillH;
+            float bandTop = ceiling - topBand;
+            float bandH = bandTop - bandBottom;
+            for (int s = -1; s <= 1; s += 2)
+            {
+                float xOuter = s * (outerHalf - wallT * 0.5f);
+                float xInner = s * (outerHalf - wallT - 0.008f);
+                // lower band, upper band
+                VisualFactory.Box(t, "WallLower", new Vector3(xOuter, floorTop + sillH * 0.5f, livingCenter), new Vector3(wallT, sillH, livingLen), bodyMat, default, true, Layers.Structure);
+                VisualFactory.Box(t, "WallUpper", new Vector3(xOuter, ceiling - topBand * 0.5f, livingCenter), new Vector3(wallT, topBand, livingLen), bodyMat, default, true, Layers.Structure);
+                // interior liners
+                VisualFactory.Box(t, "Wainscot", new Vector3(xInner, floorTop + sillH * 0.5f, livingCenter), new Vector3(0.018f, sillH - 0.01f, livingLen - 0.02f), AssetLibrary.InteriorWood);
+                VisualFactory.Box(t, "UpperLiner", new Vector3(xInner, ceiling - topBand * 0.5f, livingCenter), new Vector3(0.018f, topBand - 0.01f, livingLen - 0.02f), AssetLibrary.Cream);
+                VisualFactory.Box(t, "TrimBand", new Vector3(s * (innerHalf - 0.045f), floorTop + sillH - 0.02f, livingCenter), new Vector3(0.07f, 0.035f, livingLen - 0.02f), AssetLibrary.WoodTrim);
+                VisualFactory.Box(t, "TrimTop", new Vector3(s * (innerHalf - 0.045f), ceiling - topBand + 0.015f, livingCenter), new Vector3(0.07f, 0.03f, livingLen - 0.02f), AssetLibrary.WoodTrim);
+                // exterior stripe on the lower band
+                float stripeY = rv ? floorTop + 0.33f : floorTop + 0.47f;
+                float stripeH = rv ? 0.17f : 0.055f;
+                VisualFactory.Box(t, "Stripe", new Vector3(s * (outerHalf + 0.006f), stripeY, livingCenter), new Vector3(0.015f, stripeH, livingLen + 0.01f), stripeMat);
+                // window band: pillars + glass
+                float cursor = 0f;
+                for (int wi = 0; wi < windows.Length; wi++)
+                {
+                    float a = windows[wi].x, b = windows[wi].y;
+                    if (a > cursor)
+                        VisualFactory.Box(t, "Pillar", new Vector3(xOuter, bandBottom + bandH * 0.5f, rearZ + (cursor + a) * 0.5f), new Vector3(wallT, bandH, a - cursor), bodyMat, default, true, Layers.Structure);
+                    float gapLen = b - a; float midZ = rearZ + (a + b) * 0.5f;
+                    VisualFactory.Box(t, "WindowGlass", new Vector3(s * (outerHalf - 0.032f), bandBottom + bandH * 0.5f, midZ), new Vector3(0.025f, bandH, gapLen), AssetLibrary.Glass, default, true, Layers.Structure, false);
+                    // thin window frame
+                    VisualFactory.Box(t, "FrameB", new Vector3(s * (outerHalf + 0.008f), bandBottom - 0.015f, midZ), new Vector3(0.03f, 0.035f, gapLen + 0.06f), trimMat);
+                    VisualFactory.Box(t, "FrameT", new Vector3(s * (outerHalf + 0.008f), bandTop + 0.015f, midZ), new Vector3(0.03f, 0.035f, gapLen + 0.06f), trimMat);
+                    cursor = b;
+                }
+                if (cursor < livingLen)
+                    VisualFactory.Box(t, "PillarEnd", new Vector3(xOuter, bandBottom + bandH * 0.5f, rearZ + (cursor + livingLen) * 0.5f), new Vector3(wallT, bandH, livingLen - cursor), bodyMat, default, true, Layers.Structure);
+            }
+
+            // ---- Rear wall with a real door opening ------------------------------------------------
+            {
+                float zr = rearZ + wallT * 0.5f;
+                float leftW = doorX0 + outerHalf;
+                VisualFactory.Box(t, "RearLeft", new Vector3(-outerHalf + leftW * 0.5f, floorTop + interiorH * 0.5f, zr), new Vector3(leftW, interiorH, wallT), bodyMat, default, true, Layers.Structure);
+                float rightW = outerHalf - doorX1;
+                VisualFactory.Box(t, "RearRight", new Vector3(doorX1 + rightW * 0.5f, floorTop + interiorH * 0.5f, zr), new Vector3(rightW, interiorH, wallT), bodyMat, default, true, Layers.Structure);
+                float headH = interiorH - doorH;
+                VisualFactory.Box(t, "RearHeader", new Vector3((doorX0 + doorX1) * 0.5f, floorTop + doorH + headH * 0.5f, zr), new Vector3(doorW, headH, wallT), bodyMat, default, true, Layers.Structure);
+                // door frame trim
+                VisualFactory.Box(t, "DoorFrameL", new Vector3(doorX0 - 0.03f, floorTop + doorH * 0.5f, rearZ - 0.012f), new Vector3(0.06f, doorH + 0.08f, 0.03f), trimMat);
+                VisualFactory.Box(t, "DoorFrameR", new Vector3(doorX1 + 0.03f, floorTop + doorH * 0.5f, rearZ - 0.012f), new Vector3(0.06f, doorH + 0.08f, 0.03f), trimMat);
+                VisualFactory.Box(t, "DoorFrameT", new Vector3((doorX0 + doorX1) * 0.5f, floorTop + doorH + 0.035f, rearZ - 0.012f), new Vector3(doorW + 0.12f, 0.07f, 0.03f), trimMat);
+                // interior rear trim / window on the solid left side
+                float iw = Mathf.Min(0.62f, leftW - 0.26f);
+                if (iw > 0.2f)
+                {
+                    VisualFactory.Round(t, "RearWindow", new Vector3(-outerHalf + leftW * 0.5f, floorTop + 1.35f, zr + wallT * 0.5f + 0.008f), new Vector3(iw, 0.5f, 0.028f), 0.04f, AssetLibrary.ScreenOff);
+                    VisualFactory.Box(t, "RearWindowTrim", new Vector3(-outerHalf + leftW * 0.5f, floorTop + 1.35f, zr + wallT * 0.5f + 0.004f), new Vector3(iw + 0.08f, 0.58f, 0.02f), AssetLibrary.TrimWhite);
+                }
+                // Rear door, hinged at the right edge. It starts open and closes with [E].
+                var hinge = new GameObject("RearDoor");
+                hinge.transform.SetParent(t, false); hinge.transform.localPosition = new Vector3(doorX1, floorTop, rearZ - 0.01f);
+                hinge.layer = Layers.Structure;
+                hinge.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);   // closed: the door covers the doorway
+                VisualFactory.Round(hinge.transform, "DoorSkin", new Vector3(doorW * 0.5f, doorH * 0.5f, 0), new Vector3(doorW, doorH, 0.06f), 0.03f, bodyMat);
+                VisualFactory.Round(hinge.transform, "DoorTrim", new Vector3(doorW * 0.5f, doorH * 0.5f, 0.033f), new Vector3(doorW * 0.82f, doorH * 0.88f, 0.012f), 0.02f, AssetLibrary.InteriorWood);
+                VisualFactory.Round(hinge.transform, "DoorGlass", new Vector3(doorW * 0.5f, doorH * 0.65f, 0.04f), new Vector3(doorW * 0.62f, doorH * 0.34f, 0.012f), 0.02f, AssetLibrary.ScreenOff, default, false);
+                VisualFactory.Box(hinge.transform, "DoorHandle", new Vector3(doorW - 0.13f, doorH * 0.48f, -0.055f), new Vector3(0.035f, 0.17f, 0.035f), AssetLibrary.Chrome);
+                var doorCol = hinge.AddComponent<BoxCollider>();
+                doorCol.center = new Vector3(doorW * 0.5f, doorH * 0.5f + 0.02f, 0f);
+                doorCol.size = new Vector3(doorW - 0.02f, doorH, 0.1f);
+                var rearDoor = hinge.AddComponent<DoorInteractable>();
+                rearDoor.Label = "rear door";
+                rearDoor.Initialize(hinge.transform, -90f);   // open: straight back along the rear, clear of the doorway
+                rearDoor.IsOpen = true;
+                // tail lights
+                for (int s = -1; s <= 1; s += 2)
+                    VisualFactory.Round(t, "TailLight", new Vector3(s * (outerHalf - 0.16f), floorTop + 0.36f, rearZ - 0.008f), new Vector3(0.18f, 0.3f, 0.035f), 0.03f, AssetLibrary.AccentRed);
+            }
+
+            // ---- Front living wall (separates the cab). Plain and flush: nothing sticks into the living space. ----
+            VisualFactory.Box(t, "FrontWall", new Vector3(0, floorTop + interiorH * 0.5f, livingFrontZ - wallT * 0.5f), new Vector3(W - 0.02f, interiorH, wallT), AssetLibrary.Cream, default, true, Layers.Structure);
+
+            // ---- Cab exterior ------------------------------------------------------------------------
+            float hoodTop = floorTop + 0.555f;
+            float cabRoofY = floorTop + 1.82f;
+            float hoodLen = rv ? 0.78f : 0.92f;
+            float windshieldZ = livingFrontZ + cabLen * 0.5f + 0.03f;   // centre of the windshield
+            float doorEndZ = windshieldZ - 0.02f;                        // front edge of the cab door
+            Vector3 cabCenter = new Vector3(0, 0, livingFrontZ + cabLen * 0.5f);
+            VisualFactory.Round(t, "CabHood", new Vector3(0, floorTop + 0.29f, frontZ - hoodLen * 0.5f - 0.02f), new Vector3(W - 0.18f, 0.55f, hoodLen), 0.1f, bodyMat);
+            VisualFactory.Box(t, "CabNose", new Vector3(0, floorTop + 0.12f, frontZ - 0.07f), new Vector3(W - 0.08f, 0.58f, 0.2f), bodyMat, default, true, Layers.Structure);
+            VisualFactory.Round(t, "Grille", new Vector3(0, floorTop + 0.28f, frontZ + 0.04f), new Vector3(0.86f, 0.28f, 0.03f), 0.025f, AssetLibrary.BlackPlastic);
+            for (int i = -1; i <= 1; i++)
+                VisualFactory.Box(t, "GrilleBar", new Vector3(0, floorTop + 0.28f + i * 0.07f, frontZ + 0.06f), new Vector3(0.8f, 0.022f, 0.02f), AssetLibrary.Chrome);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                VisualFactory.Round(t, "Headlight", new Vector3(s * (outerHalf - 0.28f), floorTop + 0.31f, frontZ + 0.045f), new Vector3(0.32f, 0.16f, 0.065f), 0.065f, AssetLibrary.TrimWhite);
+                VisualFactory.Round(t, "FogLight", new Vector3(s * (outerHalf - 0.28f), floorTop - 0.05f, frontZ + 0.115f), new Vector3(0.15f, 0.075f, 0.04f), 0.035f, AssetLibrary.MetalLight);
+                // Cab door: panel below the window, tinted glass and a top band up to the roof.
+                AddPanel(t, "CabDoorLower", s * (outerHalf - wallT * 0.5f), wallT, livingFrontZ, doorEndZ, floorTop, floorTop + 0.96f, bodyMat, Layers.Structure);
+                AddPanel(t, "CabDoorUpper", s * (outerHalf - wallT * 0.5f), wallT, livingFrontZ, doorEndZ, floorTop + 1.54f, cabRoofY - 0.05f, bodyMat, Layers.Structure);
+                VisualFactory.Round(t, "CabSideGlass", new Vector3(s * (outerHalf - 0.035f), floorTop + 1.26f, (livingFrontZ + doorEndZ) * 0.5f), new Vector3(0.04f, 0.58f, Mathf.Max(0.3f, (doorEndZ - livingFrontZ) * 0.8f)), 0.04f, AssetLibrary.ScreenOff, new Vector3(0, 0, s * -3f));
+                // Door seams and handle.
+                float seamY = floorTop + (1.53f - skirtH + 0.02f) * 0.5f, seamH = 1.53f + skirtH - 0.02f;
+                VisualFactory.Box(t, "DoorSeam", new Vector3(s * (outerHalf + 0.006f), seamY, livingFrontZ + 0.07f), new Vector3(0.012f, seamH, 0.016f), AssetLibrary.BlackPlastic, default, false, -1, false);
+                VisualFactory.Box(t, "DoorSeam", new Vector3(s * (outerHalf + 0.006f), seamY, doorEndZ - 0.06f), new Vector3(0.012f, seamH, 0.016f), AssetLibrary.BlackPlastic, default, false, -1, false);
+                VisualFactory.Box(t, "DoorHandle", new Vector3(s * (outerHalf + 0.016f), floorTop + 0.86f, doorEndZ - 0.2f), new Vector3(0.03f, 0.04f, 0.15f), AssetLibrary.BlackPlastic);
+                // Fender over the front wheel, level with the hood.
+                AddPanel(t, "CabFender", s * (outerHalf - wallT * 0.5f), wallT, doorEndZ - 0.04f, frontZ, floorTop, hoodTop, bodyMat, Layers.Structure);
+                // mirror
+                VisualFactory.Box(t, "MirrorArm", new Vector3(s * (outerHalf + 0.08f), floorTop + 1.24f, livingFrontZ + 0.3f), new Vector3(0.2f, 0.035f, 0.045f), trimMat);
+                VisualFactory.Round(t, "Mirror", new Vector3(s * (outerHalf + 0.19f), floorTop + 1.23f, livingFrontZ + 0.3f), new Vector3(0.07f, 0.26f, 0.18f), 0.035f, bodyMat);
+                // A pillar beside the windshield
+                VisualFactory.Round(t, "APillar", new Vector3(s * (outerHalf - 0.07f), floorTop + 1.12f, windshieldZ - 0.02f), new Vector3(0.075f, 1.34f, 0.095f), 0.035f, bodyMat, new Vector3(-34f, 0, 0));
+            }
+            // Windshield
+            VisualFactory.Round(t, "Windshield", new Vector3(0, floorTop + 1.115f, windshieldZ), new Vector3(W - 0.26f, 1.3f, 0.055f), 0.07f, AssetLibrary.ScreenOff, new Vector3(-34f, 0, 0));
+            VisualFactory.Round(t, "CabRoof", new Vector3(0, cabRoofY, livingFrontZ + cabLen * 0.5f), new Vector3(W - 0.12f, 0.13f, cabLen * 0.82f), 0.06f, bodyMat);
+            VisualFactory.Box(t, "CabLowerSideTrim", new Vector3(0, floorTop + 0.02f, cabCenter.z), new Vector3(W - 0.02f, 0.06f, cabLen), trimMat);
+
+            if (rv)
+            {
+                // Class C over-cab bunk
+                float overLen = 1.5f;
+                float overY = floorTop + 1.84f;
+                VisualFactory.Round(t, "OverCabBunk", new Vector3(0, overY, livingFrontZ + overLen * 0.5f), new Vector3(W - 0.04f, 0.7f, overLen), 0.11f, bodyMat);
+                VisualFactory.Round(t, "OverCabWindow", new Vector3(0, overY + 0.02f, livingFrontZ + overLen + 0.006f), new Vector3(0.8f, 0.26f, 0.035f), 0.03f, AssetLibrary.ScreenOff);
+                VisualFactory.Box(t, "OverCabStripe", new Vector3(0, overY - 0.25f, livingFrontZ + overLen + 0.008f), new Vector3(W - 0.28f, 0.06f, 0.025f), stripeMat);
+                VisualFactory.Box(t, "RVStripeFront", new Vector3(0, floorTop + 0.33f, frontZ + 0.011f), new Vector3(W - 0.2f, 0.17f, 0.02f), stripeMat);
+            }
+            else
+            {
+                // A small roof spoiler over the cab
+                VisualFactory.Round(t, "CabSpoiler", new Vector3(0, cabRoofY + 0.09f, livingFrontZ + 0.02f), new Vector3(W - 0.1f, 0.09f, 0.3f), 0.04f, bodyMat);
+            }
+
+            return vh;
+        }
+
+        static Transform BuildWheel(Transform parent, string name, Vector3 pos, float radius, float width, float side)
+        {
+            var pivot = new GameObject(name);
+            pivot.transform.SetParent(parent, false);
+            pivot.transform.localPosition = pos;
+            // The pivot itself is upright at rest; VehicleHome.ApplyWheelPose turns it every frame.
+            Transform p = pivot.transform;
+            // Tyre: cylinder axis along X (the child rotation lays the cylinder down; the pivot spins around X).
+            VisualFactory.Prim(p, PrimitiveType.Cylinder, "Tyre", Vector3.zero, new Vector3(radius * 2f, width * 0.5f, radius * 2f), AssetLibrary.Rubber, new Vector3(0, 0, 90));
+            // Alloy rim flush with the outer tyre face, dark hub cap and five spokes on top of the rim.
+            VisualFactory.Prim(p, PrimitiveType.Cylinder, "Rim", new Vector3(side * (width * 0.43f), 0, 0), new Vector3(radius * 1.36f, width * 0.07f, radius * 1.36f), AssetLibrary.MetalLight, new Vector3(0, 0, 90));
+            VisualFactory.Prim(p, PrimitiveType.Cylinder, "Hub", new Vector3(side * (width * 0.47f), 0, 0), new Vector3(radius * 0.5f, width * 0.06f, radius * 0.5f), AssetLibrary.MetalDark, new Vector3(0, 0, 90));
+            for (int i = 0; i < 5; i++)
+            {
+                float a = i * 72f * Mathf.Deg2Rad;
+                VisualFactory.Box(p, "RimSpoke", new Vector3(side * (width * 0.485f), Mathf.Sin(a) * radius * 0.36f, Mathf.Cos(a) * radius * 0.36f), new Vector3(0.022f, radius * 0.78f, 0.085f), AssetLibrary.MetalDark, new Vector3(i * 72f, 0, 0));
+            }
+            return p;
+        }
+
+        /// <summary>Adds a body panel box. z0/z1 are the front and rear limits, y0/y1 the bottom and top.</summary>
+        static void AddPanel(Transform t, string name, float x, float thickness, float z0, float z1, float y0, float y1, Material mat, int layer)
+        {
+            if (z1 - z0 < 0.035f || y1 - y0 < 0.02f) return;
+            VisualFactory.Box(t, name, new Vector3(x, (y0 + y1) * 0.5f, (z0 + z1) * 0.5f), new Vector3(thickness, y1 - y0, z1 - z0), mat, default, true, layer);
+        }
+    }
+}

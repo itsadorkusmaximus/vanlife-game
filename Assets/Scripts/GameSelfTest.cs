@@ -1,0 +1,987 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+
+namespace Vanlife
+{
+    /// <summary>
+    /// Automated in-game check, started with the command line argument "-selftest".
+    /// It builds a sample house and workstation through the real game APIs, checks core systems,
+    /// does a save/load round trip and writes screenshots to "-captureDir &lt;folder&gt;".
+    /// </summary>
+    public class GameSelfTest : MonoBehaviour
+    {
+        GameManager gm = null!;
+        string captureDir = "";
+        string logPath = "";
+        int passed, failed;
+        readonly List<string> failures = new List<string>();
+        readonly List<string> placeFailures = new List<string>();
+        GameObject houseRoot = null!;
+
+        public void Begin(GameManager manager, string[] args)
+        {
+            gm = manager;
+            captureDir = GameBootstrap.ArgValue(args, "-captureDir", Path.Combine(Application.persistentDataPath, "selftest"));
+            Directory.CreateDirectory(captureDir);
+            foreach (var old in Directory.GetFiles(captureDir, "*.png")) { try { File.Delete(old); } catch { } }
+            logPath = Path.Combine(captureDir, "selftest.log");
+            try { File.WriteAllText(logPath, ""); } catch { }
+            StartCoroutine(Run());
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Logging and screenshots
+        // ------------------------------------------------------------------------------------
+        void Log(string line)
+        {
+            Debug.Log("[SELFTEST] " + line);
+            try { File.AppendAllText(logPath, line + "\n"); } catch { }
+        }
+
+        void Check(bool ok, string name)
+        {
+            if (ok) { passed++; Log("PASS " + name); }
+            else { failed++; failures.Add(name); Log("FAIL " + name); }
+        }
+
+        void Safe(Action action, string name)
+        {
+            try { action(); Log("STEP " + name); }
+            catch (Exception ex)
+            {
+                Check(false, name + " exception: " + ex.GetType().Name + ": " + ex.Message);
+                Debug.LogException(ex);
+            }
+        }
+
+        IEnumerator Shot(string fileName)
+        {
+            yield return new WaitForEndOfFrame();
+            string path = Path.Combine(captureDir, fileName);
+            ScreenCapture.CaptureScreenshot(path, 1);
+            float waited = 0f;
+            while (waited < 3f)
+            {
+                waited += Time.unscaledDeltaTime;
+                if (File.Exists(path) && new FileInfo(path).Length > 1000) break;
+                yield return null;
+            }
+            yield return new WaitForSecondsRealtime(0.15f);
+            bool ok = File.Exists(path) && new FileInfo(path).Length > 1000;
+            Log("SHOT " + fileName + " " + (ok ? new FileInfo(path).Length + " bytes" : "MISSING"));
+            Check(ok, "screenshot " + fileName);
+        }
+
+        static float YawTo(Vector3 from, Vector3 to) => Mathf.Atan2(to.x - from.x, to.z - from.z) * Mathf.Rad2Deg;
+
+        void Stand(Vector3 feet, Vector3 lookAt)
+        {
+            Vector3 eye = feet + Vector3.up * gm.Player.CamPivot.localPosition.y;
+            float dx = lookAt.x - eye.x, dz = lookAt.z - eye.z;
+            // Positive pitch tilts the camera down in PlayerController, so negate the elevation angle.
+            float pitch = -Mathf.Atan2(lookAt.y - eye.y, Mathf.Sqrt(dx * dx + dz * dz)) * Mathf.Rad2Deg;
+            gm.Player.Teleport(feet, YawTo(feet, lookAt), pitch);
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Reflection helpers for the private UI actions that a button press would call
+        // ------------------------------------------------------------------------------------
+        static FieldInfo Field(object target, string name)
+        {
+            var f = target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            if (f == null) throw new MissingFieldException(target.GetType().Name, name);
+            return f;
+        }
+
+        static void SetField(object target, string name, object value) => Field(target, name).SetValue(target, value);
+        static T GetField<T>(object target, string name) => (T)Field(target, name).GetValue(target);
+
+        static object CallPrivate(object target, string method, params object[] args)
+        {
+            Type[] types = new Type[args.Length];
+            for (int i = 0; i < args.Length; i++) types[i] = args[i].GetType();
+            var mi = target.GetType().GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null, types, null);
+            if (mi == null) throw new MissingMethodException(target.GetType().Name, method);
+            return mi.Invoke(target, args);
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Main run
+        // ------------------------------------------------------------------------------------
+        IEnumerator Run()
+        {
+            Log("START unity=" + Application.unityVersion + " screen=" + Screen.width + "x" + Screen.height + " captureDir=" + captureDir);
+            yield return new WaitForSecondsRealtime(1.8f);
+
+            // 00: main menu before the game starts
+            yield return Shot("00_title.png");
+            Check(!gm.Started, "game waits on the title screen before start");
+
+            Safe(() =>
+            {
+                gm.StartNewGame();
+                gm.TimeOfDay = 10.5f;
+                gm.SetWeather(WeatherKind.Clear);
+                gm.WeatherSystemComp.UpdateSky();
+            }, "start new game");
+            yield return new WaitForSecondsRealtime(1.0f);
+
+            Check(gm.Started, "game started");
+            Check(gm.Player != null && gm.Player.Cam != null, "player and camera exist");
+            Check(gm.World.Nodes.FindAll(n => n != null && n.Kind == ResourceKind.Wood).Count >= 50, "world has 50+ trees");
+            Check(gm.World.Nodes.FindAll(n => n != null && n.Kind == ResourceKind.Stone).Count >= 8, "world has rock resource nodes");
+            Check(gm.World.Nodes.FindAll(n => n != null && n.Kind == ResourceKind.Loot).Count >= 5, "world has loot containers");
+            Check(gm.World.Vehicles.Count == 1, "starter camper exists");
+            Check(gm.World.Animals.Count >= 6, "wildlife spawned: " + gm.World.Animals.Count);
+            Check(gm.World.StaticPieces.Count >= 40, "abandoned hamlet structures exist: " + gm.World.StaticPieces.Count);
+            Check(gm.Inventory.Count(ItemId.Axe) == 1 && gm.Inventory.Count(ItemId.Wood) >= 30, "starter inventory");
+            Safe(LogDiagnostics, "lighting diagnostics");
+
+            // 01: base camp at spawn
+            Safe(() =>
+            {
+                gm.TimeOfDay = 10.5f;
+                gm.Player.Teleport(gm.SpawnPos(), 18f, 2f);
+            }, "view base camp");
+            yield return new WaitForSecondsRealtime(0.6f);
+            yield return Shot("01_base_camp.png");
+
+            // 02: camper exterior
+            Safe(() =>
+            {
+                Vector3 feet = new Vector3(1.2f, WorldBuilder.HeightAt(1.2f, -35.4f) + 0.15f, -35.4f);
+                Stand(feet, new Vector3(-3.1f, 3.85f, -32.6f));
+            }, "view camper exterior");
+            yield return new WaitForSecondsRealtime(0.5f);
+            yield return Shot("02_camper_exterior.png");
+
+            // 02b: camper rear with the open doorway
+            Safe(() =>
+            {
+                Vector3 feet = new Vector3(-3.0f, WorldBuilder.HeightAt(-3.0f, -38.0f) + 0.2f, -38.0f);
+                Stand(feet, new Vector3(-3.0f, 3.45f, -34.4f));
+            }, "view camper rear door");
+            yield return new WaitForSecondsRealtime(0.5f);
+            yield return Shot("02b_camper_rear_door.png");
+
+            // 03: camper interior, with compact furniture and running laptop + lantern
+            Safe(() =>
+            {
+                VehicleHome camper = gm.World.Vehicles[0];
+                Check(camper != null && camper.StaticWorld, "camper is static starter vehicle");
+                if (camper == null) return;
+                float f = camper.FloorTop;
+                int vid = camper.Id;
+                Place("camper_bed", camper.transform.TransformPoint(new Vector3(0f, f, -1.05f)), camper.transform.eulerAngles.y + 90f, -1, vid);
+                Place("camper_kitchenette", camper.transform.TransformPoint(new Vector3(0.62f, f, -1.92f)), camper.transform.eulerAngles.y + 270f, -1, vid);
+                Place("camper_desk", camper.transform.TransformPoint(new Vector3(-0.72f, f, -1.8f)), camper.transform.eulerAngles.y, -1, vid);
+                var laptop = Place("laptop", camper.transform.TransformPoint(new Vector3(-0.72f, f + 0.735f, -1.8f)), camper.transform.eulerAngles.y + 90f, -1, vid);
+                var lantern = Place("lantern", camper.transform.TransformPoint(new Vector3(0.55f, f + 0.46f, -1.07f)), camper.transform.eulerAngles.y, -1, vid);
+                if (laptop != null) { laptop.Interact(gm.Player); Check(laptop.Powered, "laptop switches on"); }
+                if (lantern != null) { lantern.Interact(gm.Player); Check(lantern.Powered, "lantern switches on"); }
+                Check(gm.PlacedObjects.FindAll(o => o != null && o.VehicleId == vid).Count == 5, "five camper interior pieces registered");
+
+                // The camper floor must be clear: no shell part may rise above the floor surface inside the living space.
+                var under = camper.transform.Find("Underbody");
+                float underTop = under != null ? under.localPosition.y + 0.1f : 99f;   // local to the camper, top of the 0.2 m underbody box
+                float floorTopY = camper.FloorTop;
+                Check(under != null && underTop < floorTopY - 0.005f, "camper underbody stays below the interior floor: top " + underTop.ToString("0.000") + " vs floor " + floorTopY.ToString("0.000"));
+                WheelChecks(camper);
+
+                // Rear door: starts open, toggles with the shared door interaction, and offers the right prompt.
+                var rearDoor = camper.GetComponentInChildren<DoorInteractable>();
+                Check(rearDoor != null && rearDoor.IsOpen && !rearDoor.IsLocked && rearDoor.Prompt(gm.Player).Contains("Close rear door"), "camper rear door starts open and offers [E] Close");
+                if (rearDoor != null)
+                {
+                    rearDoor.Interact(gm.Player);
+                    bool closedFlag = !rearDoor.IsOpen;
+                    string promptClosed = rearDoor.Prompt(gm.Player);
+                    rearDoor.ToggleLock();
+                    bool lockedClosed = rearDoor.IsLocked && !rearDoor.IsOpen;
+                    string promptLocked = rearDoor.Prompt(gm.Player);
+                    rearDoor.Interact(gm.Player);
+                    bool staysClosed = !rearDoor.IsOpen;
+                    rearDoor.ToggleLock();
+                    rearDoor.Interact(gm.Player);
+                    Check(closedFlag && rearDoor.IsOpen && promptClosed.Contains("Open rear door") && promptClosed.Contains("Lock"), "camper rear door closes and reopens with [E]");
+                    Check(lockedClosed && staysClosed && promptLocked.Contains("Unlock") && !rearDoor.IsLocked && rearDoor.IsOpen, "camper rear door locks (stays shut on [E]) and unlocks: " + promptLocked);
+                }
+
+                // Stand at the front of the living space and look down the aisle toward the rear door,
+                // so the bed, desk with laptop and kitchenette are all in frame.
+                gm.Player.CamPivot.localPosition = new Vector3(0f, 1.22f, 0f);
+                Vector3 feet = camper.transform.TransformPoint(new Vector3(0.03f, f + 0.04f, -0.34f));
+                Vector3 look = camper.transform.TransformPoint(new Vector3(0f, f + 0.80f, -2.35f));
+                Stand(feet, look);
+            }, "build camper interior");
+            yield return new WaitForSecondsRealtime(0.7f);
+            yield return Shot("03_camper_interior.png");
+
+            // Rear doorway clearance: the closed door blocks a player-sized capsule; the open door lets it through.
+            Safe(() =>
+            {
+                VehicleHome camper = gm.FindVehicle(1000)!;
+                var d = camper.GetComponentInChildren<DoorInteractable>();
+                if (d != null && d.IsOpen) d.Interact(gm.Player);
+            }, "close rear door for clearance check");
+            yield return new WaitForSecondsRealtime(0.7f);
+            int walkMask = Layers.SurfaceBit | Layers.StructureBit | Layers.PlacedBit;
+            bool doorClosedBlocks = false, doorOpenAllows = false, rearStepClear = false;
+            Safe(() =>
+            {
+                VehicleHome camper = gm.FindVehicle(1000)!;
+                Physics.SyncTransforms();
+                doorClosedBlocks = !DoorwayCapsuleFree(camper, walkMask, 0f);
+                camper.GetComponentInChildren<DoorInteractable>().Interact(gm.Player);
+            }, "check closed rear door blocks the doorway");
+            yield return new WaitForSecondsRealtime(0.7f);
+            Safe(() =>
+            {
+                VehicleHome camper = gm.FindVehicle(1000)!;
+                Physics.SyncTransforms();
+                doorOpenAllows = DoorwayCapsuleFree(camper, walkMask, 0f);
+                rearStepClear = DoorwayCapsuleFree(camper, walkMask, -0.3f);
+            }, "check open rear doorway clearance");
+            Check(doorClosedBlocks, "closed rear door blocks the doorway");
+            Check(doorOpenAllows && rearStepClear, "open rear doorway fits a player-sized capsule: in door plane=" + doorOpenAllows + " behind=" + rearStepClear);
+
+            Safe(() => gm.Player.CamPivot.localPosition = new Vector3(0f, 1.62f, 0f), "restore eye height");
+
+            // 11: placement preview: foundation ghost on open ground, aimed through the crosshair with the real ghost code.
+            Safe(() =>
+            {
+                gm.Inventory.Add(ItemId.Stone, 10);
+                Vector3 feet = new Vector3(-12f, WorldBuilder.HeightAt(-12f, -44f) + 0.2f, -44f);
+                Stand(feet, new Vector3(-12f, WorldBuilder.HeightAt(-12f, -52f), -52f));
+                gm.Build.BeginPlacement(PlaceableCatalog.Get("foundation"));
+            }, "preview foundation placement");
+            yield return new WaitForSecondsRealtime(0.5f);
+            yield return Shot("11_building_ghost.png");
+            Safe(() => gm.Build.CancelPlacement(true), "cancel placement preview");
+
+            // 04: modular two-story cabin, built with the real support rules
+            Safe(BuildHouse, "build modular house");
+            Check(placeFailures.Count == 0, "all house pieces placed with support rules" + (placeFailures.Count > 0 ? " (" + string.Join("; ", placeFailures) + ")" : ""));
+            Safe(() =>
+            {
+                Vector3 feet = new Vector3(5f, WorldBuilder.HeightAt(5f, -65f) + 0.2f, -65f);
+                Stand(feet, new Vector3(5f, 4.5f, -50f));
+            }, "view house exterior");
+            yield return new WaitForSecondsRealtime(0.5f);
+            yield return Shot("04_house_exterior.png");
+
+            // 05/06: furnish the cabin, start the workstation, view the interior
+            int failuresBeforeFurnishing = placeFailures.Count;
+            Safe(FurnishHouse, "furnish house");
+            Check(placeFailures.Count == failuresBeforeFurnishing, "all furniture and workstation pieces placed" + (placeFailures.Count > failuresBeforeFurnishing ? " (" + string.Join("; ", placeFailures.GetRange(failuresBeforeFurnishing, placeFailures.Count - failuresBeforeFurnishing)) + ")" : ""));
+
+            Safe(() =>
+            {
+                var pc = Find("pc_tower", 0);
+                var triple = Find("triple_monitor", 0);
+                var single = Find("monitor", 0);
+                if (pc != null) pc.Interact(gm.Player);
+                if (single != null) single.Interact(gm.Player);
+                Check(pc != null && pc.Powered, "PC tower powers on");
+                Check(triple != null && triple.Powered, "triple monitors power on with the PC");
+                Check(single != null && single.Powered, "single monitor powers on");
+                var lamp = FindDyn("desk_lamp", 0);
+                if (lamp != null) lamp.Interact(gm.Player);
+                Check(lamp != null && lamp.Powered, "desk lamp switches on");
+                var tableLantern = gm.PlacedObjects.Find(o => o != null && !o.IsStaticWorld && o.Def.Id == "lantern" && o.VehicleId == 0);
+                if (tableLantern != null) tableLantern.Interact(gm.Player);
+                Check(tableLantern != null && tableLantern.Powered, "living room lantern switches on");
+            }, "power workstation");
+
+            Safe(() =>
+            {
+                Vector3 feet = new Vector3(5.2f, 3.5f, -51.3f);
+                Stand(feet, new Vector3(8.9f, 4.0f, -52.0f));
+            }, "view workstation");
+            yield return new WaitForSecondsRealtime(0.5f);
+            yield return Shot("05_house_workstation.png");
+
+            Safe(() =>
+            {
+                Vector3 feet = new Vector3(8.75f, 3.5f, -53.05f);
+                Stand(feet, new Vector3(4.2f, 3.9f, -48.2f));
+            }, "view living room");
+            yield return new WaitForSecondsRealtime(0.5f);
+            yield return Shot("06_house_living.png");
+
+            // 07/08: UI panels
+            Safe(() => SetField(gm.Ui, "invOpen", true), "open backpack UI");
+            yield return new WaitForSecondsRealtime(0.35f);
+            yield return Shot("07_backpack_crafting.png");
+            Safe(() =>
+            {
+                gm.Ui.CloseAnyOpenPanel();
+                SetField(gm.Ui, "buildCatalogOpen", true);
+                SetField(gm.Ui, "catalogCategory", PlaceCategory.Workstation);
+            }, "open build catalog UI");
+            yield return new WaitForSecondsRealtime(0.35f);
+            yield return Shot("08_build_catalog.png");
+            Safe(() => gm.Ui.CloseAnyOpenPanel(), "close UI panels");
+            yield return new WaitForSecondsRealtime(0.25f);
+
+            // 09: night lighting at base camp
+            Safe(() =>
+            {
+                gm.TimeOfDay = 21.3f;
+                gm.SetWeather(WeatherKind.Clear);
+                gm.WeatherSystemComp.UpdateSky();
+                Vector3 feet = new Vector3(8f, WorldBuilder.HeightAt(8f, -42f) + 0.2f, -42f);
+                Stand(feet, new Vector3(-1.5f, 4.2f, -34.5f));
+            }, "night view of camp");
+            yield return new WaitForSecondsRealtime(0.6f);
+            yield return Shot("09_night_camp.png");
+            Safe(() =>
+            {
+                gm.TimeOfDay = 10.5f;
+                gm.WeatherSystemComp.UpdateSky();
+            }, "return to morning");
+
+            // Driving: enter the starter camper, drive forward with a small turn, brake, exit, and take a chase-camera shot.
+            VehicleHome? driveCamper = gm.FindVehicle(1000);
+            Vector3 driveStart = Vector3.zero; float driveStartYaw = 0f; bool drove = false;
+            Safe(() =>
+            {
+                if (driveCamper == null) return;
+                driveStart = driveCamper.transform.position; driveStartYaw = driveCamper.transform.eulerAngles.y;
+                drove = gm.Player.StartDriving(driveCamper);
+            }, "enter starter camper");
+            Check(drove && driveCamper != null && driveCamper.IsDriving && gm.Player.Driving == driveCamper && !gm.Player.CC.enabled, "player enters the camper and starts driving");
+            if (drove && driveCamper != null)
+            {
+                // Drive through the normal Update path with simulated key input (W + a little D), then brake.
+                Safe(() => { driveCamper.TestDriveInput = true; driveCamper.TestFwd = 1f; driveCamper.TestSteer = 0.18f; driveCamper.TestBrake = false; }, "hold W and D");
+                yield return new WaitForSecondsRealtime(1.5f);
+                yield return Shot("12_driving.png");
+                // Wheels must roll around their axle and the front pair must steer while driving.
+                // Sample the wheel angle every frame for a quarter second and add up the turns, because the
+                // spin angle wraps at 360 degrees.
+                float spinTotal = 0f, steerNow = 0f; bool rolling = true;
+                {
+                    Transform? w0 = driveCamper.Wheels.Length > 0 ? driveCamper.Wheels[0] : null;
+                    if (w0 != null)
+                    {
+                        float prev = w0.localEulerAngles.x, t = 0f;
+                        while (t < 0.25f)
+                        {
+                            yield return null;
+                            t += Time.deltaTime;
+                            float cur = w0.localEulerAngles.x;
+                            spinTotal += Mathf.Abs(Mathf.DeltaAngle(prev, cur)); prev = cur;
+                        }
+                    }
+                    Transform? wf = driveCamper.Wheels.Length > 2 ? driveCamper.Wheels[2] : null;
+                    steerNow = wf != null ? Mathf.DeltaAngle(0f, wf.localEulerAngles.y) : 0f;
+                    foreach (var w in driveCamper.Wheels)
+                    {
+                        var tyre = w != null ? w.Find("Tyre") : null;
+                        if (tyre == null) { rolling = false; continue; }
+                        Vector3 axleLocal = driveCamper.transform.InverseTransformDirection(tyre.up);
+                        if (Mathf.Abs(axleLocal.y) > 0.05f || Mathf.Abs(axleLocal.x) < 0.95f) rolling = false;
+                    }
+                }
+                Log("WHEELDRIVE spinIn025s=" + spinTotal.ToString("0") + " frontSteer=" + steerNow.ToString("0.0") + " rolling=" + rolling);
+                Check(spinTotal > 30f, "wheels roll while driving: rear wheel turned " + spinTotal.ToString("0") + " deg in 0.25 s");
+                Check(Mathf.Abs(steerNow) > 1f, "front wheels steer while driving: " + steerNow.ToString("0.0") + " deg");
+                Check(rolling, "wheels keep their axle along the vehicle axle while driving");
+                float moved = Vector3.Distance(driveStart, driveCamper.transform.position);
+                float turned = Mathf.Abs(Mathf.DeltaAngle(driveStartYaw, driveCamper.transform.eulerAngles.y));
+                Log("DRIVE moved=" + moved.ToString("0.00") + " turned=" + turned.ToString("0.0") + " speed=" + driveCamper.Speed.ToString("0.00") + " blockedFrames=" + driveCamper.BlockedFrames + " blocker=" + driveCamper.LastBlocker + " wheelBase=" + driveCamper.WheelBase.ToString("0.00") + " start=" + driveStart.ToString("0.0") + " now=" + driveCamper.transform.position.ToString("0.0"));
+                Check(moved > 2f && turned > 3f, "camper moves and steers: moved " + moved.ToString("0.0") + " m, turned " + turned.ToString("0.0") + " deg");
+                Check(driveCamper.HasBeenDriven && Mathf.Abs(driveCamper.transform.position.y - WorldBuilder.HeightAt(driveCamper.transform.position.x, driveCamper.transform.position.z)) < 0.8f, "camper follows the ground while driving");
+                Safe(() => { driveCamper.TestFwd = 0f; driveCamper.TestSteer = 0f; driveCamper.TestBrake = true; }, "press Space brake");
+                yield return new WaitForSecondsRealtime(1.8f);
+                float stopped = Mathf.Abs(driveCamper.Speed);
+                Safe(() => driveCamper.TestDriveInput = false, "release test input");
+                Safe(() => gm.Player.StopDriving(true), "exit camper");
+                yield return new WaitForSecondsRealtime(0.35f);
+                Check(!driveCamper.IsDriving && gm.Player.Driving == null && gm.Player.CC.enabled && stopped < 0.1f, "brake stops the camper and player exits: speed " + stopped.ToString("0.00"));
+                float side = Vector3.Distance(new Vector3(gm.Player.transform.position.x, 0f, gm.Player.transform.position.z), new Vector3(driveCamper.transform.position.x, 0f, driveCamper.transform.position.z));
+                Check(side > 1.2f && gm.Player.transform.position.y > WorldBuilder.WaterLevel, "player exits beside the camper on the ground: " + side.ToString("0.0") + " m");
+            }
+
+            // Core gameplay systems
+            Safe(FunctionalChecks, "gameplay checks");
+            Safe(PlacementChecks, "placement checks");
+            Safe(CatalogSweepChecks, "catalog placement sweep");
+
+            // Save and load round trip
+            Vector3 camperPosBefore = driveCamper != null ? driveCamper.transform.position : Vector3.zero; float camperYawBefore = driveCamper != null ? driveCamper.transform.eulerAngles.y : 0f;
+            int structuresBefore = 0, placedBefore = 0, camperItemsBefore = 0, dynamicVehiclesBefore = 0, woodBefore = 0, chestScrapBefore = 0;
+            bool pcOnBefore = false, tripleOnBefore = false, singleOnBefore = false, laptopOnBefore = false, lanternOnBefore = false, lampOnBefore = false, saved = false;
+            Safe(() =>
+            {
+                structuresBefore = gm.Build.DynamicPieces.Count;
+                placedBefore = gm.PlacedObjects.FindAll(o => o != null && !o.IsStaticWorld).Count;
+                camperItemsBefore = gm.PlacedObjects.FindAll(o => o != null && o.VehicleId == 1000).Count;
+                dynamicVehiclesBefore = gm.Vehicles.FindAll(v => v != null && !v.StaticWorld).Count;
+                woodBefore = gm.Inventory.Count(ItemId.Wood);
+                var chest = FindDyn("chest", 0);
+                chestScrapBefore = chest != null ? StorageCount(chest, ItemId.Scrap) : 0;
+                var pc = FindDyn("pc_tower", 0); pcOnBefore = pc != null && pc.Powered;
+                var triple = FindDyn("triple_monitor", 0); tripleOnBefore = triple != null && triple.Powered;
+                var single = FindDyn("monitor", 0); singleOnBefore = single != null && single.Powered;
+                var laptop = FindDyn("laptop", 1000); laptopOnBefore = laptop != null && laptop.Powered;
+                var lantern = FindDyn("lantern", 1000); lanternOnBefore = lantern != null && lantern.Powered;
+                var lamp = FindDyn("desk_lamp", 0); lampOnBefore = lamp != null && lamp.Powered;
+                saved = gm.SaveGame();
+            }, "save game");
+            Check(saved && File.Exists(GameManager.SavePath), "save file written: " + GameManager.SavePath);
+
+            Safe(() =>
+            {
+                // Damage the live state, then load and make sure everything comes back.
+                gm.Inventory.Clear();
+                gm.Inventory.Add(ItemId.Wood, 1);
+                gm.TimeOfDay = 3f;
+            }, "change state before load");
+            bool loaded = false;
+            Safe(() => loaded = gm.LoadGame(), "load game");
+            Check(loaded, "LoadGame returns true");
+            yield return new WaitForSecondsRealtime(0.6f);
+
+            Check(gm.Build.DynamicPieces.Count == structuresBefore, "load restores structures: " + gm.Build.DynamicPieces.Count + "/" + structuresBefore);
+            Check(gm.PlacedObjects.FindAll(o => o != null && !o.IsStaticWorld).Count == placedBefore, "load restores placed objects: " + gm.PlacedObjects.FindAll(o => o != null && !o.IsStaticWorld).Count + "/" + placedBefore);
+            Check(gm.Vehicles.FindAll(v => v != null && !v.StaticWorld).Count == dynamicVehiclesBefore, "load restores vehicles");
+            Check(gm.Inventory.Count(ItemId.Wood) == woodBefore, "load restores inventory: wood " + gm.Inventory.Count(ItemId.Wood) + "/" + woodBefore);
+            Check(Mathf.Abs(gm.TimeOfDay - 10.5f) < 0.2f, "load restores time of day: " + gm.TimeOfDay.ToString("0.0"));
+            var chestAfter = FindDyn("chest", 0);
+            Check(chestAfter != null && StorageCount(chestAfter, ItemId.Scrap) == chestScrapBefore, "load restores chest storage: " + (chestAfter != null ? StorageCount(chestAfter, ItemId.Scrap) : -1) + "/" + chestScrapBefore);
+            Check(gm.PlacedObjects.FindAll(o => o != null && o.VehicleId == 1000).Count == camperItemsBefore && camperItemsBefore >= 6, "camper furniture stays parented after load: " + gm.PlacedObjects.FindAll(o => o != null && o.VehicleId == 1000).Count + "/" + camperItemsBefore);
+            var pcAfter = FindDyn("pc_tower", 0);
+            var tripleAfter = FindDyn("triple_monitor", 0);
+            var singleAfter = FindDyn("monitor", 0);
+            var laptopAfter = FindDyn("laptop", 1000);
+            var lanternAfter = FindDyn("lantern", 1000);
+            var lampAfter = FindDyn("desk_lamp", 0);
+            Check(pcAfter != null && pcAfter.Powered == pcOnBefore, "load restores PC power");
+            Check(tripleAfter != null && tripleAfter.Powered == tripleOnBefore, "load restores monitor power");
+            Check(singleAfter != null && singleAfter.Powered == singleOnBefore, "load restores single monitor power");
+            Check(laptopAfter != null && laptopAfter.Powered == laptopOnBefore, "load restores laptop power");
+            Check(lanternAfter != null && lanternAfter.Powered == lanternOnBefore, "load restores lantern power");
+            Check(lampAfter != null && lampAfter.Powered == lampOnBefore, "load restores desk lamp power");
+            var camperAfter = gm.FindVehicle(1000);
+            Check(camperAfter != null && Vector3.Distance(camperAfter.transform.position, camperPosBefore) < 0.5f && Mathf.Abs(Mathf.DeltaAngle(camperAfter.transform.eulerAngles.y, camperYawBefore)) < 3f,
+                "load restores the driven camper pose: " + (camperAfter != null ? Vector3.Distance(camperAfter.transform.position, camperPosBefore).ToString("0.00") + " m" : "missing"));
+            Check(gm.Started && !gm.Player.IsDead, "game is playable after load");
+
+            // Final view after load: outside the house, to show the restored building
+            Safe(() =>
+            {
+                Vector3 feet = new Vector3(5f, WorldBuilder.HeightAt(5f, -65f) + 0.2f, -65f);
+                Stand(feet, new Vector3(5f, 4.5f, -50f));
+            }, "view after load");
+            yield return new WaitForSecondsRealtime(0.5f);
+            yield return Shot("10_after_load.png");
+
+            // The self-test uses its own save file; remove it so the next run starts clean and the title screen shows New Game.
+            Safe(() => { if (File.Exists(GameManager.SavePath)) File.Delete(GameManager.SavePath); }, "remove self-test save");
+
+            Log("SUMMARY passed=" + passed + " failed=" + failed + " placeFailures=" + placeFailures.Count);
+            if (failures.Count > 0) Log("FAILED_CHECKS " + string.Join(" | ", failures));
+            Log(failed == 0 ? "SELFTEST_OK" : "SELFTEST_FAILED");
+            yield return new WaitForSecondsRealtime(0.5f);
+            Application.Quit(failed == 0 ? 0 : 1);
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Helpers
+        // ------------------------------------------------------------------------------------
+        PlacedObject? Place(string id, Vector3 pos, float yaw, int vehicleId = 0, int unusedTag = 0)
+        {
+            // Camper calls pass -1 as vehicleId and the real vehicle id in the last parameter.
+            if (vehicleId < 0) vehicleId = unusedTag;
+            var go = gm.Build.PlaceDirect(id, pos, yaw, false, vehicleId, true);
+            if (go == null) { placeFailures.Add(id + "@" + pos.ToString("0.0")); return null; }
+            return go.GetComponent<PlacedObject>();
+        }
+
+        PlacedObject? FindDyn(string id, int vehicleId)
+        {
+            return gm.PlacedObjects.Find(o => o != null && !o.IsStaticWorld && o.Def.Id == id && o.VehicleId == vehicleId);
+        }
+
+        PlacedObject? Find(string id, int vehicleId) => FindDyn(id, vehicleId);
+
+        static int StorageCount(PlacedObject obj, ItemId item)
+        {
+            int n = 0;
+            foreach (var s in obj.Storage) if (s.count > 0 && s.item == item) n += s.count;
+            return n;
+        }
+
+        int SlotOf(ItemId item)
+        {
+            for (int i = 0; i < InventorySystem.HotbarCount; i++)
+                if (gm.Inventory.Slots[i].count > 0 && gm.Inventory.Slots[i].item == item) return i;
+            return 0;
+        }
+
+        // ------------------------------------------------------------------------------------
+        // House: 2 x 2 cells at x = 4, 8 and z = -52, -48, with a second story on cell (4, -48)
+        // ------------------------------------------------------------------------------------
+        void BuildHouse()
+        {
+            placeFailures.Clear();
+            const float fBase = 3.0f;        // foundation base
+            const float flBase = 3.25f;      // floor base = foundation top
+            const float wBase = 3.45f;       // wall base = floor top
+            const float rBase = 6.45f;       // first roof base = wall top
+            const float w2Base = 6.65f;      // second-story wall base = second floor top
+            const float r2Base = 9.65f;      // top roof base
+
+            int[] xs = { 4, 8 };
+            int[] zs = { -52, -48 };
+            foreach (int x in xs) foreach (int z in zs)
+            {
+                Place("foundation", new Vector3(x, fBase, z), 0f, 0, 0);
+                Place("floor", new Vector3(x, flBase, z), 0f, 0, 1);
+            }
+
+            // Perimeter walls of the 8 x 8 m cabin.
+            // South side (z = -54): door in the left cell, window in the right cell.
+            Place("door", new Vector3(4, wBase, -54), 0f, 0, 2);
+            Place("window", new Vector3(8, wBase, -54), 0f, 0, 2);
+            // North side (z = -46): solid wall and one window.
+            Place("wall", new Vector3(4, wBase, -46), 0f, 0, 2);
+            Place("window", new Vector3(8, wBase, -46), 0f, 0, 2);
+            // West (x = 2) and east (x = 10) sides.
+            Place("wall", new Vector3(2, wBase, -52), 90f, 0, 2);
+            Place("wall", new Vector3(2, wBase, -48), 90f, 0, 2);
+            Place("wall", new Vector3(10, wBase, -52), 90f, 0, 2);
+            Place("wall", new Vector3(10, wBase, -48), 90f, 0, 2);
+
+            // Roof over three cells; the fourth cell (4, -48) becomes the upper story.
+            Place("roof", new Vector3(4, rBase, -52), 0f, 0, 3);
+            Place("roof", new Vector3(8, rBase, -52), 0f, 0, 3);
+            Place("roof", new Vector3(8, rBase, -48), 0f, 0, 3);
+            Place("floor", new Vector3(4, rBase, -48), 0f, 0, 3);
+
+            // Second story walls on cell (4, -48), then its roof.
+            Place("wall", new Vector3(4, w2Base, -50), 0f, 0, 4);
+            Place("wall", new Vector3(4, w2Base, -46), 0f, 0, 4);
+            Place("wall", new Vector3(2, w2Base, -48), 90f, 0, 4);
+            Place("wall", new Vector3(6, w2Base, -48), 90f, 0, 4);
+            Place("roof", new Vector3(4, r2Base, -48), 0f, 0, 4);
+
+            Log("HOUSE pieces attempted=25 dynamic=" + gm.Build.DynamicPieces.Count);
+        }
+
+        void FurnishHouse()
+        {
+            const float y = 3.45f;      // floor top
+            const float deskTop = 4.24f;
+
+            // East desk: triple-monitor gaming workstation facing into the room.
+            Place("pc_desk", new Vector3(9.0f, y, -52.0f), 270f, 0, 10);
+            Place("triple_monitor", new Vector3(8.93f, deskTop, -52.0f), 270f, 0, 10);
+            Place("keyboard_mouse", new Vector3(8.95f, deskTop, -52.0f), 270f, 0, 10);
+            Place("gaming_chair", new Vector3(7.78f, y, -52.0f), 90f, 0, 10);
+            Place("pc_tower", new Vector3(9.55f, y, -50.55f), 270f, 0, 10);
+            Place("speakers", new Vector3(9.5f, y, -49.75f), 270f, 0, 10);
+
+            // West desk: single-monitor writing / work corner.
+            Place("pc_desk", new Vector3(3.0f, y, -52.0f), 90f, 0, 11);
+            Place("monitor", new Vector3(3.13f, deskTop, -52.0f), 90f, 0, 11);
+            Place("keyboard_mouse", new Vector3(3.05f, deskTop, -52.0f), 90f, 0, 11);
+            Place("desk_lamp", new Vector3(2.98f, deskTop, -51.25f), 90f, 0, 11);
+
+            // North wall: sideboard with accessories, headphones and a lantern.
+            Place("sideboard", new Vector3(4.3f, y, -46.70f), 0f, 0, 12);
+            Place("accessories", new Vector3(4.3f, 4.17f, -46.70f), 0f, 0, 12);
+            Place("headphones", new Vector3(3.65f, 4.17f, -46.70f), 0f, 0, 12);
+            Place("lantern", new Vector3(5.0f, 4.17f, -46.70f), 0f, 0, 12);
+            Place("lantern", new Vector3(4.25f, y + 0.5f, -48.9f), 0f, 0, 13);
+
+            // Bedroom corner, living area, storage and extras.
+            Place("bed", new Vector3(9.2f, y, -47.55f), 90f, 0, 13);
+            Place("sofa", new Vector3(2.74f, y, -48.9f), 90f, 0, 13);
+            Place("coffee_table", new Vector3(4.25f, y, -48.9f), 0f, 0, 13);
+            Place("dining_chair", new Vector3(4.25f, y, -47.75f), 180f, 0, 13);
+            Place("plant", new Vector3(7.0f, y, -48.0f), 0f, 0, 13);
+            Place("chest", new Vector3(6.9f, y, -53.0f), 0f, 0, 13);
+            Place("camper_cabinet", new Vector3(5.6f, y, -53.45f), 0f, 0, 13);
+            Place("bookshelf", new Vector3(2.95f, y, -53.46f), 0f, 0, 13);
+            Place("water_barrel", new Vector3(6.4f, WorldBuilder.HeightAt(6.4f, -55.4f), -55.4f), 0f, 0, 14);
+
+            Log("FURNISH dynamicPlaced=" + gm.PlacedObjects.FindAll(o => o != null && !o.IsStaticWorld).Count + " failures=" + string.Join("; ", placeFailures));
+        }
+
+        void LogDiagnostics()
+        {
+            var sun = gm.World.Sun; var moon = gm.World.Moon; var cam = gm.Player.Cam;
+            var data = cam.GetUniversalAdditionalCameraData();
+            var rp = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline;
+            var f = sun.transform.forward;
+            Log("DIAG sunI=" + sun.intensity.ToString("F2") + " sunOn=" + sun.isActiveAndEnabled + " sunFwd=(" + f.x.ToString("F2") + "," + f.y.ToString("F2") + "," + f.z.ToString("F2") + ")"
+                + " sunCol=" + sun.color + " rsSunIsSun=" + (RenderSettings.sun == sun) + " moonI=" + moon.intensity.ToString("F2")
+                + " ambI=" + RenderSettings.ambientIntensity.ToString("F2") + " ambMode=" + RenderSettings.ambientMode + " ambSky=" + RenderSettings.ambientSkyColor + " ambEq=" + RenderSettings.ambientEquatorColor
+                + " fog=" + RenderSettings.fog + " fogDensity=" + RenderSettings.fogDensity.ToString("F4") + " fogCol=" + RenderSettings.fogColor
+                + " skybox=" + (RenderSettings.skybox != null ? RenderSettings.skybox.name : "null") + " skyTemplate=" + (Resources.Load<Material>("SkyTemplate") != null)
+                + " skyShader=" + (Shader.Find("Skybox/Procedural") != null) + " litShader=" + (Shader.Find("Universal Render Pipeline/Lit") != null)
+                + " camClear=" + cam.clearFlags + " camBg=" + cam.backgroundColor + " pp=" + data.renderPostProcessing + " rp=" + (rp != null ? rp.name : "null")
+                + " quality=" + QualitySettings.names[QualitySettings.GetQualityLevel()] + " time=" + gm.TimeOfDay.ToString("F2") + " weather=" + gm.Weather);
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Gameplay systems without mouse/keyboard input
+        // ------------------------------------------------------------------------------------
+        void FunctionalChecks()
+        {
+            var inv = gm.Inventory;
+            var p = gm.Player;
+
+            // Gathering with the axe (selected hotbar slot 0)
+            inv.SelectedIndex = SlotOf(ItemId.Axe);
+            var tree = gm.World.Nodes.Find(n => n != null && n.Kind == ResourceKind.Wood && n.Remaining > 2f && n.FullVisual != null);
+            if (tree != null)
+            {
+                int wood0 = inv.Count(ItemId.Wood); float rem0 = tree.Remaining;
+                tree.Gather(p, true);
+                Check(inv.Count(ItemId.Wood) - wood0 == 4 && Mathf.Abs(tree.Remaining - (rem0 - 1f)) < 0.001f, "gather tree with axe: +4 Wood and node depletes");
+            }
+            else Check(false, "tree resource node found");
+
+            var rock = gm.World.Nodes.Find(n => n != null && n.Kind == ResourceKind.Stone && n.Remaining > 2f);
+            if (rock != null)
+            {
+                int stone0 = inv.Count(ItemId.Stone);
+                rock.Gather(p, true);
+                Check(inv.Count(ItemId.Stone) - stone0 == 3, "gather rock with axe: +3 Stone");
+            }
+            else Check(false, "stone resource node found");
+
+            var water = gm.World.Nodes.Find(n => n != null && n.Kind == ResourceKind.Water);
+            if (water != null)
+            {
+                int water0 = inv.Count(ItemId.Water);
+                water.Gather(p, false);
+                Check(inv.Count(ItemId.Water) - water0 == 1, "collect lake water: +1 Water");
+            }
+            else Check(false, "lake water node found");
+
+            var loot = gm.World.Nodes.Find(n => n != null && n.Kind == ResourceKind.Loot && n.Remaining > 0.5f);
+            if (loot != null)
+            {
+                int total0 = TotalItems(inv);
+                loot.Gather(p, false);
+                Check(loot.Remaining <= 0.001f && TotalItems(inv) > total0, "scavenge loot container");
+            }
+            else Check(false, "unlooted container found");
+
+            // Craft through the same method the craft button uses
+            inv.Add(ItemId.Cloth, 2); inv.Add(ItemId.Herb, 2);
+            int band0 = inv.Count(ItemId.Bandage), cloth0 = inv.Count(ItemId.Cloth), herb0 = inv.Count(ItemId.Herb);
+            var bandageRecipe = RecipeCatalog.All.Find(r => r.Id == "bandage");
+            CallPrivate(gm.Ui, "Craft", bandageRecipe!);
+            Check(inv.Count(ItemId.Bandage) == band0 + 1 && inv.Count(ItemId.Cloth) == cloth0 - 1 && inv.Count(ItemId.Herb) == herb0 - 1, "craft Bandage through UI action");
+
+            // Eat food with the same method the F key uses
+            inv.SelectedIndex = SlotOf(ItemId.Food);
+            p.Hunger = 40f;
+            int food0 = inv.Count(ItemId.Food), slot0 = inv.SelectedIndex;
+            CallPrivate(p, "UseSelected");
+            Check(p.Hunger > 60f && inv.Count(ItemId.Food) == food0 - 1, "use food: hunger rises and item is consumed");
+
+            // Cook a meal (campfire / stove / UI recipe all call this)
+            inv.Add(ItemId.Food, 4); inv.Add(ItemId.Fuel, 3);
+            int food1 = inv.Count(ItemId.Food), fuel1 = inv.Count(ItemId.Fuel), meal1 = inv.Count(ItemId.Meal);
+            bool cooked = gm.CookMeal(p);
+            Check(cooked && inv.Count(ItemId.Meal) == meal1 + 1 && inv.Count(ItemId.Food) == food1 - 2 && inv.Count(ItemId.Fuel) == fuel1 - 1, "cook meal: Food x2 + Fuel x1 -> Cooked Meal");
+
+            // Campfire interaction also cooks
+            var fire = gm.World.StaticPlaced.Find(o => o != null && o.Def.Id == "campfire");
+            if (fire != null)
+            {
+                inv.Add(ItemId.Food, 2); inv.Add(ItemId.Fuel, 1);
+                int meal2 = inv.Count(ItemId.Meal);
+                fire.Interact(p);
+                Check(inv.Count(ItemId.Meal) == meal2 + 1, "campfire interaction cooks a meal");
+            }
+            else Check(false, "campfire object found");
+
+            // Top up building materials, then test building placement validation.
+            inv.Add(ItemId.Wood, 12); inv.Add(ItemId.Stone, 8);
+            int woodA = inv.Count(ItemId.Wood);
+            var badSupport = gm.Build.PlaceDirect("floor", new Vector3(20f, 3.2f, -52f), 0f, false, 0, true);
+            Check(badSupport == null, "unsupported floor is refused");
+            var duplicate = gm.Build.PlaceDirect("foundation", new Vector3(4f, 3.0f, -52f), 0f, false, 0, false);
+            Check(duplicate == null, "occupied cell is refused");
+            var paid = gm.Build.PlaceDirect("foundation", new Vector3(14f, 3.0f, -52f), 0f, true, 0, false);
+            Check(paid != null && inv.Count(ItemId.Wood) == woodA - 6, "placement spends materials");
+            gm.Build.RemovePiece(paid!.GetComponent<BuildingPiece>(), 1f);
+            Check(inv.Count(ItemId.Wood) == woodA, "demolition refunds materials");
+
+            // Storage chest: store, take, store again (left full for the save test)
+            var chest = FindDyn("chest", 0);
+            if (chest != null)
+            {
+                inv.Add(ItemId.Scrap, 12); inv.Add(ItemId.Wood, 8);
+                chest.StoreMaterials(inv);
+                bool stored = StorageCount(chest, ItemId.Scrap) >= 12 && StorageCount(chest, ItemId.Wood) >= 8;
+                chest.TakeAll(inv);
+                bool taken = chest.CopyStorage().Count == 0 && inv.Count(ItemId.Scrap) >= 12;
+                chest.StoreMaterials(inv);
+                Check(stored, "chest stores raw materials");
+                Check(taken, "chest Take All returns materials");
+                Check(StorageCount(chest, ItemId.Scrap) >= 12, "chest keeps stored materials for the save test");
+            }
+            else Check(false, "chest found");
+
+            // PC + monitors + lights
+            var pc = FindDyn("pc_tower", 0);
+            var triple = FindDyn("triple_monitor", 0);
+            if (pc != null && triple != null)
+            {
+                if (!pc.Powered) pc.Interact(p);
+                Check(pc.Powered && triple.Powered, "PC tower powers on nearby monitors");
+            }
+            else Check(false, "PC tower and triple monitors found");
+
+            // A bed can be slept in at any hour through the shared interaction path
+            var bed = FindDyn("bed", 0);
+            if (bed != null)
+            {
+                float day0 = gm.Day; float t0 = gm.TimeOfDay; p.Energy = 20f;
+                bed.Interact(p);
+                Check(p.Energy > 90f && Mathf.Abs(gm.TimeOfDay - t0) > 0.01f, "sleep in bed restores energy and advances time (day " + day0 + " -> " + gm.Day + ")");
+                gm.TimeOfDay = 10.5f; gm.WeatherSystemComp.UpdateSky();
+            }
+            else Check(false, "bed found");
+
+            // Weather switching
+            gm.SetWeather(WeatherKind.Rain); bool rain = gm.Weather == WeatherKind.Rain;
+            gm.SetWeather(WeatherKind.Fog); bool fog = gm.Weather == WeatherKind.Fog;
+            gm.SetWeather(WeatherKind.Storm); bool storm = gm.Weather == WeatherKind.Storm;
+            gm.SetWeather(WeatherKind.Clear);
+            Check(rain && fog && storm && gm.Weather == WeatherKind.Clear, "weather switches between Rain, Fog, Storm and Clear");
+
+            // House doors use the same DoorInteractable: lock, stay shut, unlock and open.
+            BuildingPiece? doorPiece = null;
+            foreach (var piece in gm.Build.DynamicPieces) if (piece != null && piece.Def.Id == "door") { doorPiece = piece; break; }
+            var houseDoor = doorPiece != null ? doorPiece.GetComponentInChildren<DoorInteractable>() : null;
+            if (houseDoor != null)
+            {
+                houseDoor.ToggleLock(); bool locked = houseDoor.IsLocked;
+                houseDoor.Interact(p); bool staysShut = !houseDoor.IsOpen;
+                houseDoor.ToggleLock(); houseDoor.Interact(p);
+                Check(locked && staysShut && !houseDoor.IsLocked && houseDoor.IsOpen, "house door locks, stays shut on [E], then unlocks and opens");
+                houseDoor.Interact(p);
+            }
+            else Check(false, "house door found for the lock check");
+
+            // World to UI directions
+            Check(gm.IsNearFire(new Vector3(5.6f, 3f, -38.2f)), "campfire warmth radius works");
+            Check(!gm.IsNearFire(new Vector3(0f, 3f, -44f)), "warmth radius is limited");
+
+            Log("FUNCTIONAL inventory Total=" + TotalItems(inv) + " placed=" + gm.PlacedObjects.Count + " objects");
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Placement through the real ghost code: aim with the crosshair, validate, click.
+        // ------------------------------------------------------------------------------------
+        void PlacementChecks()
+        {
+            var p = gm.Player; var inv = gm.Inventory; var b = gm.Build;
+            inv.Add(ItemId.Wood, 60); inv.Add(ItemId.Stone, 30); inv.Add(ItemId.Scrap, 36); inv.Add(ItemId.Cloth, 16); inv.Add(ItemId.Electronics, 14); inv.Add(ItemId.Fiber, 8);
+
+            // 1) Foundation on open ground.
+            const float fx = -12f, fz = -52f;
+            float gy = WorldBuilder.HeightAt(fx, fz);
+            Stand(new Vector3(fx, WorldBuilder.HeightAt(fx, fz + 8f) + 0.2f, fz + 8f), new Vector3(fx, gy, fz));
+            b.BeginPlacement(PlaceableCatalog.Get("foundation"));
+            CallPrivate(b, "UpdateGhostPose");
+            Check(b.GhostHasSurface && b.GhostValid, "foundation ghost is valid on open ground: " + b.GhostReason + (b.GhostHasSurface ? " pos=" + b.CurrentDef!.Name : ""));
+            Check(!gm.InputBlocked, "player can look around and walk while placing");
+            int dyn0 = b.DynamicPieces.Count, wood0 = inv.Count(ItemId.Wood), stone0 = inv.Count(ItemId.Stone);
+            CallPrivate(b, "TryPlaceGhost");
+            Check(b.DynamicPieces.Count == dyn0 + 1 && inv.Count(ItemId.Wood) == wood0 - 6 && inv.Count(ItemId.Stone) == stone0 - 4, "clicking places the foundation and spends materials");
+            BuildingPiece? foundation = b.DynamicPieces.Count > dyn0 ? b.DynamicPieces[b.DynamicPieces.Count - 1] : null;
+            Vector3 fp = foundation != null ? foundation.transform.position : Vector3.zero;
+            float ftopY = fp.y + 0.25f;
+            Check(foundation != null && Mathf.Abs(fp.x - fx) < 0.05f && Mathf.Abs(fp.z - fz) < 0.05f, "foundation lands on the aimed 4 m grid cell: " + fp.ToString("0.00"));
+
+            // 2) Timber wall on top of that foundation: snaps to the cell edge, then places.
+            Stand(new Vector3(fx, WorldBuilder.HeightAt(fx, fz + 4.2f) + 0.2f, fz + 4.2f), new Vector3(fx, ftopY, fz));
+            b.BeginPlacement(PlaceableCatalog.Get("wall"));
+            CallPrivate(b, "UpdateGhostPose");
+            Check(b.GhostHasSurface && b.GhostValid, "wall ghost snaps to the foundation edge and is valid: " + b.GhostReason);
+            Log("WALLGHOST pos=" + b.GhostPosition.ToString("0.00") + " yaw=" + b.GhostYaw.ToString("0") + " found=" + fp.ToString("0.00") + " feet=" + p.transform.position.ToString("0.00") + " eye=" + p.Cam.transform.position.ToString("0.00") + " fwd=" + p.Cam.transform.forward.ToString("0.00"));
+            {
+                var dbg = Physics.RaycastAll(new Ray(p.Cam.transform.position, p.Cam.transform.forward), 13f, Layers.SurfaceMask, QueryTriggerInteraction.Ignore);
+                Array.Sort(dbg, (x, y) => x.distance.CompareTo(y.distance));
+                var sb = new System.Text.StringBuilder();
+                foreach (var h in dbg) sb.Append(h.collider.name + "@" + h.point.ToString("0.00") + " n=" + h.normal.ToString("0.00") + " L" + h.collider.gameObject.layer + " d=" + h.distance.ToString("0.00") + " | ");
+                Log("RAYS " + sb);
+            }
+            int dyn1 = b.DynamicPieces.Count, wood1 = inv.Count(ItemId.Wood);
+            CallPrivate(b, "TryPlaceGhost");
+            BuildingPiece? wall = b.DynamicPieces.Count > dyn1 ? b.DynamicPieces[b.DynamicPieces.Count - 1] : null;
+            Vector3 wp = wall != null ? wall.transform.position : Vector3.zero;
+            Check(wall != null && wall.Def.Id == "wall" && inv.Count(ItemId.Wood) == wood1 - 4
+                && Mathf.Abs(wp.x - fx) < 0.05f && Mathf.Abs(Mathf.Abs(wp.z - fz) - 2f) < 0.05f && Mathf.Abs(wp.y - ftopY) < 0.05f,
+                "wall is placed on the foundation edge, not in its centre: " + wp.ToString("0.00") + " top=" + ftopY.ToString("0.00"));
+
+            // 3) A second wall on the neighbouring edge, then a roof on top of the walls.
+            b.CancelPlacement(true);
+            Stand(new Vector3(fx + 5f, WorldBuilder.HeightAt(fx + 5f, fz) + 0.2f, fz), new Vector3(fx, ftopY, fz));
+            b.BeginPlacement(PlaceableCatalog.Get("wall"));
+            CallPrivate(b, "UpdateGhostPose");
+            Check(b.GhostHasSurface && b.GhostValid, "side wall ghost is valid: " + b.GhostReason);
+            CallPrivate(b, "TryPlaceGhost");
+            BuildingPiece? wall2 = b.DynamicPieces.Count > dyn1 + 1 ? b.DynamicPieces[b.DynamicPieces.Count - 1] : null;
+            Vector3 w2p = wall2 != null ? wall2.transform.position : Vector3.zero;
+            Check(wall2 != null && Mathf.Abs(Mathf.Abs(w2p.x - fx) - 2f) < 0.05f && Mathf.Abs(w2p.z - fz) < 0.05f && Mathf.Abs(wall2.transform.eulerAngles.y - 90f) < 1f,
+                "side wall snaps to the perpendicular cell edge: " + w2p.ToString("0.00") + " yaw=" + (wall2 != null ? wall2.transform.eulerAngles.y.ToString("0") : "-"));
+
+            // 4) Furniture on the ground.
+            b.CancelPlacement(true);
+            Vector3 chairAim = new Vector3(-18f, WorldBuilder.HeightAt(-18f, -43.5f), -43.5f);
+            Stand(new Vector3(-16f, WorldBuilder.HeightAt(-16f, -46f) + 0.2f, -46f), chairAim);
+            b.BeginPlacement(PlaceableCatalog.Get("dining_chair"));
+            CallPrivate(b, "UpdateGhostPose");
+            Check(b.GhostHasSurface && b.GhostValid, "chair ghost is valid on the ground: " + b.GhostReason);
+            int placed0 = gm.PlacedObjects.Count, woodC = inv.Count(ItemId.Wood);
+            CallPrivate(b, "TryPlaceGhost");
+            PlacedObject? chair = gm.PlacedObjects.Find(o => o != null && !o.IsStaticWorld && o.Def.Id == "dining_chair" && Vector3.Distance(o.transform.position, chairAim) < 3f);
+            Log("CHAIR aim=" + chairAim.ToString("0.00") + " placed=" + (chair != null ? chair.transform.position.ToString("0.00") : "none") + " count=" + gm.PlacedObjects.Count + "/" + (placed0 + 1) + " wood=" + inv.Count(ItemId.Wood) + "/" + (woodC - 3) + " ghost=" + b.GhostPosition.ToString("0.00"));
+            Check(chair != null && gm.PlacedObjects.Count == placed0 + 1 && inv.Count(ItemId.Wood) == woodC - 3
+                && Mathf.Abs(chair.transform.position.y - chairAim.y) < 0.25f, "clicking places the chair on the ground and spends materials");
+            b.CancelPlacement(true);
+
+            // 5) Compact item placed on the camper floor through the same ghost code.
+            VehicleHome? camper = gm.FindVehicle(1000);
+            if (camper != null)
+            {
+                float f = camper.FloorTop;
+                Vector3 feetIn = camper.transform.TransformPoint(new Vector3(0.25f, f + 0.06f, 0.72f));
+                Vector3 aimIn = camper.transform.TransformPoint(new Vector3(-0.5f, f, 0.22f));
+                Stand(feetIn, aimIn);
+                b.BeginPlacement(PlaceableCatalog.Get("water_system"));
+                CallPrivate(b, "UpdateGhostPose");
+                Check(b.GhostHasSurface && b.GhostValid, "camper interior ghost is valid on the camper floor: " + b.GhostReason);
+                if (b.GhostHasSurface && b.GhostValid)
+                {
+                    int n0 = gm.PlacedObjects.Count;
+                    CallPrivate(b, "TryPlaceGhost");
+                    PlacedObject? ws = gm.PlacedObjects.Find(o => o != null && o.Def.Id == "water_system" && o.VehicleId == camper.Id);
+                    Check(ws != null && gm.PlacedObjects.Count == n0 + 1 && ws.transform.IsChildOf(camper.transform), "water system is placed on the camper floor and moves with the camper");
+                }
+                b.CancelPlacement(true);
+            }
+            else Check(false, "starter camper found for placement");
+
+            Log("PLACEMENT dynamicPieces=" + b.DynamicPieces.Count + " placed=" + gm.PlacedObjects.Count);
+        }
+
+        /// <summary>Checks the four wheels of a vehicle: flat axle, flush with the body side, below the floor, on the ground.</summary>
+        void WheelChecks(VehicleHome camper)
+        {
+            bool rv = camper.Def.PieceType == BuildPieceType.VehicleRV;
+            float outerHalf = rv ? 1.2f : 1.1f;
+            float floorTop = camper.FloorTop;
+            Transform tr = camper.transform;
+            int n = camper.Wheels.Length, upright = 0, flush = 0, below = 0, grounded = 0;
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < n; i++)
+            {
+                var w = camper.Wheels[i];
+                var tyre = w != null ? w.Find("Tyre") : null;
+                if (w == null || tyre == null) { sb.Append("[" + i + " missing] "); continue; }
+                Vector3 axleLocal = tr.InverseTransformDirection(tyre.up);
+                float axleX = Mathf.Abs(axleLocal.x);
+                if (Mathf.Abs(axleLocal.y) < 0.02f && axleX > 0.999f) upright++;
+                float halfW = tyre.localScale.y;   // cylinder height 2 * scale.y = tyre width, so half width = scale.y
+                float outer = Mathf.Abs(w.localPosition.x) + halfW;
+                if (outer >= outerHalf - 0.005f) flush++;
+                if (w.localPosition.y + camper.WheelRadius <= floorTop + 0.002f) below++;
+                Vector3 wc = tr.TransformPoint(w.localPosition);
+                if (Mathf.Abs((wc.y - camper.WheelRadius) - WorldBuilder.HeightAt(wc.x, wc.z)) < 0.09f) grounded++;
+                sb.Append("[" + i + " x=" + w.localPosition.x.ToString("0.00") + " y=" + w.localPosition.y.ToString("0.00") + " axleX=" + axleX.ToString("0.000") + " outer=" + outer.ToString("0.000") + " rot=" + w.localRotation.eulerAngles.ToString("0") + "] ");
+            }
+            Log("WHEELS upright=" + upright + "/" + n + " flush=" + flush + "/" + n + " belowFloor=" + below + "/" + n + " grounded=" + grounded + "/" + n + " " + sb);
+            Check(n == 4 && upright == 4, "all four wheels lie flat with their axle along the vehicle: " + upright + "/" + n);
+            Check(flush == 4, "outer tyre faces are flush with the body sides: " + flush + "/" + n);
+            Check(below == 4, "wheel tops stay below the interior floor: " + below + "/" + n);
+            Check(grounded == 4, "all four wheels touch the ground: " + grounded + "/" + n);
+        }
+
+        /// <summary>
+        /// Places every non-structural catalog item through the real ghost code on open ground.
+        /// Each item must show a valid ghost and, after the click, a visible model of the right height.
+        /// </summary>
+        void CatalogSweepChecks()
+        {
+            var inv = gm.Inventory; var b = gm.Build;
+            inv.Add(ItemId.Wood, 400); inv.Add(ItemId.Stone, 200); inv.Add(ItemId.Scrap, 300); inv.Add(ItemId.Cloth, 200); inv.Add(ItemId.Electronics, 200); inv.Add(ItemId.Fiber, 100);
+            var fails = new List<string>();
+            int tried = 0, ok = 0, idx = 0;
+            foreach (var def in PlaceableCatalog.All)
+            {
+                if (def.IsStructural || def.IsVehicle) continue;
+                tried++;
+                float x = -70f + (idx % 8) * 4f, z = -70f - (idx / 8) * 4.5f;
+                idx++;
+                float gy = WorldBuilder.HeightAt(x, z);
+                Stand(new Vector3(x, WorldBuilder.HeightAt(x, z + 3.4f) + 0.2f, z + 3.4f), new Vector3(x, gy, z));
+                b.CancelPlacement(true);
+                b.BeginPlacement(def);
+                CallPrivate(b, "UpdateGhostPose");
+                if (!b.GhostHasSurface || !b.GhostValid) { fails.Add(def.Id + ": ghost " + (b.GhostHasSurface ? b.GhostReason : "no surface")); b.CancelPlacement(true); continue; }
+                int n0 = gm.PlacedObjects.Count;
+                CallPrivate(b, "TryPlaceGhost");
+                var obj = gm.PlacedObjects.Count > n0 ? gm.PlacedObjects[gm.PlacedObjects.Count - 1] : null;
+                if (obj == null || obj.Def.Id != def.Id) { fails.Add(def.Id + ": click placed nothing"); b.CancelPlacement(true); continue; }
+                bool any = false; Bounds bb = new Bounds(obj.transform.position, Vector3.zero);
+                foreach (var r in obj.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (r == null || !r.enabled || !r.gameObject.activeInHierarchy || !r.gameObject.activeSelf) continue;
+                    if (!any) { bb = r.bounds; any = true; } else bb.Encapsulate(r.bounds);
+                }
+                float top = any ? bb.max.y - obj.transform.position.y : -99f;
+                float bottom = any ? bb.min.y - obj.transform.position.y : 99f;
+                float size = any ? Mathf.Max(bb.size.x, Mathf.Max(bb.size.y, bb.size.z)) : 0f;
+                if (!any || size < 0.03f)
+                {
+                    int totalR = 0, activeR = 0;
+                    foreach (var r in obj.GetComponentsInChildren<Renderer>(true)) { totalR++; if (r != null && r.enabled && r.gameObject.activeInHierarchy) activeR++; }
+                    Transform? model = obj.transform.childCount > 0 ? obj.transform.GetChild(0) : null;
+                    fails.Add(def.Id + ": no visible mesh (rends=" + activeR + "/" + totalR + " children=" + obj.transform.childCount
+                        + " model=" + (model != null ? model.name + " scale=" + model.localScale.ToString("0.0000") + " pos=" + model.localPosition.ToString("0.00") : "-")
+                        + " size=" + size.ToString("0.000") + " at " + obj.transform.position.ToString("0.0") + ")");
+                }
+                else if (top < def.Height * 0.55f || bottom < -0.06f) fails.Add(def.Id + ": model buried or too low: bottom=" + bottom.ToString("0.000") + " top=" + top.ToString("0.000") + " height=" + def.Height + " at " + obj.transform.position.ToString("0.00"));
+                else ok++;
+                b.CancelPlacement(true);
+            }
+            Log("CATALOG sweep tried=" + tried + " shown=" + ok + " failures=" + fails.Count + (fails.Count > 0 ? " -> " + string.Join(" | ", fails) : ""));
+            Check(tried >= 25 && fails.Count == 0, "every catalog item shows a valid ghost and appears when placed (" + ok + "/" + tried + ")" + (fails.Count > 0 ? ": " + string.Join("; ", fails) : ""));
+        }
+
+        /// <summary>Checks a player-sized capsule (r 0.28, standing at floor height) in the rear doorway of a camper or RV.</summary>
+        static bool DoorwayCapsuleFree(VehicleHome camper, int mask, float zOffset)
+        {
+            float rearZ = camper.Def.PieceType == BuildPieceType.VehicleRV ? -3.5f : -2.8f;
+            Vector3 feet = camper.transform.TransformPoint(new Vector3(0.275f, camper.FloorTop + 0.03f, rearZ + zOffset));
+            Vector3 bottom = feet + Vector3.up * 0.29f, top = feet + Vector3.up * 1.51f;
+            return !Physics.CheckCapsule(bottom, top, 0.28f, mask, QueryTriggerInteraction.Ignore);
+        }
+
+        static int TotalItems(InventorySystem inv)
+        {
+            int n = 0;
+            for (int i = 0; i < inv.Slots.Length; i++) n += inv.Slots[i].count;
+            return n;
+        }
+    }
+}
