@@ -905,8 +905,8 @@ namespace Vanlife
             if (camper != null)
             {
                 Transform ct = camper.transform; float f = camper.FloorTop; float vyaw = ct.eulerAngles.y;
-                Vector3 feet = ct.TransformPoint(new Vector3(0.1f, f + 0.08f, 1.5f));
-                Vector3 aim = ct.TransformPoint(new Vector3(0f, f, -0.3f));
+                Vector3 feet = ct.TransformPoint(new Vector3(0.35f, f + 0.08f, 0.6f));
+                Vector3 aim = ct.TransformPoint(new Vector3(0.35f, f, -0.3f));
                 Stand(feet, aim);
                 yield return null;
                 b.BeginPlacement(PlaceableCatalog.Get("dining_chair"));
@@ -934,8 +934,48 @@ namespace Vanlife
                     }
                 }
                 b.CancelPlacement(true);
+
+                // A wall cabinet inside the camper: hangs on the vehicle's interior wall at the set height and stays aligned.
+                Vector3 wFeet = ct.TransformPoint(new Vector3(0.0f, f + 0.08f, 0.5f));
+                Vector3 wAim = ct.TransformPoint(new Vector3(1.3f, f + 0.95f, 0.4f));
+                Stand(wFeet, wAim);
+                yield return null;
+                b.BeginPlacement(PlaceableCatalog.Get("wall_cabinet"));
+                CallPrivate(b, "UpdateGhostPose");
+                float wrel = Mathf.DeltaAngle(vyaw, b.GhostYaw);
+                bool wvalid = b.GhostHasSurface && b.GhostValid;
+                Log("WALLCAB ghost=" + b.GhostHasSurface + " valid=" + wvalid + " reason=" + b.GhostReason + " pos=" + b.GhostPosition.ToString("0.00") + " yaw=" + b.GhostYaw.ToString("0.0") + " rel=" + wrel.ToString("0.0") + " veh=" + vyaw.ToString("0.0") + " p=" + p.transform.position.ToString("0.00"));
+                Check(wvalid, "wall cabinet ghost hangs on the camper interior wall: " + (b.GhostHasSurface ? b.GhostReason : "no wall hit"));
+                Check(Mathf.Abs(Mathf.DeltaAngle(wrel, -90f)) < 0.6f, "wall cabinet faces out of the camper wall, aligned with the vehicle: rel yaw " + wrel.ToString("0.0"));
+                if (wvalid)
+                {
+                    CallPrivate(b, "TryPlaceGhost");
+                    PlacedObject? cab = gm.PlacedObjects.Find(o => o != null && o.Def.Id == "wall_cabinet" && o.VehicleId == camper.Id && o.transform.parent == ct);
+                    float ey = ct.position.y + f + PlaceableCatalog.Get("wall_cabinet").MountY;
+                    Log("WALLCAB placed=" + (cab != null) + " y=" + (cab != null ? cab.transform.position.y.ToString("0.00") : "-") + " expected=" + ey.ToString("0.00"));
+                    Check(cab != null && Mathf.Abs(cab.transform.position.y - ey) < 0.03f && Mathf.Abs(Mathf.DeltaAngle(cab.transform.localEulerAngles.y, -90f)) < 0.6f,
+                        "wall cabinet is mounted inside the camper at the set height and stays aligned: y " + (cab != null ? cab.transform.position.y.ToString("0.00") + "/" + ey.ToString("0.00") : "-"));
+                }
+                b.CancelPlacement(true);
+
+                // Furnish the restored camper with the new camper-fit pieces and wall items, then take a look inside.
+                Place("camper_dinette", ct.TransformPoint(new Vector3(-0.5f, f, -1.75f)), vyaw, camper.Id);
+                Place("camper_sofa", ct.TransformPoint(new Vector3(-0.6f, f, -0.05f)), vyaw + 90f, camper.Id);
+                Place("camper_fridge", ct.TransformPoint(new Vector3(0.68f, f, -2.45f)), vyaw, camper.Id);
+                Place("camper_table", ct.TransformPoint(new Vector3(0.35f, f, 0.55f)), vyaw, camper.Id);
+                Place("wall_tv", ct.TransformPoint(new Vector3(-0.925f, f + 1.22f, -1.6f)), vyaw + 90f, camper.Id);
+                Place("wall_shelf", ct.TransformPoint(new Vector3(-0.845f, f + 1.3f, -0.05f)), vyaw + 90f, camper.Id);
+                Place("wall_light", ct.TransformPoint(new Vector3(0.915f, f + 0.78f, 0.375f)), vyaw - 90f, camper.Id);
+                Place("wall_curtain", ct.TransformPoint(new Vector3(0.915f, f + 1.08f, -1.625f)), vyaw - 90f, camper.Id);
+                Place("wall_hooks", ct.TransformPoint(new Vector3(0.895f, f + 1.3f, -2.45f)), vyaw - 90f, camper.Id);
+                Place("wall_tool_rack", ct.TransformPoint(new Vector3(-0.905f, f + 1.18f, -2.4f)), vyaw + 90f, camper.Id);
+                int camperPieces = gm.PlacedObjects.FindAll(o => o != null && o.VehicleId == camper.Id).Count;
+                Check(camperPieces == 12, "restored camper furnished with camper-fit and wall items: " + camperPieces + " pieces");
+                Stand(ct.TransformPoint(new Vector3(0.1f, f + 0.1f, 0.92f)), ct.TransformPoint(new Vector3(-0.2f, f + 0.9f, -2.0f)));
             }
             else Check(false, "restored camper found for the interior rotation check");
+            yield return new WaitForSecondsRealtime(0.5f);
+            yield return Shot("19_camper_furnished.png");
 
             // 2) Climb onto the camper roof.
             if (camper != null && p.Driving == null)
@@ -1336,7 +1376,7 @@ namespace Vanlife
             int tried = 0, ok = 0, idx = 0;
             foreach (var def in PlaceableCatalog.All)
             {
-                if (def.IsStructural || def.IsVehicle) continue;
+                if (def.IsStructural || def.IsVehicle || def.WallMount) continue;   // wall items are checked on a wall below
                 tried++;
                 float x = -70f + (idx % 8) * 4f, z = -70f - (idx / 8) * 4.5f;
                 idx++;
@@ -1374,6 +1414,61 @@ namespace Vanlife
             }
             Log("CATALOG sweep tried=" + tried + " shown=" + ok + " failures=" + fails.Count + (fails.Count > 0 ? " -> " + string.Join(" | ", fails) : ""));
             Check(tried >= 25 && fails.Count == 0, "every catalog item shows a valid ghost and appears when placed (" + ok + "/" + tried + ")" + (fails.Count > 0 ? ": " + string.Join("; ", fails) : ""));
+
+            // Wall-mounted items: every one hangs on a wall through the real ghost code.
+            var wfails = new List<string>();
+            float wy = WorldBuilder.HeightAt(-10f, -32f);
+            float wallBaseY = wy + 0.45f;   // base of the ground-story walls of the camp lookout cabin
+            int wtried = 0, wok = 0, wi = 0;
+            foreach (var def in PlaceableCatalog.All)
+            {
+                if (!def.WallMount) continue;
+                wtried++;
+                bool east = wi < 4;
+                Vector3 aimPoint, standAt;
+                if (east)
+                {
+                    float z = -33.25f + wi * 0.85f;
+                    aimPoint = new Vector3(-10f, wy + 1.45f, z);
+                    standAt = new Vector3(-8.9f, WorldBuilder.HeightAt(-8.9f, z) + 0.12f, z);
+                }
+                else
+                {
+                    float x = -13.2f + (wi - 4) * 0.9f;
+                    aimPoint = new Vector3(x, wy + 1.45f, -30f);
+                    standAt = new Vector3(x, WorldBuilder.HeightAt(x, -28.9f) + 0.12f, -28.9f);
+                }
+                wi++;
+                Stand(standAt, aimPoint);
+                b.CancelPlacement(true);
+                b.BeginPlacement(def);
+                CallPrivate(b, "UpdateGhostPose");
+                float expectY = wallBaseY + def.MountY;
+                float expectYaw = east ? 90f : 0f;
+                Vector3 gpos = b.GhostPosition; float gyaw = b.GhostYaw;
+                if (!b.GhostHasSurface || !b.GhostValid) { wfails.Add(def.Id + ": wall ghost " + (b.GhostHasSurface ? b.GhostReason : "no wall hit") + " pos=" + gpos.ToString("0.00") + " yaw=" + gyaw.ToString("0")); b.CancelPlacement(true); continue; }
+                if (Mathf.Abs(gpos.y - expectY) > 0.03f) { wfails.Add(def.Id + ": ghost at y " + gpos.y.ToString("0.00") + " expected " + expectY.ToString("0.00")); b.CancelPlacement(true); continue; }
+                if (Mathf.Abs(Mathf.DeltaAngle(gyaw, expectYaw)) > 0.6f) { wfails.Add(def.Id + ": ghost yaw " + gyaw.ToString("0.0") + " expected " + expectYaw); b.CancelPlacement(true); continue; }
+                int n0 = gm.PlacedObjects.Count;
+                CallPrivate(b, "TryPlaceGhost");
+                var obj = gm.PlacedObjects.Count > n0 ? gm.PlacedObjects[gm.PlacedObjects.Count - 1] : null;
+                if (obj == null || obj.Def.Id != def.Id) { wfails.Add(def.Id + ": wall click placed nothing"); b.CancelPlacement(true); continue; }
+                bool any = false; Bounds bb = new Bounds(obj.transform.position, Vector3.zero);
+                foreach (var r in obj.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (r == null || !r.enabled || !r.gameObject.activeInHierarchy || !r.gameObject.activeSelf) continue;
+                    if (!any) { bb = r.bounds; any = true; } else bb.Encapsulate(r.bounds);
+                }
+                float top = any ? bb.max.y - obj.transform.position.y : -99f;
+                float bottom = any ? bb.min.y - obj.transform.position.y : 99f;
+                if (!any || top < 0.04f) wfails.Add(def.Id + ": no visible wall model");
+                else if (bottom < -0.06f) wfails.Add(def.Id + ": model hangs below its mount point: bottom=" + bottom.ToString("0.000"));
+                else if (top > def.Height + 0.25f) wfails.Add(def.Id + ": model is too tall: top=" + top.ToString("0.000") + " height=" + def.Height);
+                else wok++;
+                b.CancelPlacement(true);
+            }
+            Log("WALLS tried=" + wtried + " hung=" + wok + " failures=" + wfails.Count + (wfails.Count > 0 ? " -> " + string.Join(" | ", wfails) : ""));
+            Check(wtried >= 6 && wok == wtried, "every wall item hangs on a wall with the real ghost code (" + wok + "/" + wtried + ")" + (wfails.Count > 0 ? ": " + string.Join("; ", wfails) : ""));
         }
 
         /// <summary>Checks a player-sized capsule (r 0.28, standing at floor height) in the rear doorway of a camper or RV.</summary>

@@ -524,6 +524,7 @@ namespace Vanlife
                 case DeviceType.Laptop: return Powered ? "[E] Screen off" : "[E] Screen on";
                 case DeviceType.DeskLamp:
                 case DeviceType.Lantern: return Powered ? "[E] Turn light off" : "[E] Turn light on";
+                case DeviceType.WallTv: return Powered ? "[E] Turn TV off" : "[E] Turn TV on";
                 default: return "";
             }
         }
@@ -572,6 +573,10 @@ namespace Vanlife
                 case DeviceType.Lantern:
                     ApplyPower(!Powered);
                     gm.Notify(Powered ? "Light on." : "Light off.");
+                    break;
+                case DeviceType.WallTv:
+                    ApplyPower(!Powered);
+                    gm.Notify(Powered ? "TV on." : "TV off.");
                     break;
             }
         }

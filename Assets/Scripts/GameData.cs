@@ -12,7 +12,7 @@ namespace Vanlife
 
     public enum PlaceCategory
     {
-        Structure, Survival, Furniture, Workstation, Camper, Vehicles
+        Structure, Survival, Furniture, Workstation, Camper, Vehicles, Wall
     }
 
     public enum BuildPieceType
@@ -25,7 +25,7 @@ namespace Vanlife
     public enum DeviceType
     {
         None, Bed, Campfire, Storage, Stove, WaterSource, PcTower, Monitor, Laptop,
-        DeskLamp, Lantern, Sideboard, Bookshelf, Cabinet
+        DeskLamp, Lantern, Sideboard, Bookshelf, Cabinet, WallTv
     }
 
     public enum WeatherKind { Clear, Cloudy, Rain, Fog, Storm }
@@ -74,6 +74,8 @@ namespace Vanlife
         public Vector2 Footprint;
         public float Height;
         public Cost[] Costs;
+        public bool WallMount;      // hangs on a vertical wall instead of standing on a floor
+        public float MountY;        // height of the bottom edge above the floor when hanging on a wall
 
         public bool IsVehicle => PieceType == BuildPieceType.VehicleCamper || PieceType == BuildPieceType.VehicleRV;
         public bool IsStructural => PieceType != BuildPieceType.None && !IsVehicle;
@@ -151,7 +153,7 @@ namespace Vanlife
         public static readonly List<PlaceableDef> All = new List<PlaceableDef>();
         static readonly Dictionary<string, PlaceableDef> byId = new Dictionary<string, PlaceableDef>();
 
-        public static readonly string[] CategoryNames = { "Structure", "Survival", "Furniture", "Workstation", "Camper Fit", "Vehicles" };
+        public static readonly string[] CategoryNames = { "Structure", "Survival", "Furniture", "Workstation", "Camper Fit", "Vehicles", "Wall Items" };
 
         static PlaceableCatalog()
         {
@@ -206,6 +208,8 @@ namespace Vanlife
                 new Vector2(0.55f, 0.58f), 0.95f, "dining_chair_02", 0.95f, DeviceType.None, C(ItemId.Wood, 3), C(ItemId.Cloth, 1));
             Add("plant", "Potted Plant", "A leafy indoor plant in a ceramic pot.", PlaceCategory.Furniture, BuildPieceType.None,
                 new Vector2(0.55f, 0.55f), 1.25f, null, 0f, DeviceType.None, C(ItemId.Fiber, 3), C(ItemId.Stone, 1));
+            Add("armchair", "Armchair", "A soft modern armchair. A free Poly Haven model.", PlaceCategory.Furniture, BuildPieceType.None,
+                new Vector2(0.86f, 0.86f), 0.84f, "modern_arm_chair_01", 0.9f, DeviceType.None, C(ItemId.Wood, 3), C(ItemId.Cloth, 4), C(ItemId.Scrap, 1));
 
             // --- Modern computer workstation ---
             Add("pc_desk", "Computer Desk", "A metal office desk. Put the PC and monitors on top.", PlaceCategory.Workstation, BuildPieceType.None,
@@ -246,6 +250,32 @@ namespace Vanlife
                 new Vector2(0.36f, 0.34f), 0.58f, null, 0f, DeviceType.WaterSource, C(ItemId.Scrap, 3), C(ItemId.Electronics, 1), C(ItemId.Cloth, 1));
             Add("lantern", "LED Lantern", "A rechargeable camp lantern. Press E to switch it on or off.", PlaceCategory.Camper, BuildPieceType.None,
                 new Vector2(0.22f, 0.22f), 0.34f, null, 0f, DeviceType.Lantern, C(ItemId.Scrap, 1), C(ItemId.Electronics, 1));
+            Add("camper_dinette", "Camper Dinette", "A small booth: two facing bench seats with a table between them.", PlaceCategory.Camper, BuildPieceType.None,
+                new Vector2(0.86f, 1.0f), 0.82f, null, 0f, DeviceType.None, C(ItemId.Wood, 4), C(ItemId.Cloth, 3));
+            Add("camper_sofa", "Camper Bench Sofa", "A narrow bench sofa with a storage drawer under the seat. Press E to open the drawer.", PlaceCategory.Camper, BuildPieceType.None,
+                new Vector2(1.28f, 0.62f), 0.82f, null, 0f, DeviceType.Sideboard, C(ItemId.Wood, 3), C(ItemId.Cloth, 4), C(ItemId.Scrap, 1));
+            Add("camper_fridge", "12V Camper Fridge", "A compact compressor fridge that runs on 12 volts.", PlaceCategory.Camper, BuildPieceType.None,
+                new Vector2(0.48f, 0.52f), 0.86f, null, 0f, DeviceType.None, C(ItemId.Scrap, 4), C(ItemId.Electronics, 2));
+            Add("camper_table", "Camper Table", "A small single-leg table for meals or a laptop.", PlaceCategory.Camper, BuildPieceType.None,
+                new Vector2(0.45f, 0.75f), 0.73f, null, 0f, DeviceType.None, C(ItemId.Wood, 2), C(ItemId.Scrap, 1));
+            Add("camper_toilet", "Camper Compost Toilet", "A compact waterless toilet with a wooden lid and a vent pipe.", PlaceCategory.Camper, BuildPieceType.None,
+                new Vector2(0.42f, 0.48f), 0.46f, null, 0f, DeviceType.None, C(ItemId.Wood, 2), C(ItemId.Scrap, 1), C(ItemId.Cloth, 1));
+
+            // --- Wall-mounted items: cabinets, shelves, lights and camper wall gear ---
+            AddWall("wall_cabinet", "Wall Cabinet", "A two-door cupboard that hangs on a wall. Press E to open storage. Fits a van or RV wall.",
+                new Vector2(0.7f, 0.3f), 0.5f, 1.3f, DeviceType.Cabinet, C(ItemId.Wood, 3), C(ItemId.Scrap, 1));
+            AddWall("wall_shelf", "Wall Shelf", "A timber shelf on two brackets with books, a jar and a mug.",
+                new Vector2(0.85f, 0.24f), 0.4f, 1.3f, DeviceType.None, C(ItemId.Wood, 2));
+            AddWall("wall_light", "LED Wall Light", "A slim warm LED light bar. Press E to switch it on or off.",
+                new Vector2(0.7f, 0.1f), 0.09f, 1.24f, DeviceType.DeskLamp, C(ItemId.Scrap, 1), C(ItemId.Electronics, 1));
+            AddWall("wall_tv", "Wall TV", "A thin flat-screen TV for a camper or a house. Press E to switch it on or off.",
+                new Vector2(0.66f, 0.07f), 0.4f, 1.22f, DeviceType.WallTv, C(ItemId.Scrap, 3), C(ItemId.Electronics, 3));
+            AddWall("wall_tool_rack", "Wall Tool Rack", "A wall board with pegs, a free Poly Haven wooden axe and a tool pouch.",
+                new Vector2(0.7f, 0.12f), 0.6f, 1.18f, DeviceType.None, C(ItemId.Wood, 2), C(ItemId.Scrap, 1));
+            AddWall("wall_curtain", "Camper Curtain", "A fabric curtain on a rod, to cover a camper window.",
+                new Vector2(0.9f, 0.1f), 0.72f, 1.08f, DeviceType.None, C(ItemId.Cloth, 2), C(ItemId.Fiber, 1));
+            AddWall("wall_hooks", "Coat & Bag Rack", "A wall board with pegs, a hanging jacket and a shoulder bag.",
+                new Vector2(0.6f, 0.14f), 0.5f, 1.3f, DeviceType.None, C(ItemId.Wood, 2), C(ItemId.Cloth, 1));
 
             // --- Vehicles ---
             Add("camper_van", "Camper Van", "A driveable-size camper shell with a walk-in living space. Enter from the rear, then place compact furniture inside.",
@@ -257,6 +287,13 @@ namespace Vanlife
         }
 
         static Cost C(ItemId id, int amount) => new Cost(id, amount);
+
+        /// <summary>Adds an item that hangs on a wall. mountY is the height of its bottom edge above the floor.</summary>
+        static void AddWall(string id, string name, string desc, Vector2 footprint, float height, float mountY, DeviceType device, params Cost[] costs)
+        {
+            Add(id, name, desc, PlaceCategory.Wall, BuildPieceType.None, footprint, height, null, 0f, device, costs);
+            var d = byId[id]; d.WallMount = true; d.MountY = mountY;
+        }
 
         static void Add(string id, string name, string desc, PlaceCategory cat, BuildPieceType piece, Vector2 footprint, float height,
             string modelKey, float fitMax, DeviceType device, params Cost[] costs)

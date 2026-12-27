@@ -362,6 +362,19 @@ namespace Vanlife
                 case "camper_cabinet": BuildCamperCabinet(t); break;
                 case "water_system": BuildWaterSystem(t); break;
                 case "lantern": BuildLantern(t); break;
+                case "camper_dinette": BuildCamperDinette(t); break;
+                case "camper_sofa": BuildCamperSofa(t); break;
+                case "camper_fridge": BuildCamperFridge(t); break;
+                case "camper_table": BuildCamperTable(t); break;
+                case "camper_toilet": BuildCamperToilet(t); break;
+                case "armchair": PH(t, "modern_arm_chair_01", 0.9f); break;
+                case "wall_cabinet": BuildWallCabinet(t); break;
+                case "wall_shelf": BuildWallShelf(t); break;
+                case "wall_light": BuildWallLight(t); break;
+                case "wall_tv": BuildWallTv(t); break;
+                case "wall_tool_rack": BuildWallToolRack(t); break;
+                case "wall_curtain": BuildWallCurtain(t); break;
+                case "wall_hooks": BuildWallHooks(t); break;
                 default: Round(t, "Fallback", new Vector3(0, def.Height * 0.5f, 0), new Vector3(def.Footprint.x, def.Height, def.Footprint.y), 0.05f, AssetLibrary.WoodFurniture); break;
             }
         }
@@ -659,6 +672,204 @@ namespace Vanlife
             }
             var light = AddPointLight(t, "LanternLight", new Vector3(0, 0.16f, 0), new Color(1f, 0.76f, 0.46f), 8.5f, 3.4f);
             AddGlow(core.GetComponent<Renderer>(), AssetLibrary.LampOn, AssetLibrary.LampOff, light);
+        }
+
+        // -----------------------------------------------------------------------------------------
+        // More camper-fit furniture: dinette, bench sofa, 12 V fridge, table, compost toilet
+        // -----------------------------------------------------------------------------------------
+        static void BuildCamperDinette(Transform t)
+        {
+            // Two facing benches along z with a pedestal table between them.
+            for (int s = -1; s <= 1; s += 2)
+            {
+                float bz = s * 0.33f;
+                Round(t, "Bench", new Vector3(0, 0.19f, bz), new Vector3(0.82f, 0.34f, 0.32f), 0.03f, AssetLibrary.WoodFurniture);
+                Box(t, "Kick", new Vector3(0, 0.03f, bz), new Vector3(0.76f, 0.06f, 0.26f), AssetLibrary.MetalDark);
+                Round(t, "Seat", new Vector3(0, 0.41f, bz - s * 0.015f), new Vector3(0.78f, 0.1f, 0.29f), 0.045f, AssetLibrary.FabricLight);
+                Round(t, "Back", new Vector3(0, 0.63f, s * 0.47f), new Vector3(0.82f, 0.4f, 0.07f), 0.03f, AssetLibrary.WoodFurniture, new Vector3(s * -6f, 0, 0));
+                Round(t, "BackPad", new Vector3(0, 0.6f, s * 0.43f), new Vector3(0.72f, 0.28f, 0.05f), 0.025f, AssetLibrary.BedBlanket, new Vector3(s * -6f, 0, 0));
+            }
+            Round(t, "TableTop", new Vector3(0, 0.72f, 0), new Vector3(0.62f, 0.035f, 0.34f), 0.015f, AssetLibrary.WoodTrim);
+            Box(t, "TableLeg", new Vector3(0, 0.36f, 0), new Vector3(0.07f, 0.72f, 0.07f), AssetLibrary.MetalDark);
+            Round(t, "TableFoot", new Vector3(0, 0.015f, 0), new Vector3(0.4f, 0.03f, 0.22f), 0.012f, AssetLibrary.MetalDark);
+            Round(t, "Cup", new Vector3(0.12f, 0.765f, 0.02f), new Vector3(0.08f, 0.06f, 0.08f), 0.025f, AssetLibrary.Cream, default, false);
+        }
+
+        static void BuildCamperSofa(Transform t)
+        {
+            // Narrow bench sofa: back at the wall side (-z), storage drawer under the seat (front +z).
+            Round(t, "Base", new Vector3(0, 0.21f, 0.01f), new Vector3(1.2f, 0.34f, 0.56f), 0.03f, AssetLibrary.WoodFurniture);
+            Box(t, "Kick", new Vector3(0, 0.035f, 0.02f), new Vector3(1.12f, 0.07f, 0.46f), AssetLibrary.MetalDark);
+            Round(t, "DrawerFront", new Vector3(0, 0.2f, 0.295f), new Vector3(1.08f, 0.2f, 0.022f), 0.012f, AssetLibrary.Cream);
+            Box(t, "DrawerPull", new Vector3(0, 0.26f, 0.312f), new Vector3(0.26f, 0.022f, 0.02f), AssetLibrary.Chrome);
+            Round(t, "Seat", new Vector3(0, 0.445f, 0.04f), new Vector3(1.17f, 0.14f, 0.5f), 0.055f, AssetLibrary.BedBlanket);
+            Round(t, "Back", new Vector3(0, 0.57f, -0.265f), new Vector3(1.2f, 0.5f, 0.08f), 0.03f, AssetLibrary.WoodFurniture);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Round(t, "BackPad", new Vector3(s * 0.3f, 0.66f, -0.2f), new Vector3(0.55f, 0.34f, 0.13f), 0.05f, AssetLibrary.FabricLight, new Vector3(-8f, 0, 0));
+                Round(t, "Arm", new Vector3(s * 0.6f, 0.56f, 0f), new Vector3(0.075f, 0.36f, 0.56f), 0.035f, AssetLibrary.WoodFurniture);
+                Round(t, "ThrowPillow", new Vector3(s * 0.42f, 0.57f, 0.02f), new Vector3(0.22f, 0.2f, 0.1f), 0.045f, s < 0 ? AssetLibrary.AccentTeal : AssetLibrary.AccentRed, new Vector3(-18f, s * 14f, s * -6f));
+            }
+        }
+
+        static void BuildCamperFridge(Transform t)
+        {
+            // Compact 12 V compressor fridge: door toward +z, vent grille at the bottom, small status LED.
+            Round(t, "Body", new Vector3(0, 0.43f, 0f), new Vector3(0.46f, 0.84f, 0.49f), 0.035f, AssetLibrary.MetalLight);
+            Round(t, "Door", new Vector3(0, 0.53f, 0.25f), new Vector3(0.44f, 0.6f, 0.035f), 0.02f, AssetLibrary.Cream);
+            Box(t, "Gasket", new Vector3(0, 0.53f, 0.228f), new Vector3(0.4f, 0.56f, 0.012f), AssetLibrary.MetalDark);
+            Round(t, "Handle", new Vector3(0.165f, 0.55f, 0.276f), new Vector3(0.03f, 0.34f, 0.035f), 0.012f, AssetLibrary.Chrome);
+            Round(t, "VentBox", new Vector3(0, 0.115f, 0.245f), new Vector3(0.42f, 0.16f, 0.03f), 0.012f, AssetLibrary.BlackPlastic);
+            for (int i = 0; i < 4; i++) Box(t, "VentSlat", new Vector3(0, 0.06f + i * 0.037f, 0.262f), new Vector3(0.37f, 0.012f, 0.012f), AssetLibrary.MetalDark);
+            Box(t, "Led", new Vector3(-0.16f, 0.83f, 0.248f), new Vector3(0.03f, 0.014f, 0.008f), AssetLibrary.AccentTeal, default, false, -1, false);
+            Box(t, "Feet", new Vector3(0, 0.01f, 0f), new Vector3(0.4f, 0.02f, 0.42f), AssetLibrary.Rubber);
+        }
+
+        static void BuildCamperTable(Transform t)
+        {
+            Round(t, "Top", new Vector3(0, 0.712f, 0), new Vector3(0.44f, 0.035f, 0.74f), 0.016f, AssetLibrary.WoodFurniture);
+            Round(t, "EdgeTrim", new Vector3(0, 0.693f, 0), new Vector3(0.4f, 0.022f, 0.7f), 0.01f, AssetLibrary.WoodTrim);
+            Box(t, "Pedestal", new Vector3(0, 0.36f, 0), new Vector3(0.062f, 0.68f, 0.062f), AssetLibrary.MetalDark);
+            Round(t, "Foot", new Vector3(0, 0.015f, 0), new Vector3(0.34f, 0.03f, 0.52f), 0.012f, AssetLibrary.MetalDark);
+            Box(t, "Bracket", new Vector3(0, 0.665f, 0), new Vector3(0.3f, 0.03f, 0.05f), AssetLibrary.MetalDark);
+        }
+
+        static void BuildCamperToilet(Transform t)
+        {
+            Round(t, "Base", new Vector3(0, 0.18f, 0), new Vector3(0.38f, 0.36f, 0.44f), 0.035f, AssetLibrary.WhitePlastic);
+            Round(t, "Seat", new Vector3(0, 0.375f, 0.01f), new Vector3(0.36f, 0.035f, 0.4f), 0.016f, AssetLibrary.Cream);
+            Round(t, "Lid", new Vector3(0, 0.41f, -0.01f), new Vector3(0.37f, 0.035f, 0.42f), 0.016f, AssetLibrary.WoodTrim);
+            Box(t, "Hinge", new Vector3(0, 0.4f, -0.225f), new Vector3(0.26f, 0.035f, 0.03f), AssetLibrary.MetalDark);
+            Prim(t, PrimitiveType.Cylinder, "VentPipe", new Vector3(-0.19f, 0.24f, -0.19f), new Vector3(0.05f, 0.24f, 0.05f), AssetLibrary.MetalLight);
+            Prim(t, PrimitiveType.Cylinder, "VentCap", new Vector3(-0.19f, 0.48f, -0.19f), new Vector3(0.07f, 0.02f, 0.07f), AssetLibrary.MetalDark);
+            Box(t, "FootSwitch", new Vector3(0.17f, 0.06f, 0.2f), new Vector3(0.07f, 0.02f, 0.06f), AssetLibrary.MetalDark);
+        }
+
+        // -----------------------------------------------------------------------------------------
+        // Wall-mounted items. Local +z points out of the wall; the back sits at z = -Footprint.y / 2.
+        // -----------------------------------------------------------------------------------------
+        static void BuildWallCabinet(Transform t)
+        {
+            // Cream two-door wall cupboard, 0.70 wide, 0.30 deep, 0.50 high.
+            Round(t, "Body", new Vector3(0, 0.25f, 0f), new Vector3(0.68f, 0.48f, 0.28f), 0.02f, AssetLibrary.InteriorWood);
+            Round(t, "Top", new Vector3(0, 0.505f, 0.005f), new Vector3(0.72f, 0.035f, 0.31f), 0.012f, AssetLibrary.WoodTrim);
+            Round(t, "Bottom", new Vector3(0, 0.012f, 0f), new Vector3(0.7f, 0.025f, 0.29f), 0.01f, AssetLibrary.WoodTrim);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Round(t, "Door", new Vector3(s * 0.165f, 0.255f, 0.146f), new Vector3(0.325f, 0.43f, 0.024f), 0.012f, AssetLibrary.Cream);
+                Box(t, "Handle", new Vector3(s * 0.035f, 0.25f, 0.164f), new Vector3(0.016f, 0.14f, 0.02f), AssetLibrary.Chrome);
+            }
+            Box(t, "HingeGap", new Vector3(0, 0.255f, 0.145f), new Vector3(0.006f, 0.44f, 0.015f), AssetLibrary.MetalDark);
+            Box(t, "Led", new Vector3(0.29f, 0.51f, 0.15f), new Vector3(0.03f, 0.012f, 0.01f), AssetLibrary.AccentTeal, default, false, -1, false);
+        }
+
+        static void BuildWallShelf(Transform t)
+        {
+            // Timber shelf with two steel brackets and a few things standing on it.
+            Round(t, "Board", new Vector3(0, 0.16f, 0f), new Vector3(0.84f, 0.035f, 0.23f), 0.012f, AssetLibrary.WoodFurniture);
+            Box(t, "BackLip", new Vector3(0, 0.2f, -0.105f), new Vector3(0.84f, 0.045f, 0.02f), AssetLibrary.WoodTrim);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Box(t, "BracketPost", new Vector3(s * 0.33f, 0.09f, -0.085f), new Vector3(0.028f, 0.18f, 0.028f), AssetLibrary.MetalDark);
+                Box(t, "BracketArm", new Vector3(s * 0.33f, 0.128f, -0.006f), new Vector3(0.028f, 0.028f, 0.19f), AssetLibrary.MetalDark);
+            }
+            // Books, a jar and a mug.
+            float[] bh = { 0.2f, 0.17f, 0.19f };
+            Material[] bc = { AssetLibrary.AccentTeal, AssetLibrary.AccentRed, AssetLibrary.FabricDark };
+            for (int i = 0; i < 3; i++)
+                Round(t, "Book", new Vector3(-0.26f + i * 0.045f, 0.178f + bh[i] * 0.5f, 0.0f), new Vector3(0.036f, bh[i], 0.15f), 0.008f, bc[i], new Vector3(0f, 0f, i == 1 ? -5f : 0f));
+            Prim(t, PrimitiveType.Cylinder, "Jar", new Vector3(0.05f, 0.235f, 0f), new Vector3(0.09f, 0.06f, 0.09f), AssetLibrary.Cream);
+            Prim(t, PrimitiveType.Cylinder, "JarLid", new Vector3(0.05f, 0.3f, 0f), new Vector3(0.085f, 0.012f, 0.085f), AssetLibrary.WoodTrim);
+            Prim(t, PrimitiveType.Cylinder, "Mug", new Vector3(0.24f, 0.218f, 0.01f), new Vector3(0.082f, 0.042f, 0.082f), AssetLibrary.AccentRed);
+            Box(t, "MugHandle", new Vector3(0.285f, 0.22f, 0.01f), new Vector3(0.022f, 0.05f, 0.018f), AssetLibrary.AccentRed);
+        }
+
+        static void BuildWallLight(Transform t)
+        {
+            // Slim light bar: aluminium housing with a glowing strip underneath, warm light, rocker switch.
+            Round(t, "Housing", new Vector3(0, 0.055f, 0f), new Vector3(0.68f, 0.055f, 0.085f), 0.02f, AssetLibrary.MetalLight);
+            Box(t, "EndL", new Vector3(-0.345f, 0.055f, 0f), new Vector3(0.02f, 0.06f, 0.09f), AssetLibrary.MetalDark);
+            Box(t, "EndR", new Vector3(0.345f, 0.055f, 0f), new Vector3(0.02f, 0.06f, 0.09f), AssetLibrary.MetalDark);
+            var strip = Box(t, "Strip", new Vector3(0, 0.022f, 0.012f), new Vector3(0.62f, 0.014f, 0.045f), AssetLibrary.LampOff, default, false, -1, false);
+            Box(t, "Switch", new Vector3(0.29f, 0.055f, 0.045f), new Vector3(0.03f, 0.03f, 0.012f), AssetLibrary.AccentRed, default, false, -1, false);
+            var light = AddPointLight(t, "WallLight", new Vector3(0f, -0.04f, 0.14f), new Color(1f, 0.82f, 0.6f), 6f, 2.4f);
+            AddGlow(strip.GetComponent<Renderer>(), AssetLibrary.LampOn, AssetLibrary.LampOff, light);
+        }
+
+        static void BuildWallTv(Transform t)
+        {
+            // Thin flat-screen TV on a wall plate: black bezel, off screen that lights up, small status LED.
+            Box(t, "WallPlate", new Vector3(0, 0.2f, -0.022f), new Vector3(0.3f, 0.3f, 0.022f), AssetLibrary.MetalDark);
+            Round(t, "Bezel", new Vector3(0, 0.2f, 0.006f), new Vector3(0.64f, 0.37f, 0.042f), 0.014f, AssetLibrary.BlackPlastic);
+            var screen = Box(t, "Screen", new Vector3(0, 0.2f, 0.03f), new Vector3(0.6f, 0.33f, 0.006f), AssetLibrary.ScreenOff, default, false, -1, false);
+            Box(t, "Bar", new Vector3(0, 0.03f, 0.026f), new Vector3(0.46f, 0.022f, 0.02f), AssetLibrary.MetalDark);
+            Box(t, "Led", new Vector3(0.27f, 0.03f, 0.028f), new Vector3(0.014f, 0.008f, 0.006f), AssetLibrary.RgbDim, default, false, -1, false);
+            var light = AddPointLight(t, "TvLight", new Vector3(0f, 0.2f, 0.3f), new Color(0.4f, 0.66f, 1f), 3.6f, 0.9f);
+            AddGlow(screen.GetComponent<Renderer>(), AssetLibrary.ScreenOn[1], AssetLibrary.ScreenOff, light);
+        }
+
+        static void BuildWallToolRack(Transform t)
+        {
+            // Wall board with pegs, a free Poly Haven wooden axe hanging on it and a canvas tool pouch.
+            Round(t, "Board", new Vector3(0, 0.44f, -0.042f), new Vector3(0.68f, 0.15f, 0.034f), 0.012f, AssetLibrary.WoodFurniture);
+            for (int i = 0; i < 4; i++)
+            {
+                float x = -0.25f + i * 0.165f;
+                Prim(t, PrimitiveType.Cylinder, "Peg", new Vector3(x, 0.55f, -0.01f), new Vector3(0.026f, 0.035f, 0.026f), AssetLibrary.Chrome, new Vector3(90f, 0, 0));
+                Prim(t, PrimitiveType.Cylinder, "PegTip", new Vector3(x, 0.555f, 0.03f), new Vector3(0.036f, 0.012f, 0.036f), AssetLibrary.MetalDark, new Vector3(90f, 0, 0));
+            }
+            var axeHolder = new GameObject("AxeHolder"); axeHolder.transform.SetParent(t, false);
+            axeHolder.transform.localPosition = new Vector3(-0.17f, 0.15f, 0.03f); axeHolder.transform.localRotation = Quaternion.Euler(0f, 0f, 9f);
+            PH(axeHolder.transform, "wooden_axe", 0.4f);
+            Round(t, "Strap", new Vector3(-0.17f, 0.545f, 0.015f), new Vector3(0.06f, 0.09f, 0.03f), 0.012f, AssetLibrary.Leather);
+            Round(t, "Pouch", new Vector3(0.21f, 0.3f, 0.0f), new Vector3(0.2f, 0.24f, 0.085f), 0.03f, AssetLibrary.FabricLight);
+            Round(t, "PouchFlap", new Vector3(0.21f, 0.395f, 0.01f), new Vector3(0.21f, 0.07f, 0.095f), 0.02f, AssetLibrary.Leather);
+            Box(t, "PouchBuckle", new Vector3(0.21f, 0.37f, 0.06f), new Vector3(0.035f, 0.04f, 0.012f), AssetLibrary.MetalLight);
+            Round(t, "Rag", new Vector3(-0.02f, 0.42f, 0.0f), new Vector3(0.12f, 0.3f, 0.05f), 0.025f, AssetLibrary.AccentRed, new Vector3(0, 0, 4f));
+        }
+
+        static void BuildWallCurtain(Transform t)
+        {
+            // Rod with end caps, rings and five fabric pleats in two colours, for a camper window.
+            Prim(t, PrimitiveType.Cylinder, "Rod", new Vector3(0, 0.69f, -0.01f), new Vector3(0.024f, 0.46f, 0.024f), AssetLibrary.Chrome, new Vector3(0, 0, 90f));
+            for (int s = -1; s <= 1; s += 2) Prim(t, PrimitiveType.Sphere, "RodEnd", new Vector3(s * 0.455f, 0.69f, -0.01f), Vector3.one * 0.05f, AssetLibrary.MetalDark);
+            Box(t, "BracketL", new Vector3(-0.36f, 0.68f, -0.045f), new Vector3(0.03f, 0.05f, 0.06f), AssetLibrary.MetalDark);
+            Box(t, "BracketR", new Vector3(0.36f, 0.68f, -0.045f), new Vector3(0.03f, 0.05f, 0.06f), AssetLibrary.MetalDark);
+            for (int i = 0; i < 6; i++)
+            {
+                float x = -0.375f + i * 0.15f;
+                Box(t, "Ring", new Vector3(x, 0.715f, -0.01f), new Vector3(0.022f, 0.03f, 0.022f), AssetLibrary.Chrome);
+            }
+            for (int i = 0; i < 5; i++)
+            {
+                float x = -0.3f + i * 0.15f;
+                Round(t, "Pleat", new Vector3(x, 0.35f, 0.004f + (i % 2) * 0.02f), new Vector3(0.155f, 0.66f, 0.04f), 0.02f, i % 2 == 0 ? AssetLibrary.BedBlanket : AssetLibrary.FabricLight, new Vector3(0f, 0f, (i % 2 == 0 ? 2.5f : -2.5f)), false);
+                Round(t, "Hem", new Vector3(x, 0.06f, 0.004f + (i % 2) * 0.02f), new Vector3(0.155f, 0.09f, 0.046f), 0.02f, AssetLibrary.AccentRed, new Vector3(0f, 0f, (i % 2 == 0 ? 2.5f : -2.5f)), false);
+            }
+            Round(t, "Header", new Vector3(0, 0.672f, 0.006f), new Vector3(0.78f, 0.05f, 0.036f), 0.015f, AssetLibrary.BedBlanket, default, false);
+        }
+
+        static void BuildWallHooks(Transform t)
+        {
+            // Rail with round pegs, a hanging jacket and a shoulder bag.
+            Round(t, "Board", new Vector3(0, 0.44f, -0.052f), new Vector3(0.58f, 0.1f, 0.03f), 0.012f, AssetLibrary.WoodTrim);
+            for (int i = 0; i < 5; i++)
+            {
+                float x = -0.22f + i * 0.11f;
+                Prim(t, PrimitiveType.Cylinder, "Peg", new Vector3(x, 0.43f, -0.02f), new Vector3(0.028f, 0.03f, 0.028f), AssetLibrary.Chrome, new Vector3(90f, 0, 0));
+                Prim(t, PrimitiveType.Sphere, "PegKnob", new Vector3(x, 0.43f, 0.015f), Vector3.one * 0.042f, AssetLibrary.WoodDark);
+            }
+            // Jacket on the second peg from the left.
+            Round(t, "Jacket", new Vector3(-0.12f, 0.24f, -0.005f), new Vector3(0.32f, 0.34f, 0.11f), 0.045f, AssetLibrary.FabricDark, new Vector3(0f, 0f, 1.5f));
+            Round(t, "JacketYoke", new Vector3(-0.12f, 0.415f, 0.0f), new Vector3(0.26f, 0.07f, 0.115f), 0.03f, AssetLibrary.FabricDark);
+            for (int s = -1; s <= 1; s += 2)
+                Round(t, "Sleeve", new Vector3(-0.12f + s * 0.19f, 0.27f, -0.005f), new Vector3(0.085f, 0.3f, 0.095f), 0.035f, AssetLibrary.FabricDark, new Vector3(0f, 0f, s * -4f));
+            Box(t, "Zip", new Vector3(-0.12f, 0.25f, 0.052f), new Vector3(0.012f, 0.3f, 0.008f), AssetLibrary.MetalDark);
+            // Shoulder bag on the fourth peg.
+            Box(t, "BagStrap", new Vector3(0.11f, 0.31f, 0.0f), new Vector3(0.018f, 0.28f, 0.02f), AssetLibrary.Leather);
+            Round(t, "Bag", new Vector3(0.11f, 0.15f, 0.0f), new Vector3(0.2f, 0.18f, 0.09f), 0.03f, AssetLibrary.AccentTeal);
+            Round(t, "BagFlap", new Vector3(0.11f, 0.2f, 0.02f), new Vector3(0.21f, 0.09f, 0.075f), 0.025f, AssetLibrary.Leather);
+            Box(t, "BagClasp", new Vector3(0.11f, 0.18f, 0.06f), new Vector3(0.035f, 0.03f, 0.012f), AssetLibrary.MetalLight);
         }
 
         // -----------------------------------------------------------------------------------------

@@ -614,7 +614,8 @@ namespace Vanlife
                 if (GUI.Button(tr, PlaceableCatalog.CategoryNames[i], cat == catalogCategory ? tabActive : tab)) catalogCategory = cat;
             }
 
-            float listY = ty + 2 * (th + 5f) + 12f;
+            int catRows = (PlaceableCatalog.CategoryNames.Length + 2) / 3;
+            float listY = ty + catRows * (th + 5f) + 8f;
             var items = PlaceableCatalog.InCategory(catalogCategory);
             // Two columns when a category has many items, so every row keeps a readable size.
             int cols = items.Count > 8 ? 2 : 1;

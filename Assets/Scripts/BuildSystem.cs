@@ -323,6 +323,54 @@ namespace Vanlife
                 return;
             }
 
+            // Wall-mounted items (cabinets, shelves, lights): hang on a wall face, back against the wall.
+            if (def.WallMount)
+            {
+                var whits = SortedHits(ray, 10f, Layers.SurfaceMask | Layers.PlacedBit);
+                foreach (var hit in whits)
+                {
+                    // The face must look back at the player and be vertical.
+                    if (Mathf.Abs(hit.normal.y) > 0.35f || Vector3.Dot(hit.normal, ray.direction) > -0.2f) continue;
+                    var wbp = hit.collider.GetComponentInParent<BuildingPiece>();
+                    var wvh = hit.collider.GetComponentInParent<VehicleHome>();
+                    float baseY;
+                    if (wbp != null) baseY = wbp.BaseY;
+                    else if (wvh != null) baseY = wvh.transform.position.y + wvh.FloorTop;
+                    else continue;                                  // ground and rocks cannot hold a wall item
+                    Vector3 n0 = hit.normal; n0.y = 0f; if (n0.sqrMagnitude < 0.01f) continue; n0.Normalize();
+                    // Face straight out of the wall: walls are already on the world grid, vehicle walls follow the vehicle.
+                    ghostYaw = SnapYawToSurface(wvh != null ? wvh.transform.eulerAngles.y : 0f, Mathf.Atan2(n0.x, n0.z) * Mathf.Rad2Deg);
+                    Vector3 nrm = Quaternion.Euler(0f, ghostYaw, 0f) * Vector3.forward;
+                    Vector3 wp = hit.point;
+                    if (wvh != null)
+                    {
+                        Vector3 local = wvh.transform.InverseTransformPoint(wp);
+                        local.x = Mathf.Round(local.x * 8f) / 8f;
+                        local.z = Mathf.Round(local.z * 8f) / 8f;
+                        wp = wvh.transform.TransformPoint(local);
+                    }
+                    else
+                    {
+                        Vector3 tangent = Vector3.Cross(Vector3.up, nrm);
+                        float s = Vector3.Dot(wp, tangent), sSnap = Mathf.Round(s * 4f) / 4f;
+                        wp += tangent * (sSnap - s);
+                    }
+                    // Stay flush against the wall face after sliding along it, then push out by half the depth.
+                    wp -= n0 * Vector3.Dot(wp - hit.point, n0);
+                    Vector3 wallWorld = wp + nrm * (Mathf.Max(0.08f, def.Footprint.y) * 0.5f + 0.015f);
+                    wallWorld.y = baseY + def.MountY;
+                    ghostPos = wallWorld; ghostRot = Quaternion.Euler(0f, ghostYaw, 0f);
+                    ghostSurfaceVehicle = wvh; GhostHasSurface = true;
+                    if (!IsMoving && !game.Inventory.CanAfford(def.Costs)) { GhostValid = false; GhostReason = "Not enough materials: " + def.CostText(); return; }
+                    if (PlacedFootprintFree(def, ghostPos, ghostRot)) { GhostValid = true; GhostReason = ""; }
+                    else { GhostValid = false; GhostReason = "Space is blocked on that wall. Aim at an empty part of the wall."; }
+                    return;
+                }
+                GhostHasSurface = false; GhostValid = false; ghostSurfaceVehicle = null;
+                GhostReason = "Aim at a wall to hang the " + def.Name + ". It mounts on walls, not on the floor.";
+                return;
+            }
+
             // Furniture, workstation parts and camp devices
             var fhits = SortedHits(ray, 10f, Layers.SurfaceMask | Layers.PlacedBit);
             foreach (var hit in fhits)
