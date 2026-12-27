@@ -524,30 +524,31 @@ namespace Vanlife
 
             if (p.DamageFlash > 0.01f) Fill(new Rect(0, 0, vw, VH), new Color(0.75f, 0.05f, 0.03f, 0.26f * p.DamageFlash));
 
-            // top-left time / weather panel
-            DrawPanel(new Rect(24, 22, 340, 88), panelSoft);
+            // top-left time / weather panel, with the cash on hand
+            DrawPanel(new Rect(24, 22, 340, 112), panelSoft);
             GUI.Label(new Rect(42, 32, 304, 34), $"DAY {game.Day}   ·   {game.FormatTime()}", h2);
             string cond = game.WeatherName();
             string note = game.IsNight ? "Night — cold and dangerous" : game.IsNearFire(p.transform.position) ? "Warmth: campfire" : "Valley daylight";
-            GUI.Label(new Rect(42, 70, 308, 26), $"{cond}   ·   {note}", tiny);
+            GUI.Label(new Rect(42, 70, 308, 24), $"{cond}   ·   {note}", tiny);
+            GUI.Label(new Rect(42, 94, 304, 26), $"CASH   ${game.Inventory.Count(ItemId.Cash)}", MakeStyle(17, Good, TextAnchor.MiddleLeft, false, true));
 
             // vitals
-            DrawPanel(new Rect(24, 120, 340, 204), panelSoft);
-            DrawBar(42, 138, "HEALTH", p.Health, new Color(0.9f, 0.28f, 0.25f));
-            DrawBar(42, 168, "HUNGER", p.Hunger, new Color(0.95f, 0.58f, 0.22f));
-            DrawBar(42, 198, "THIRST", p.Thirst, new Color(0.27f, 0.64f, 0.92f));
-            DrawBar(42, 228, "STAMINA", p.Stamina, new Color(0.42f, 0.8f, 0.42f));
-            DrawBar(42, 258, "ENERGY", p.Energy, new Color(0.93f, 0.8f, 0.3f));
-            DrawBar(42, 288, "WARMTH", p.Warmth, new Color(0.92f, 0.46f, 0.35f));
+            DrawPanel(new Rect(24, 144, 340, 204), panelSoft);
+            DrawBar(42, 162, "HEALTH", p.Health, new Color(0.9f, 0.28f, 0.25f));
+            DrawBar(42, 192, "HUNGER", p.Hunger, new Color(0.95f, 0.58f, 0.22f));
+            DrawBar(42, 222, "THIRST", p.Thirst, new Color(0.27f, 0.64f, 0.92f));
+            DrawBar(42, 252, "STAMINA", p.Stamina, new Color(0.42f, 0.8f, 0.42f));
+            DrawBar(42, 282, "ENERGY", p.Energy, new Color(0.93f, 0.8f, 0.3f));
+            DrawBar(42, 312, "WARMTH", p.Warmth, new Color(0.92f, 0.46f, 0.35f));
 
             // quick controls, bottom-left: three short lines
             DrawPanel(new Rect(24, VH - 124, 596, 100), panelSoft);
             GUI.Label(new Rect(40, VH - 114, 564, 22), "WASD move · Shift sprint · Space jump · E interact · F use · G move · L lock", tiny);
-            GUI.Label(new Rect(40, VH - 92, 564, 22), "Tab tablet · B build · Wheel change slot · X remove · F5/F9 save/load · Esc menu", tiny);
+            GUI.Label(new Rect(40, VH - 92, 564, 22), "Tab tablet · B build · Wheel/1-6 slot · R reload · X remove · F5/F9 save/load · Esc", tiny);
             var bld = game.Build;
             string line3 = bld != null && bld.IsBusy
                 ? "Placing: LMB place · R / Wheel / Arrows rotate · Shift = 15° · X demolish · Esc cancel"
-                : p.Driving != null ? "Driving: W/S drive or reverse · A/D steer · Space brake · E exit · Esc menu" : "Aim at a camper, RV, crate, chest, workbench or villager and press E.";
+                : p.Driving != null ? "Driving: W/S drive · A/D steer · Space brake · H rescue gear · E exit" : "Aim at a camper, RV, crate, chest, workbench or villager and press E.";
             GUI.Label(new Rect(40, VH - 70, 564, 22), line3, tiny);
 
             // crosshair
@@ -657,9 +658,10 @@ namespace Vanlife
                     GUI.Label(new Rect(r.x + 4, r.y + 43, slotW - 8, 20), HotbarName(idef.Name), hotbarName);
                     if (gun)
                     {
-                        // Guns show their loaded ammo count right on the slot, so scrolling through weapons also shows ammo.
-                        string ammo = (wd.Ammo == ItemId.Shells ? "Shells " : "Ammo ") + game.Inventory.Count(wd.Ammo);
-                        GUI.Label(new Rect(r.x + 4, r.y + 63, slotW - 8, 20), ammo, MakeStyle(13, game.Inventory.Count(wd.Ammo) > 0 ? Accent : Bad, TextAnchor.MiddleCenter, false, true));
+                        // Guns show loaded / spare rounds right on the slot: 2/24 means 2 loaded, 24 in the backpack.
+                        int ld = p.LoadedRounds(wd), rs = game.Inventory.Count(wd.Ammo);
+                        Color ac = ld > 0 ? Accent : (rs > 0 ? new Color(1f, 0.8f, 0.42f) : Bad);
+                        GUI.Label(new Rect(r.x + 4, r.y + 63, slotW - 8, 20), ld + "/" + rs, MakeStyle(13, ac, TextAnchor.MiddleCenter, false, true));
                     }
                     else GUI.Label(new Rect(r.x + 6, r.y + 61, slotW - 12, 20), "x" + slot.count, MakeStyle(15, Accent, TextAnchor.MiddleCenter, false, true));
                 }
@@ -670,9 +672,12 @@ namespace Vanlife
             {
                 var idef = ItemCatalog.Get(selected.item);
                 bool placing = game.Build != null && game.Build.IsBusy;
+                bool heldGun = WeaponCatalog.TryGet(selected.item, out WeaponDef held) && held.Gun;
                 string extra = placing ? "  ·  placing..." : idef.Consumable ? "  ·  [F] Use"
-                    : idef.Tool ? (WeaponCatalog.TryGet(selected.item, out WeaponDef held) && held.Gun ? $"  ·  [LMB] Fire  ·  {ItemCatalog.Get(held.Ammo).Name}: {game.Inventory.Count(held.Ammo)}" : "  ·  [LMB] Swing / gather") : "";
-                GUI.Label(new Rect(x0, y0 - 28, total, 24), $"Selected: {idef.Name}{extra}   ·   Wheel / 1-6: slot", MakeStyle(16, Text, TextAnchor.MiddleCenter, false, true));
+                    : heldGun ? $"  ·  Fire [LMB] · Reload [R] · {p.LoadedRounds(held)}/{held.MagSize}+{game.Inventory.Count(held.Ammo)}"
+                    : idef.Tool ? "  ·  [LMB] Swing / gather" : "";
+                // Left aligned from the first slot, so the line never slides under the help panel on the left.
+                GUI.Label(new Rect(x0, y0 - 28, total + 120, 24), $"{idef.Name}{extra}", MakeStyle(15, Text, TextAnchor.MiddleLeft, false, true));
             }
         }
 
@@ -774,7 +779,8 @@ namespace Vanlife
                     string sub = s.count > 1 ? "x" + s.count : "";
                     if (WeaponCatalog.TryGet(s.item, out WeaponDef wid) && wid.Gun)
                     {
-                        string ammo = (wid.Ammo == ItemId.Shells ? "Shells " : "Ammo ") + inv.Count(wid.Ammo);
+                        int ld = game.Player != null ? game.Player.LoadedRounds(wid) : 0;
+                        string ammo = ld + "/" + inv.Count(wid.Ammo) + " rounds";
                         sub = sub.Length > 0 ? sub + "  ·  " + ammo : ammo;
                     }
                     GUI.Label(new Rect(r.x + 24, r.y + 36, sw - 28, 22), sub, MakeStyle(13, Accent, TextAnchor.MiddleLeft, false, true));
@@ -994,22 +1000,25 @@ namespace Vanlife
             float rowX = c.x, rowW = c.width, cy = c.y + 120f;
             if (offers > 0)
             {
-                GUI.Label(new Rect(rowX, cy, rowW, 26), "TRADES", h3);
+                GUI.Label(new Rect(rowX, cy, rowW, 26), "TRADES  ·  CASH  $" + inv.Count(ItemId.Cash), h3);
                 cy += 32f;
+                int cols = offers > 4 ? 2 : 1, perCol = Mathf.CeilToInt(offers / (float)cols);
+                float colW = (rowW - (cols - 1) * 12f) / cols;
                 for (int i = 0; i < offers; i++)
                 {
-                    Rect r = new Rect(rowX, cy, rowW, 70f);
+                    int col = i / perCol, row = i % perCol;
+                    Rect r = new Rect(rowX + col * (colW + 12f), cy + row * 78f, colW, 70f);
                     bool afford = npc.CanAffordOffer(i, inv);
                     DrawPanel(r, boxRound);
-                    GUI.Label(new Rect(r.x + 18, r.y + 8, rowW - 230, 26), npc.OfferText[i], MakeStyle(19, Text, TextAnchor.MiddleLeft, false, true));
-                    GUI.Label(new Rect(r.x + 18, r.y + 36, rowW - 230, 22),
+                    GUI.Label(new Rect(r.x + 18, r.y + 8, colW - 230, 26), npc.OfferText[i], MakeStyle(19, Text, TextAnchor.MiddleLeft, false, true));
+                    GUI.Label(new Rect(r.x + 18, r.y + 36, colW - 230, 22),
                         "You give: " + NpcController.CostText(npc.OfferCosts[i]) + "     You get: " + NpcController.CostText(npc.OfferRewards[i]),
                         MakeStyle(15, afford ? Accent : Bad, TextAnchor.MiddleLeft, false, true));
                     Color old = GUI.backgroundColor; if (!afford) GUI.backgroundColor = new Color(0.72f, 0.55f, 0.55f, 1f);
-                    if (GUI.Button(new Rect(r.x + rowW - 190, r.y + 13, 172, 44), "Trade", appBtnAccent)) { npc.TryOffer(i, inv, out string msg); game.Notify(msg); }
+                    if (GUI.Button(new Rect(r.x + colW - 190, r.y + 13, 172, 44), "Trade", appBtnAccent)) { npc.TryOffer(i, inv, out string msg); game.Notify(msg); }
                     GUI.backgroundColor = old;
-                    cy += 78f;
                 }
+                cy += perCol * 78f + 4f;
             }
 
             if (npc.HasQuest)
@@ -1119,8 +1128,8 @@ namespace Vanlife
             {
                 { "W A S D", "Walk" }, { "Mouse", "Look around" }, { "Left Shift", "Sprint (uses stamina)" }, { "Space", "Jump. At a wall, vehicle or roof edge: climb up" },
                 { "E", "Interact, doors, vehicles, restore a vehicle, talk to villagers" }, { "F", "Use the selected item (eat, drink, bandage)" },
-                { "Mouse wheel", "Change the selected hotbar slot (weapons and tools)" }, { "1 - 6", "Select a hotbar slot directly" },
-                { "Left mouse", "Swing the weapon, fire the gun, or place the ghost while building" },
+                { "Mouse wheel", "Change the hotbar slot (skips empty slots)" }, { "1 - 6", "Select a hotbar slot directly" },
+                { "Left mouse", "Swing the weapon, fire the gun, or place the ghost while building" }, { "R (holding a gun)", "Reload the gun from the rounds in your backpack" },
                 { "G", "Move or rotate the furniture you aim at" }, { "X", "Remove the piece or item you aim at (50% refund)" },
             };
             string[,] right =
@@ -1129,7 +1138,8 @@ namespace Vanlife
                 { "Esc", "Close the tablet, cancel placement, step back, or pause" }, { "L", "Lock or unlock a door you aim at" },
                 { "U", "Open the tablet restore app for the vehicle you aim at" }, { "R / Wheel", "Rotate the ghost while placing (Shift = 15° steps)" },
                 { "Left / Right", "Rotate the ghost while placing" }, { "F5 / F9", "Quick save / quick load" },
-                { "W S / A D", "While driving: drive or reverse / steer" }, { "Space", "While driving: brake" }, { "Right mouse", "Cancel placement" },
+                { "W S / A D", "While driving: drive or reverse / steer" }, { "Space", "While driving: brake" },
+                { "H (driving)", "Rescue gear: winch the vehicle to open ground (3 uses)" }, { "Right mouse", "Cancel placement" },
             };
             float colW = (c.width - 60f) * 0.5f, y0 = c.y + 92f;
             for (int i = 0; i < left.GetLength(0); i++) DrawControlRow(c.x + 2, y0 + i * 46f, colW, left[i, 0], left[i, 1]);

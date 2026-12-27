@@ -416,6 +416,14 @@ namespace Vanlife
                 case "garden_bench": PH(t, "painted_wooden_bench", 1.6f); break;
                 case "oil_lamp": PH(t, "vintage_oil_lamp", 0.42f); break;
                 case "jerrycan": PH(t, "metal_jerrycan", 0.52f); break;
+                case "dining_table": BuildDiningTable(t); break;
+                case "nightstand": BuildNightstand(t); break;
+                case "stool": BuildStool(t); break;
+                case "floor_lamp": BuildFloorLamp(t); break;
+                case "table_lamp": BuildTableLamp(t); break;
+                case "fireplace": BuildFireplace(t); break;
+                case "porch_lantern": BuildPorchLantern(t); break;
+                case "string_lights": BuildStringLights(t); break;
                 case "wall_cabinet": BuildWallCabinet(t); break;
                 case "wall_shelf": BuildWallShelf(t); break;
                 case "wall_light": BuildWallLight(t); break;
@@ -840,6 +848,144 @@ namespace Vanlife
         // -----------------------------------------------------------------------------------------
         // Wall-mounted items. Local +z points out of the wall; the back sits at z = -Footprint.y / 2.
         // -----------------------------------------------------------------------------------------
+        // -----------------------------------------------------------------------------------------
+        // More home furniture and lighting: dining table, nightstand, stool, lamps, fireplace, porch lantern, string lights
+        // -----------------------------------------------------------------------------------------
+        static void BuildDiningTable(Transform t)
+        {
+            Material wood = AssetLibrary.WoodFurniture, trim = AssetLibrary.WoodTrim, dark = AssetLibrary.WoodDark;
+            Round(t, "Top", new Vector3(0f, 0.745f, 0f), new Vector3(1.86f, 0.07f, 0.92f), 0.018f, wood);
+            Round(t, "Runner", new Vector3(0f, 0.783f, 0f), new Vector3(0.5f, 0.008f, 0.9f), 0.004f, AssetLibrary.BedBlanket, default, false);
+            Box(t, "ApronF", new Vector3(0f, 0.665f, 0.36f), new Vector3(1.6f, 0.09f, 0.04f), trim);
+            Box(t, "ApronB", new Vector3(0f, 0.665f, -0.36f), new Vector3(1.6f, 0.09f, 0.04f), trim);
+            for (int sx = -1; sx <= 1; sx += 2) for (int sz = -1; sz <= 1; sz += 2)
+                MeshObject(t, "Leg", MeshFactory.TaperedCylinder(0.036f, 0.05f, 0.71f, 10), new Vector3(sx * 0.82f, 0.355f, sz * 0.36f), Vector3.one, dark);
+            // A bowl and two mugs, so the table looks used.
+            MeshObject(t, "Bowl", MeshFactory.TaperedCylinder(0.15f, 0.08f, 0.09f, 16), new Vector3(0.1f, 0.82f, 0.03f), Vector3.one, AssetLibrary.PotCeramic);
+            Prim(t, PrimitiveType.Cylinder, "MugA", new Vector3(-0.28f, 0.815f, 0.2f), new Vector3(0.085f, 0.042f, 0.085f), AssetLibrary.Cream);
+            Prim(t, PrimitiveType.Cylinder, "MugB", new Vector3(0.36f, 0.815f, -0.22f), new Vector3(0.085f, 0.042f, 0.085f), AssetLibrary.AccentTeal);
+        }
+
+        static void BuildNightstand(Transform t)
+        {
+            Material wood = AssetLibrary.WoodFurniture, dark = AssetLibrary.WoodDark, trim = AssetLibrary.WoodTrim;
+            for (int sx = -1; sx <= 1; sx += 2) for (int sz = -1; sz <= 1; sz += 2)
+                MeshObject(t, "Leg", MeshFactory.TaperedCylinder(0.022f, 0.028f, 0.09f, 8), new Vector3(sx * 0.2f, 0.045f, sz * 0.17f), Vector3.one, dark);
+            Round(t, "Body", new Vector3(0f, 0.33f, 0f), new Vector3(0.5f, 0.48f, 0.44f), 0.03f, wood);
+            Round(t, "Top", new Vector3(0f, 0.585f, 0f), new Vector3(0.54f, 0.05f, 0.48f), 0.018f, dark);
+            Round(t, "Drawer", new Vector3(0f, 0.4f, 0.222f), new Vector3(0.42f, 0.17f, 0.03f), 0.012f, trim);
+            Round(t, "DrawerLow", new Vector3(0f, 0.2f, 0.222f), new Vector3(0.42f, 0.17f, 0.03f), 0.012f, trim);
+            Prim(t, PrimitiveType.Cylinder, "KnobA", new Vector3(0f, 0.4f, 0.25f), new Vector3(0.04f, 0.016f, 0.04f), AssetLibrary.Chrome, new Vector3(90f, 0f, 0f));
+            Prim(t, PrimitiveType.Cylinder, "KnobB", new Vector3(0f, 0.2f, 0.25f), new Vector3(0.04f, 0.016f, 0.04f), AssetLibrary.Chrome, new Vector3(90f, 0f, 0f));
+        }
+
+        static void BuildStool(Transform t)
+        {
+            Prim(t, PrimitiveType.Cylinder, "Seat", new Vector3(0f, 0.45f, 0f), new Vector3(0.4f, 0.024f, 0.4f), AssetLibrary.WoodFurniture);
+            Round(t, "Pad", new Vector3(0f, 0.474f, 0f), new Vector3(0.34f, 0.03f, 0.34f), 0.04f, AssetLibrary.FabricLight);
+            for (int sx = -1; sx <= 1; sx += 2) for (int sz = -1; sz <= 1; sz += 2)
+                MeshObject(t, "Leg", MeshFactory.TaperedCylinder(0.02f, 0.028f, 0.44f, 8), new Vector3(sx * 0.14f, 0.22f, sz * 0.14f), Vector3.one, AssetLibrary.WoodDark, new Vector3(sz * 4f, 0f, -sx * 4f));
+            Box(t, "BraceA", new Vector3(0f, 0.16f, 0.14f), new Vector3(0.27f, 0.025f, 0.025f), AssetLibrary.WoodDark);
+            Box(t, "BraceB", new Vector3(0f, 0.16f, -0.14f), new Vector3(0.27f, 0.025f, 0.025f), AssetLibrary.WoodDark);
+            Box(t, "BraceC", new Vector3(0.14f, 0.16f, 0f), new Vector3(0.025f, 0.025f, 0.27f), AssetLibrary.WoodDark);
+            Box(t, "BraceD", new Vector3(-0.14f, 0.16f, 0f), new Vector3(0.025f, 0.025f, 0.27f), AssetLibrary.WoodDark);
+        }
+
+        static void BuildFloorLamp(Transform t)
+        {
+            Prim(t, PrimitiveType.Cylinder, "Base", new Vector3(0f, 0.02f, 0f), new Vector3(0.36f, 0.02f, 0.36f), AssetLibrary.MetalDark);
+            Prim(t, PrimitiveType.Cylinder, "BaseCap", new Vector3(0f, 0.05f, 0f), new Vector3(0.12f, 0.03f, 0.12f), AssetLibrary.Chrome);
+            Prim(t, PrimitiveType.Cylinder, "Pole", new Vector3(0f, 0.78f, 0f), new Vector3(0.034f, 0.74f, 0.034f), AssetLibrary.MetalLight);
+            MeshObject(t, "Shade", MeshFactory.TaperedCylinder(0.15f, 0.25f, 0.3f, 18), new Vector3(0f, 1.53f, 0f), Vector3.one, AssetLibrary.Cream, default, false);
+            Prim(t, PrimitiveType.Cylinder, "ShadeRim", new Vector3(0f, 1.38f, 0f), new Vector3(0.5f, 0.008f, 0.5f), AssetLibrary.WoodDark, default, false);
+            var core = Prim(t, PrimitiveType.Sphere, "Bulb", new Vector3(0f, 1.4f, 0f), Vector3.one * 0.11f, AssetLibrary.LampOff, default, false, -1, false);
+            var light = AddPointLight(t, "FloorLampLight", new Vector3(0f, 1.42f, 0f), new Color(1f, 0.8f, 0.56f), 10f, 3.4f);
+            AddGlow(core.GetComponent<Renderer>(), AssetLibrary.LampOn, AssetLibrary.LampOff, light);
+        }
+
+        static void BuildTableLamp(Transform t)
+        {
+            Prim(t, PrimitiveType.Cylinder, "Base", new Vector3(0f, 0.02f, 0f), new Vector3(0.18f, 0.02f, 0.18f), AssetLibrary.MetalDark);
+            Prim(t, PrimitiveType.Cylinder, "Stem", new Vector3(0f, 0.19f, 0f), new Vector3(0.03f, 0.16f, 0.03f), AssetLibrary.Chrome);
+            MeshObject(t, "Shade", MeshFactory.TaperedCylinder(0.11f, 0.17f, 0.22f, 16), new Vector3(0f, 0.42f, 0f), Vector3.one, AssetLibrary.FabricLight, default, false);
+            var core = Prim(t, PrimitiveType.Sphere, "Bulb", new Vector3(0f, 0.3f, 0f), Vector3.one * 0.075f, AssetLibrary.LampOff, default, false, -1, false);
+            var light = AddPointLight(t, "TableLampLight", new Vector3(0f, 0.33f, 0f), new Color(1f, 0.82f, 0.58f), 6.5f, 2.4f);
+            AddGlow(core.GetComponent<Renderer>(), AssetLibrary.LampOn, AssetLibrary.LampOff, light);
+        }
+
+        static void BuildFireplace(Transform t)
+        {
+            Material stone = AssetLibrary.Rock, trim = AssetLibrary.Concrete, glowMat = AssetLibrary.LampOn;
+            Box(t, "Hearth", new Vector3(0f, 0.06f, 0f), new Vector3(1.6f, 0.12f, 0.62f), trim);
+            for (int sx = -1; sx <= 1; sx += 2)
+                Round(t, "Pier", new Vector3(sx * 0.55f, 0.62f, 0f), new Vector3(0.42f, 1.0f, 0.5f), 0.04f, stone);
+            Round(t, "Lintel", new Vector3(0f, 1.2f, 0f), new Vector3(1.56f, 0.24f, 0.54f), 0.04f, stone);
+            Round(t, "Mantel", new Vector3(0f, 1.345f, 0.02f), new Vector3(1.64f, 0.06f, 0.6f), 0.018f, AssetLibrary.WoodDark);
+            Round(t, "FireBack", new Vector3(0f, 0.62f, -0.17f), new Vector3(0.74f, 0.94f, 0.1f), 0.02f, AssetLibrary.BlackPlastic);
+            // Grate, logs and glowing flames inside the firebox.
+            Box(t, "Grate", new Vector3(0f, 0.15f, 0.02f), new Vector3(0.66f, 0.035f, 0.36f), AssetLibrary.MetalDark);
+            for (int i = 0; i < 3; i++)
+                Prim(t, PrimitiveType.Cylinder, "Log", new Vector3(-0.09f + i * 0.09f, 0.22f + (i % 2) * 0.02f, 0.04f + (i % 2) * 0.07f), new Vector3(0.1f, 0.27f, 0.1f), AssetLibrary.Bark, new Vector3(0f, 12f + i * 9f, 90f));
+            Round(t, "Embers", new Vector3(0f, 0.2f, 0.04f), new Vector3(0.4f, 0.05f, 0.26f), 0.02f, glowMat, default, false);
+            Round(t, "FlameA", new Vector3(0.03f, 0.36f, 0.04f), new Vector3(0.2f, 0.34f, 0.16f), 0.07f, glowMat, new Vector3(0f, 20f, 4f), false);
+            Round(t, "FlameB", new Vector3(-0.1f, 0.33f, 0.06f), new Vector3(0.15f, 0.26f, 0.13f), 0.06f, glowMat, new Vector3(5f, -15f, -8f), false);
+            Round(t, "FlameC", new Vector3(0.14f, 0.31f, 0.03f), new Vector3(0.12f, 0.2f, 0.11f), 0.05f, glowMat, new Vector3(-4f, 30f, 6f), false);
+            var light = AddPointLight(t, "FireLight", new Vector3(0f, 0.55f, 0.32f), new Color(1f, 0.52f, 0.22f), 11f, 3.8f);
+            light.enabled = true;
+            var flick = light.gameObject.AddComponent<FireFlicker>(); flick.fireLight = light; flick.baseIntensity = 3.8f;
+        }
+
+        static void BuildPorchLantern(Transform t)
+        {
+            // All parts stay at or above the mount point (y = 0), so it hangs right on the wall bracket.
+            Round(t, "Plate", new Vector3(0f, 0.2f, 0.02f), new Vector3(0.12f, 0.16f, 0.04f), 0.012f, AssetLibrary.MetalDark);
+            Box(t, "Arm", new Vector3(0f, 0.33f, 0.11f), new Vector3(0.035f, 0.035f, 0.2f), AssetLibrary.MetalDark);
+            Box(t, "Hook", new Vector3(0f, 0.285f, 0.2f), new Vector3(0.03f, 0.09f, 0.03f), AssetLibrary.MetalDark);
+            Prim(t, PrimitiveType.Cylinder, "Top", new Vector3(0f, 0.245f, 0.2f), new Vector3(0.2f, 0.022f, 0.2f), AssetLibrary.MetalDark);
+            Prim(t, PrimitiveType.Cylinder, "Bottom", new Vector3(0f, 0.02f, 0.2f), new Vector3(0.16f, 0.02f, 0.16f), AssetLibrary.MetalDark);
+            Prim(t, PrimitiveType.Cylinder, "Glass", new Vector3(0f, 0.13f, 0.2f), new Vector3(0.15f, 0.09f, 0.15f), AssetLibrary.Glass, default, false);
+            var core = Prim(t, PrimitiveType.Cylinder, "Core", new Vector3(0f, 0.13f, 0.2f), new Vector3(0.09f, 0.095f, 0.09f), AssetLibrary.LampOff, default, false, -1, false);
+            for (int i = 0; i < 4; i++)
+            {
+                float a = i * Mathf.PI * 0.5f + 0.78f;
+                Box(t, "Cage", new Vector3(Mathf.Cos(a) * 0.078f, 0.13f, 0.2f + Mathf.Sin(a) * 0.078f), new Vector3(0.012f, 0.19f, 0.012f), AssetLibrary.MetalDark);
+            }
+            var light = AddPointLight(t, "PorchLight", new Vector3(0f, 0.12f, 0.34f), new Color(1f, 0.78f, 0.5f), 9f, 3.2f);
+            AddGlow(core.GetComponent<Renderer>(), AssetLibrary.LampOn, AssetLibrary.LampOff, light);
+        }
+
+        static void BuildStringLights(Transform t)
+        {
+            // A sagging cable across the wall with 7 warm bulbs. Lowest bulb bottom stays at the mount point.
+            const int bulbs = 7; const float halfW = 0.54f, zc = 0.07f;
+            Material cable = AssetLibrary.BlackPlastic;
+            for (int s = -1; s <= 1; s += 2)
+                Box(t, "Anchor", new Vector3(s * halfW, 0.3f, 0.02f), new Vector3(0.05f, 0.08f, 0.04f), AssetLibrary.MetalDark);
+            float CableY(float u) { float x = u * 2f - 1f; return 0.31f - 0.17f * (1f - x * x); }
+            Vector3 prev = new Vector3(-halfW, CableY(0f), zc);
+            int segs = 20;
+            for (int i = 1; i <= segs; i++)
+            {
+                float u = i / (float)segs;
+                Vector3 cur = new Vector3(Mathf.Lerp(-halfW, halfW, u), CableY(u), zc);
+                Vector3 mid = (prev + cur) * 0.5f, d = cur - prev;
+                var seg = Box(t, "Cable", new Vector3(mid.x, mid.y, zc), new Vector3(0.018f, 0.018f, 0.018f), cable, default, false, -1, false);
+                seg.localRotation = Quaternion.LookRotation(d, Vector3.up);
+                seg.localScale = new Vector3(0.016f, 0.016f, d.magnitude + 0.01f);
+                prev = cur;
+            }
+            var light = AddPointLight(t, "StringLight", new Vector3(0f, 0.2f, 0.26f), new Color(1f, 0.8f, 0.52f), 8f, 2.8f);
+            for (int i = 0; i < bulbs; i++)
+            {
+                float u = (i + 0.5f) / bulbs;
+                float x = Mathf.Lerp(-halfW + 0.06f, halfW - 0.06f, u);
+                float cy = CableY(u) - 0.07f;
+                Box(t, "Socket", new Vector3(x, cy + 0.055f, zc), new Vector3(0.035f, 0.04f, 0.035f), AssetLibrary.MetalDark, default, false, -1, false);
+                var bulb = Prim(t, PrimitiveType.Sphere, "Bulb", new Vector3(x, cy, zc), Vector3.one * 0.062f, AssetLibrary.LampOff, default, false, -1, false);
+                AddGlow(bulb.GetComponent<Renderer>(), AssetLibrary.LampOn, AssetLibrary.LampOff, i == bulbs / 2 ? light : null);
+            }
+        }
+
         static void BuildWallCabinet(Transform t)
         {
             // Cream two-door wall cupboard, 0.70 wide, 0.30 deep, 0.50 high.

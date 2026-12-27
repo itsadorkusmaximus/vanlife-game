@@ -53,6 +53,26 @@ namespace Vanlife
 
             vh.Configure(def, id, staticWorld, floorTop);
 
+            // ---- Rescue gear on the rear wall: a red first-aid box and a coiled tow strap ----------------
+            var rescue = new GameObject("RescueKit"); rescue.transform.SetParent(t, false);
+            VisualFactory.Round(rescue.transform, "RescueBox", new Vector3(-0.675f, floorTop + 0.6f, rearZ - 0.07f), new Vector3(0.36f, 0.26f, 0.12f), 0.03f, AssetLibrary.AccentRed);
+            VisualFactory.Box(rescue.transform, "CrossV", new Vector3(-0.675f, floorTop + 0.6f, rearZ - 0.132f), new Vector3(0.055f, 0.15f, 0.012f), AssetLibrary.TrimWhite);
+            VisualFactory.Box(rescue.transform, "CrossH", new Vector3(-0.675f, floorTop + 0.6f, rearZ - 0.132f), new Vector3(0.15f, 0.055f, 0.012f), AssetLibrary.TrimWhite);
+            VisualFactory.Prim(rescue.transform, PrimitiveType.Cylinder, "TowStrap", new Vector3(-0.675f, floorTop + 0.38f, rearZ - 0.09f), new Vector3(0.2f, 0.11f, 0.2f), AssetLibrary.Leather, new Vector3(0f, 0f, 90f));
+
+            // ---- Headlight beams (spot lights that come on at night while driving) -----------------------
+            var hlL = new GameObject("HeadlightBeamL"); hlL.transform.SetParent(t, false);
+            hlL.transform.localPosition = new Vector3(-(outerHalf - 0.28f), floorTop + 0.31f, frontZ + 0.16f);
+            hlL.transform.localRotation = Quaternion.Euler(7f, 0f, 0f);
+            var beamL = hlL.AddComponent<Light>(); beamL.type = LightType.Spot; beamL.range = 34f; beamL.spotAngle = 62f; beamL.innerSpotAngle = 34f;
+            beamL.intensity = 7f; beamL.color = new Color(1f, 0.95f, 0.82f); beamL.shadows = LightShadows.None; beamL.enabled = false;
+            var hlR = new GameObject("HeadlightBeamR"); hlR.transform.SetParent(t, false);
+            hlR.transform.localPosition = new Vector3(outerHalf - 0.28f, floorTop + 0.31f, frontZ + 0.16f);
+            hlR.transform.localRotation = Quaternion.Euler(7f, 0f, 0f);
+            var beamR = hlR.AddComponent<Light>(); beamR.type = LightType.Spot; beamR.range = 34f; beamR.spotAngle = 62f; beamR.innerSpotAngle = 34f;
+            beamR.intensity = 7f; beamR.color = new Color(1f, 0.95f, 0.82f); beamR.shadows = LightShadows.None; beamR.enabled = false;
+            vh.Headlights = new[] { beamL, beamR };
+
             // ---- Chassis / underbody ------------------------------------------------------------
             // The underbody is a narrow central chassis rail between the wheels. Its top stays 1 cm below
             // the floor surface, so it never pokes up through the interior floor.

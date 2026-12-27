@@ -404,21 +404,22 @@ namespace Vanlife
             }, "inventory slot clicks");
             yield return new WaitForSecondsRealtime(0.1f);
 
-            // Hotbar wheel cycling wraps both ways; the tablet switches apps.
+            // Hotbar wheel cycling wraps both ways and skips empty slots; the tablet switches apps.
             Safe(() =>
             {
                 var inv = gm.Inventory;
+                var backup = new InvSlot[InventorySystem.HotbarCount]; int sel0 = inv.SelectedIndex;
+                for (int i = 0; i < backup.Length; i++) backup[i] = inv.Slots[i];
+                for (int i = 0; i < backup.Length; i++) inv.Slots[i] = new InvSlot(ItemId.Axe, 0);
+                inv.Slots[0] = new InvSlot(ItemId.Axe, 1); inv.Slots[2] = new InvSlot(ItemId.Spear, 1); inv.Slots[5] = new InvSlot(ItemId.Pistol, 1);
                 inv.SelectedIndex = 0;
-                gm.Player.CycleHotbar(-1);
-                bool wrappedDown = inv.SelectedIndex == InventorySystem.HotbarCount - 1;
-                gm.Player.CycleHotbar(1);
-                bool wrappedUp = inv.SelectedIndex == 0;
-                gm.Player.CycleHotbar(1);
-                bool stepUp = inv.SelectedIndex == 1;
-                gm.Player.CycleHotbar(0);
-                bool zeroKeeps = inv.SelectedIndex == 1;
-                Check(wrappedDown && wrappedUp && stepUp && zeroKeeps, "hotbar wheel cycling wraps both ways: index=" + inv.SelectedIndex);
-                inv.SelectedIndex = 0;
+                gm.Player.CycleHotbar(-1); bool wrappedDown = inv.SelectedIndex == 5;   // skips the empty slots and wraps
+                gm.Player.CycleHotbar(1); bool wrappedUp = inv.SelectedIndex == 0;
+                gm.Player.CycleHotbar(1); bool skipsEmpty = inv.SelectedIndex == 2;
+                gm.Player.CycleHotbar(0); bool zeroKeeps = inv.SelectedIndex == 2;
+                for (int i = 0; i < backup.Length; i++) inv.Slots[i] = backup[i];
+                inv.SelectedIndex = sel0;
+                Check(wrappedDown && wrappedUp && skipsEmpty && zeroKeeps, "hotbar wheel cycling wraps both ways and skips empty slots: " + wrappedDown + "/" + wrappedUp + "/" + skipsEmpty + "/" + zeroKeeps);
             }, "hotbar cycle");
             Safe(() =>
             {
@@ -518,6 +519,17 @@ namespace Vanlife
             Safe(FunctionalChecks, "gameplay checks");
             Safe(PlacementChecks, "placement checks");
             Safe(CatalogSweepChecks, "catalog placement sweep");
+
+            // New systems: cash, gun magazines, weather field, night sky, run-over and rescue gear, new furniture and lights.
+            IEnumerator featureChecks = FeatureChecks();
+            while (true)
+            {
+                bool more;
+                try { more = featureChecks.MoveNext(); }
+                catch (Exception ex) { Check(false, "feature checks exception: " + ex.GetType().Name + ": " + ex.Message); break; }
+                if (!more) break;
+                yield return featureChecks.Current;
+            }
 
             // Abandoned vehicle restoration and upgrades (leaves wreck 1001 restored and upgraded for the save test)
             IEnumerator restoreChecks = VehicleRestoreChecks();
@@ -749,6 +761,26 @@ namespace Vanlife
             }, "equip the hunting rifle");
             yield return new WaitForSecondsRealtime(0.6f);
             yield return Shot("27_rifle_view.png");
+
+            // Run over a villager: drive the camper through Lena on open ground. This is the last check, so the
+            // knocked-out villager cannot affect any other test.
+            Safe(() =>
+            {
+                var camperNpc = gm.FindVehicle(1000);
+                var lena = gm.World.Npcs.Find(n => n != null && n.NpcId == "lena");
+                if (camperNpc == null || lena == null) { Check(false, "camper and Lena found for the villager run-over check"); return; }
+                if (!FindOpenLane(12f, out Vector3 laneSpot, out float laneYaw)) { Check(false, "open lane found for the villager run-over check"); return; }
+                camperNpc.SetPose(laneSpot, laneYaw);
+                Vector3 fwd = Quaternion.Euler(0f, laneYaw, 0f) * Vector3.forward;
+                Vector3 vp = laneSpot + fwd * 6f; vp.y = WorldBuilder.HeightAt(vp.x, vp.z);
+                lena.enabled = false;   // hold her still in the lane but keep her collider active
+                lena.transform.position = vp; Physics.SyncTransforms();
+                int hits0 = camperNpc.RunOverHits;
+                for (int i = 0; i < 150 && camperNpc.RunOverHits == hits0; i++) camperNpc.DriveStep(1f / 60f, 1f, 0f, false);
+                Check(camperNpc.RunOverHits > hits0 && lena.KnockedOut, "the camper runs over a villager and knocks her out: hits=" + (camperNpc.RunOverHits - hits0) + " knockedOut=" + lena.KnockedOut);
+                lena.enabled = true;
+                camperNpc.ResetToHome(); Physics.SyncTransforms();
+            }, "villager run-over");
 
             // The self-test uses its own save file; remove it so the next run starts clean and the title screen shows New Game.
             Safe(() => { if (File.Exists(GameManager.SavePath)) File.Delete(GameManager.SavePath); }, "remove self-test save");
@@ -1404,12 +1436,18 @@ namespace Vanlife
             Check(allRecipes && RecipeCatalog.All.Exists(r => r.Output == ItemId.Ammo) && RecipeCatalog.All.Exists(r => r.Output == ItemId.Shells) && RecipeCatalog.All.Exists(r => r.Output == ItemId.CookedMeat),
                 "every weapon, ammo type and cooked meat has a crafting recipe: " + RecipeCatalog.All.Count + " recipes");
 
-            // Guns: a gun fires a ray and uses one round. A dead deer leaves a carcass that gives meat, hide and bone.
+            // Guns: a gun loads rounds into its magazine and fires one round per shot. A dead deer leaves a carcass.
             WeaponCatalog.TryGet(ItemId.Rifle, out WeaponDef rifle);
+            p.ResetGuns();
             int ammo0 = inv.Count(ItemId.Ammo);
-            inv.Add(ItemId.Ammo, 3);
-            bool fired = p.FireGun(rifle);
-            Check(fired && inv.Count(ItemId.Ammo) == ammo0 + 2, "the hunting rifle fires one round of ammo: " + inv.Count(ItemId.Ammo) + " left");
+            inv.Add(ItemId.Ammo, 6);
+            int reserve = inv.Count(ItemId.Ammo) - ammo0;
+            bool loaded = p.Reload(rifle);
+            int expectLoaded = Mathf.Min(rifle.MagSize, reserve);
+            int loadedN = p.LoadedRounds(rifle);
+            bool fired = reserve > 0 && p.FireGun(rifle);
+            Check(loaded && reserve >= 3 && loadedN == expectLoaded && fired && p.LoadedRounds(rifle) == expectLoaded - 1 && inv.Count(ItemId.Ammo) == ammo0 + reserve - expectLoaded,
+                "the hunting rifle reloads its magazine and fires one round per shot: loaded " + loadedN + " of " + rifle.MagSize + ", reserve " + inv.Count(ItemId.Ammo));
             var deer = gm.World.Animals.Find(a => a != null && a.Species == "Deer");
             if (deer != null)
             {
@@ -1740,6 +1778,195 @@ namespace Vanlife
         /// Places every non-structural catalog item through the real ghost code on open ground.
         /// Each item must show a valid ghost and, after the click, a visible model of the right height.
         /// </summary>
+        /// <summary>Finds a straight strip of dry, clear ground for a vehicle run-over check.</summary>
+        bool FindOpenLane(float length, out Vector3 spot, out float yaw)
+        {
+            for (int gx = -84; gx <= 84; gx += 12) for (int gz = -84; gz <= 84; gz += 12)
+                for (int yi = 0; yi < 4; yi++)
+                {
+                    float y = yi * 90f;
+                    Vector3 c = new Vector3(gx, 0f, gz); c.y = WorldBuilder.HeightAt(c.x, c.z);
+                    bool clear = true;
+                    for (float d = 0f; d <= length && clear; d += 2f)
+                    {
+                        Vector3 p2 = c + Quaternion.Euler(0f, y, 0f) * Vector3.forward * d;
+                        if (WorldBuilder.HeightAt(p2.x, p2.z) < WorldBuilder.WaterLevel + 0.5f) { clear = false; break; }
+                        int mask = Layers.StructureBit | Layers.PlacedBit | Layers.InteractBit;
+                        if (Physics.OverlapBox(new Vector3(p2.x, WorldBuilder.HeightAt(p2.x, p2.z) + 1.4f, p2.z), new Vector3(1.2f, 1.2f, 1.2f), Quaternion.Euler(0f, y, 0f), mask, QueryTriggerInteraction.Collide).Length > 0) clear = false;
+                    }
+                    if (clear) { spot = c; yaw = y; return true; }
+                }
+            spot = Vector3.zero; yaw = 0f; return false;
+        }
+
+        IEnumerator FeatureChecks()
+        {
+            var inv = gm.Inventory; var p = gm.Player;
+
+            // Cash: Mara pays cash for hides, and sells a bandage for cash.
+            Safe(() =>
+            {
+                var mara = gm.World.Npcs.Find(n => n != null && n.NpcId == "mara");
+                if (mara == null) { Check(false, "Mara found for the cash checks"); return; }
+                int sellIdx = -1, buyIdx = -1;
+                for (int i = 0; i < mara.OfferCosts.Length; i++)
+                {
+                    bool costsCash = false, givesCash = false;
+                    foreach (var c in mara.OfferCosts[i]) if (c.item == ItemId.Cash) costsCash = true;
+                    foreach (var rc in mara.OfferRewards[i]) if (rc.item == ItemId.Cash) givesCash = true;
+                    if (givesCash && sellIdx < 0) sellIdx = i;
+                    if (costsCash && buyIdx < 0) buyIdx = i;
+                }
+                // These two trades must not change the trade count that the villager checks expect, so put it back.
+                int tradesBefore = mara.TradesDone;
+                inv.Add(ItemId.Hide, 1);
+                int cash0 = inv.Count(ItemId.Cash), hide0 = inv.Count(ItemId.Hide);
+                bool sold = sellIdx >= 0 && mara.TryOffer(sellIdx, inv, out _);
+                bool sellOk = sold && inv.Count(ItemId.Cash) == cash0 + 14 && inv.Count(ItemId.Hide) == hide0 - 1;
+                inv.Add(ItemId.Cash, 40);
+                int cash1 = inv.Count(ItemId.Cash), band0 = inv.Count(ItemId.Bandage);
+                bool bought = buyIdx >= 0 && mara.TryOffer(buyIdx, inv, out _);
+                bool buyOk = bought && inv.Count(ItemId.Cash) == cash1 - 18 && inv.Count(ItemId.Bandage) == band0 + 1;
+                mara.TradesDone = tradesBefore;
+                Check(ItemCatalog.Get(ItemId.Cash).Name == "Cash" && sellOk && buyOk,
+                    "cash: Mara pays $14 for a hide (idx " + sellIdx + ") and sells a bandage for $18 (idx " + buyIdx + "): cash $" + inv.Count(ItemId.Cash));
+            }, "cash checks");
+
+            // Gun magazines: reload fills the gun from the backpack, shots empty it, an empty gun reloads first.
+            Safe(() =>
+            {
+                WeaponCatalog.TryGet(ItemId.Pistol, out WeaponDef pistol);
+                p.ResetGuns(); attackCooldownReset(p);
+                inv.Remove(ItemId.Ammo, inv.Count(ItemId.Ammo));
+                bool noReload = !p.Reload(pistol);            // nothing to load
+                int added = inv.Add(ItemId.Ammo, 9);
+                bool lp1 = p.Reload(pistol);
+                int l1 = p.LoadedRounds(pistol);              // all spare rounds go into the magazine
+                bool secondReload = !p.Reload(pistol);        // backpack is empty now
+                bool shot1 = p.FireGun(pistol) && p.LoadedRounds(pistol) == l1 - 1;
+                for (int i = 0; i < l1; i++) p.FireGun(pistol);
+                bool empty = p.LoadedRounds(pistol) == 0;
+                bool dryFire = !p.FireGun(pistol);            // empty gun, no spare rounds
+                int got = inv.Add(ItemId.Ammo, 3);
+                bool autoLoad = got > 0 && !p.FireGun(pistol) && p.LoadedRounds(pistol) == got;   // empty magazine + spare rounds reloads first
+                bool shot2 = p.FireGun(pistol) && p.LoadedRounds(pistol) == got - 1;
+                Check(noReload && lp1 && added >= 5 && l1 == added && secondReload && shot1 && empty && dryFire && autoLoad && shot2,
+                    "gun magazine: reload loads the spare rounds, fires one per shot, dry-fires when empty and reloads first when spare rounds exist: loaded " + l1 + " now " + p.LoadedRounds(pistol));
+                p.ResetGuns(); attackCooldownReset(p);
+                inv.Remove(ItemId.Ammo, inv.Count(ItemId.Ammo));
+            }, "gun magazine checks");
+
+            // Night sky: stars and the moon at 22:00, neither at noon.
+            Safe(() =>
+            {
+                float t0 = gm.TimeOfDay;
+                gm.TimeOfDay = 22f; gm.WeatherSystemComp.UpdateSky();
+                bool nightOk = gm.WeatherSystemComp.StarsVisible && gm.WeatherSystemComp.MoonVisible && gm.WeatherSystemComp.StarMaterialReady;
+                gm.TimeOfDay = 12f; gm.WeatherSystemComp.UpdateSky();
+                bool dayOk = !gm.WeatherSystemComp.StarsVisible && !gm.WeatherSystemComp.MoonVisible;
+                gm.TimeOfDay = t0; gm.WeatherSystemComp.UpdateSky();
+                Check(nightOk && dayOk, "night sky: stars and the moon show at 22:00 and hide at noon: " + nightOk + "/" + dayOk + " material=" + gm.WeatherSystemComp.StarMaterialReady);
+            }, "night sky check");
+
+            // Rain: the rain field stays in one world spot while the player moves, and rain is hidden under a roof.
+            Vector3 rainBefore = Vector3.zero;
+            Safe(() => { gm.SetWeather(WeatherKind.Rain); rainBefore = gm.WeatherSystemComp.RainFieldCenter; }, "set rain");
+            yield return new WaitForSecondsRealtime(1.3f);
+            Safe(() => gm.Player.Teleport(new Vector3(34f, WorldBuilder.HeightAt(34f, -44f) + 0.2f, -44f), 0f), "move for the rain check");
+            yield return new WaitForSecondsRealtime(0.3f);
+            Safe(() =>
+            {
+                Vector3 rainAfter = gm.WeatherSystemComp.RainFieldCenter;
+                bool fixedField = Vector3.Distance(rainBefore, rainAfter) < 0.01f && gm.WeatherSystemComp.Rainness > 0.4f && !gm.WeatherSystemComp.RainHiddenIndoors && !gm.Player.IsSheltered;
+                Check(fixedField, "rain field stays in one world spot and does not follow the player: centre " + rainAfter.ToString("0") + " rain " + gm.WeatherSystemComp.Rainness.ToString("0.00"));
+            }, "rain field fixed");
+            Safe(() =>
+            {
+                gm.TimeOfDay = 10.5f; gm.WeatherSystemComp.UpdateSky();
+                gm.Player.Teleport(new Vector3(6.5f, WorldBuilder.HeightAt(6.5f, -49f) + 0.4f, -49f), 0f);
+            }, "stand inside the house");
+            yield return new WaitForSecondsRealtime(0.4f);
+            Safe(() =>
+            {
+                bool sheltered = gm.Player.IsSheltered && gm.WeatherSystemComp.RainHiddenIndoors;
+                Check(sheltered, "under a roof the player is sheltered and the rain is hidden: sheltered=" + gm.Player.IsSheltered + " rainHidden=" + gm.WeatherSystemComp.RainHiddenIndoors);
+                gm.SetWeather(WeatherKind.Clear);
+                gm.Player.Teleport(gm.SpawnPos(), 18f, 2f);
+            }, "indoor rain check");
+            yield return new WaitForSecondsRealtime(0.3f);
+            Safe(() => Check(!gm.Player.IsSheltered && !gm.WeatherSystemComp.RainHiddenIndoors, "outside again the rain shows and the player is not sheltered"), "outside rain check");
+
+            // Rescue gear: stuck against the house, H winches the vehicle to open ground; 3 uses, then empty.
+            Safe(() =>
+            {
+                var camper = gm.FindVehicle(1000);
+                if (camper == null) { Check(false, "camper found for rescue gear"); return; }
+                Transform? kit = camper.transform.Find("RescueKit");
+                bool gearOnVehicle = kit != null && kit.Find("RescueBox") != null && kit.Find("TowStrap") != null && camper.Headlights.Length == 2;
+                camper.RescueKits = VehicleHome.RescueKitMax;
+                float hy = WorldBuilder.HeightAt(6f, -44f);
+                camper.SetPose(new Vector3(6f, hy, -44f), 0f);
+                bool stuck = !camper.VehicleSpotFree(camper.transform.position, 0f);
+                bool u1 = camper.UseRescueGear(out string m1);
+                bool freed = camper.VehicleSpotFree(camper.transform.position, camper.transform.eulerAngles.y);
+                bool u2 = camper.UseRescueGear(out string m2), u3 = camper.UseRescueGear(out string m3);
+                bool u4 = camper.UseRescueGear(out string m4);
+                bool kitOk = u1 && u2 && u3 && !u4 && camper.RescueKits == 0 && m4.Contains("No rescue gear");
+                Check(gearOnVehicle && stuck && freed && kitOk, "vehicles carry rescue gear: winches a stuck vehicle free, 3 uses then empty (gear=" + gearOnVehicle + " stuck=" + stuck + " freed=" + freed + ")");
+                camper.RescueKits = VehicleHome.RescueKitMax; camper.ResetToHome();
+            }, "rescue gear check");
+
+            // Run over: an animal in the path of the moving vehicle is hit.
+            Safe(() =>
+            {
+                var rover = gm.FindVehicle(1000);
+                var victim = gm.World.Animals.Find(a => a != null && a.Species == "Deer");
+                if (rover == null || victim == null) { Check(false, "camper and deer found for the run-over check"); return; }
+                if (!FindOpenLane(14f, out Vector3 laneSpot, out float laneYaw)) { Check(false, "open lane found for the run-over check"); return; }
+                rover.ResetToHome(); rover.RescueKits = VehicleHome.RescueKitMax;
+                rover.SetPose(laneSpot, laneYaw);
+                Vector3 fwd = Quaternion.Euler(0f, laneYaw, 0f) * Vector3.forward;
+                Vector3 vp = laneSpot + fwd * 6f; vp.y = WorldBuilder.HeightAt(vp.x, vp.z);
+                victim.enabled = false;   // hold the deer still but keep its collider active
+                victim.transform.position = vp; Physics.SyncTransforms();
+                float hp0 = victim.Health; int hits0 = rover.RunOverHits;
+                for (int i = 0; i < 160 && rover.RunOverHits == hits0; i++) rover.DriveStep(1f / 60f, 1f, 0f, false);
+                bool hurt = victim == null || victim.Health < hp0;
+                Check(rover.RunOverHits > hits0 && hurt, "the camper runs over a deer: hits=" + (rover.RunOverHits - hits0) + " deer hp " + hp0.ToString("0") + " -> " + (victim != null ? victim.Health.ToString("0") : "dead"));
+                if (victim != null) victim.enabled = true;
+                rover.ResetToHome(); Physics.SyncTransforms();
+            }, "run-over check");
+
+            // New furniture and lighting: the floor lamp switches on with E, the fireplace gives fire light and warmth.
+            Safe(() =>
+            {
+                string[] newIds = { "dining_table", "nightstand", "stool", "floor_lamp", "table_lamp", "fireplace", "porch_lantern", "string_lights" };
+                bool allNew = true; foreach (var id in newIds) if (PlaceableCatalog.Get(id) == null) allNew = false;
+                var lamp = gm.PlacedObjects.Find(o => o != null && o.Def.Id == "floor_lamp" && !o.IsStaticWorld);
+                bool lampOk = false;
+                if (lamp != null)
+                {
+                    lamp.Interact(p);
+                    bool lit = false; foreach (var l in lamp.GetComponentsInChildren<Light>(true)) if (l != null && l.enabled) lit = true;
+                    lampOk = lamp.Powered && lit;
+                }
+                var fire = gm.PlacedObjects.Find(o => o != null && o.Def.Id == "fireplace" && !o.IsStaticWorld);
+                bool fireOk = false;
+                if (fire != null)
+                {
+                    bool lit = false; foreach (var l in fire.GetComponentsInChildren<Light>(true)) if (l != null && l.enabled) lit = true;
+                    fireOk = lit && gm.IsNearFire(fire.transform.position) && fire.Def.Device == DeviceType.Campfire;
+                }
+                Check(allNew && lampOk && fireOk, "new furniture and lights work: catalog " + PlaceableCatalog.All.Count + " items, floor lamp lights up=" + lampOk + ", fireplace gives fire light and warmth=" + fireOk);
+            }, "new furniture and light checks");
+        }
+
+        static void attackCooldownReset(PlayerController p)
+        {
+            var f = typeof(PlayerController).GetField("attackCooldown", BindingFlags.NonPublic | BindingFlags.Instance);
+            if (f != null) f.SetValue(p, 0f);
+        }
+
         void CatalogSweepChecks()
         {
             var inv = gm.Inventory; var b = gm.Build;
@@ -1796,17 +2023,17 @@ namespace Vanlife
             {
                 if (!def.WallMount) continue;
                 wtried++;
-                bool east = wi < 4;
+                bool east = wi < 5;
                 Vector3 aimPoint, standAt;
                 if (east)
                 {
-                    float z = -33.25f + wi * 0.85f;
+                    float z = -34.5f + wi * 0.85f;
                     aimPoint = new Vector3(-10f, wy + 1.45f, z);
                     standAt = new Vector3(-8.9f, WorldBuilder.HeightAt(-8.9f, z) + 0.12f, z);
                 }
                 else
                 {
-                    float x = -13.2f + (wi - 4) * 0.9f;
+                    float x = -13.4f + (wi - 5) * 0.85f;
                     aimPoint = new Vector3(x, wy + 1.45f, -30f);
                     standAt = new Vector3(x, WorldBuilder.HeightAt(x, -28.9f) + 0.12f, -28.9f);
                 }

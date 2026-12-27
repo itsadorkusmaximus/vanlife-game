@@ -362,6 +362,7 @@ namespace Vanlife
             InventorySystem.GiveStarterItems(Inventory);
             Day = 1; TimeOfDay = 9f; WeatherTimer = 165f; SetWeather(WeatherKind.Clear);
             Player.ResetStats();
+            Player.ResetGuns();
             Player.Teleport(SpawnPos(), 18f, 2f);
             foreach (var v in Vehicles) if (v != null && v.StaticWorld) { v.ResetToHome(); v.ResetRestore(); }
             if (World != null) foreach (var n in World.Npcs) if (n != null) n.ResetState();
@@ -520,7 +521,7 @@ namespace Vanlife
             NextVehicleId = Mathf.Max(NextVehicleId, data.nextVehicleId);
             SetWeather((WeatherKind)Mathf.Clamp(data.weather, 0, 4));
             Player.Teleport(data.playerPos, data.yaw, data.pitch);
-            Player.Health = data.health; Player.Hunger = data.hunger; Player.Thirst = data.thirst; Player.Stamina = data.stamina; Player.Energy = data.energy; Player.Warmth = data.warmth; Player.IsDead = false;
+            Player.Health = data.health; Player.Hunger = data.hunger; Player.Thirst = data.thirst; Player.Stamina = data.stamina; Player.Energy = data.energy; Player.Warmth = data.warmth; Player.IsDead = false; Player.ResetGuns();
             if (Player.Health <= 1f) Player.ResetStats();
             Started = true;
             if (Ui != null) Ui.OnGameStarted();

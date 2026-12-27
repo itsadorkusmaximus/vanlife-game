@@ -139,12 +139,19 @@ namespace Vanlife
         [System.NonSerialized] public bool TestBrake;
         public int BlockedFrames;
         public string LastBlocker = "";
+        // Rescue gear: a winch strap and boards stored on the vehicle. [H] while driving pulls the vehicle to open ground.
+        public int RescueKits = 3;
+        public const int RescueKitMax = 3;
+        public int RunOverHits;                // animals and villagers hit by the vehicle so far
+        public Light[] Headlights = System.Array.Empty<Light>();
+        float runOverCooldown;
         const float MaxForwardSpeed = 11f, MaxReverseSpeed = 4.5f;
 
         public void Configure(PlaceableDef def, int id, bool staticWorld, float floorTop)
         {
             Def = def; Id = id; StaticWorld = staticWorld; FloorTop = floorTop;
             HomePosition = transform.position; HomeYaw = transform.eulerAngles.y; DriveYaw = HomeYaw;
+            RescueKits = RescueKitMax; RunOverHits = 0;
         }
 
         public void ConfigureWheels(Transform[] wheels, bool[] front, float radius, float halfWidth, float halfLength, float wheelBase)
@@ -235,15 +242,96 @@ namespace Vanlife
         /// <summary>Places the vehicle at a saved pose and fits it to the ground.</summary>
         public void SetPose(Vector3 pos, float yaw)
         {
-            DriveYaw = yaw; Speed = 0f; steerAngle = 0f; wheelSpin = 0f;
+            DriveYaw = yaw; Speed = 0f; steerAngle = 0f; wheelSpin = 0f; runOverCooldown = 0f;
             FitToGround(pos, yaw, true);
             ApplyWheelPose();
         }
 
         public void ResetToHome() => SetPose(HomePosition, HomeYaw);
 
+        /// <summary>True when the vehicle fits here: on dry ground and clear of buildings, furniture and other vehicles.</summary>
+        public bool VehicleSpotFree(Vector3 center, float yaw)
+        {
+            Quaternion yawRot = Quaternion.Euler(0f, yaw, 0f);
+            float hw = Mathf.Max(0.3f, HalfWidth - 0.12f), hl = Mathf.Max(0.6f, HalfLength - 0.12f);
+            Vector3 fl = center + yawRot * new Vector3(-hw, 0f, hl), fr = center + yawRot * new Vector3(hw, 0f, hl);
+            Vector3 rl = center + yawRot * new Vector3(-hw, 0f, -hl), rr = center + yawRot * new Vector3(hw, 0f, -hl);
+            float lowest = Mathf.Min(Mathf.Min(WorldBuilder.HeightAt(fl.x, fl.z), WorldBuilder.HeightAt(fr.x, fr.z)), Mathf.Min(WorldBuilder.HeightAt(rl.x, rl.z), WorldBuilder.HeightAt(rr.x, rr.z)));
+            if (lowest < WorldBuilder.WaterLevel - 0.25f) return false;
+            var hits = Physics.OverlapBox(center + Vector3.up * 1.4f, new Vector3(hw, 0.95f, hl), yawRot, Layers.StructureBit | Layers.PlacedBit, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < hits.Length; i++)
+            {
+                var c = hits[i];
+                if (c == null || c.transform.IsChildOf(transform)) continue;
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Uses the rescue gear: winches the vehicle back along its tracks (or turns it) to the nearest open,
+        /// dry ground, so a stuck or blocked vehicle can get moving again. Uses one kit per rescue.
+        /// </summary>
+        public bool UseRescueGear(out string msg)
+        {
+            if (RescueKits <= 0) { msg = "No rescue gear left on this " + Def.Name + "."; return false; }
+            Vector3 pos = transform.position;
+            float yaw = transform.eulerAngles.y;
+            float[] turns = { 0f, 25f, -25f, 50f, -50f, 90f, -90f, 140f, -140f, 180f };
+            for (int t = 0; t < turns.Length; t++)
+            {
+                float y = yaw + turns[t];
+                Vector3 fwd = Quaternion.Euler(0f, y, 0f) * Vector3.forward;
+                for (float back = 0f; back <= 30f; back += 1.5f)
+                {
+                    Vector3 c = new Vector3(pos.x - fwd.x * back, pos.y, pos.z - fwd.z * back);
+                    if (Mathf.Abs(c.x) > 104f || Mathf.Abs(c.z) > 104f) continue;
+                    if (Mathf.Abs(c.x - pos.x) + Mathf.Abs(c.z - pos.z) < 0.6f && turns[t] != 0f) continue;
+                    if (!VehicleSpotFree(c, y)) continue;
+                    SetPose(c, y); BlockedFrames = 0; LastBlocker = ""; runOverCooldown = 0f;
+                    RescueKits--;
+                    msg = "Rescue gear: winched the " + Def.Name + " to open ground. " + RescueKits + " use" + (RescueKits == 1 ? "" : "s") + " left.";
+                    return true;
+                }
+            }
+            msg = "No open ground near the " + Def.Name + " to winch to.";
+            return false;
+        }
+
+        /// <summary>Hits animals and villagers in the path of the moving vehicle. Returns true when something was hit.</summary>
+        bool TryRunOver(PlayerController? p, Vector3 next, float yaw, float speed)
+        {
+            if (runOverCooldown > 0f || Mathf.Abs(speed) < 1.2f) return false;
+            Quaternion yawRot = Quaternion.Euler(0f, yaw, 0f);
+            Vector3 dir = yawRot * Vector3.forward * Mathf.Sign(speed);
+            Vector3 center = next + dir * (HalfLength * 0.55f) + Vector3.up * 1.0f;
+            Vector3 half = new Vector3(Mathf.Max(0.6f, HalfWidth - 0.05f), 0.95f, Mathf.Max(0.8f, HalfLength * 0.45f));
+            var hits = Physics.OverlapBox(center, half, yawRot, Layers.InteractBit, QueryTriggerInteraction.Collide);
+            float impact = 45f + Mathf.Abs(speed) * 24f;
+            bool any = false;
+            for (int i = 0; i < hits.Length; i++)
+            {
+                var c = hits[i];
+                if (c == null || c.transform.IsChildOf(transform)) continue;
+                var animal = c.GetComponentInParent<AnimalAI>();
+                if (animal != null) { animal.DamageFrom(impact, transform.position); any = true; continue; }
+                var npc = c.GetComponentInParent<NpcController>();
+                if (npc != null && !npc.KnockedOut && p != null) { npc.TakeHit(impact, p); any = true; }
+            }
+            if (any) { runOverCooldown = 0.9f; RunOverHits++; }
+            return any;
+        }
+
         void Update()
         {
+            // Headlights come on at night while the vehicle is driven.
+            if (Headlights.Length > 0)
+            {
+                var gm0 = GameManager.I;
+                bool lightsOn = IsDriving && gm0 != null && gm0.IsNight;
+                for (int i = 0; i < Headlights.Length; i++)
+                    if (Headlights[i] != null && Headlights[i].enabled != lightsOn) Headlights[i].enabled = lightsOn;
+            }
             if (!IsDriving) return;
             float dt = Time.deltaTime;
             if (TestDriveInput) { DriveStep(dt, TestFwd, TestSteer, TestBrake); return; }
@@ -266,6 +354,7 @@ namespace Vanlife
         public void DriveStep(float dt, float fwd, float steerIn, bool brake)
         {
             if (dt <= 0f) return;
+            runOverCooldown = Mathf.Max(0f, runOverCooldown - dt);
 
             // Throttle, brake and reverse
             float targetSpeed, rate;
@@ -294,6 +383,8 @@ namespace Vanlife
             if (Mathf.Abs(next.x) > 106f || Mathf.Abs(next.z) > 106f) { Speed = 0f; DriveYaw = newYaw; ApplyWheelPose(); return; }
 
             Quaternion yawRot = Quaternion.Euler(0f, newYaw, 0f);
+            // Animals and villagers in the path get hit; the vehicle slows a little for each hit.
+            if (TryRunOver(GameManager.I != null ? GameManager.I.Player : null, next, newYaw, Speed)) Speed *= 0.93f;
             float hw = Mathf.Max(0.3f, HalfWidth - 0.12f), hl = Mathf.Max(0.6f, HalfLength - 0.12f);
             Vector3 fl = next + yawRot * new Vector3(-hw, 0f, hl), fr = next + yawRot * new Vector3(hw, 0f, hl);
             Vector3 rl = next + yawRot * new Vector3(-hw, 0f, -hl), rr = next + yawRot * new Vector3(hw, 0f, -hl);
@@ -439,6 +530,7 @@ namespace Vanlife
                 if (rng.NextDouble() < 0.25) AddLoot(inv, parts, ItemId.Bandage, 1);
                 if (rng.NextDouble() < 0.3) AddLoot(inv, parts, ItemId.Ammo, rng.Next(2, 6));
                 if (rng.NextDouble() < 0.15) AddLoot(inv, parts, ItemId.Shells, rng.Next(1, 4));
+                if (rng.NextDouble() < 0.6) AddLoot(inv, parts, ItemId.Cash, rng.Next(4, 15));
                 Remaining = 0f;
                 GameManager.I.Notify($"Scavenged {DisplayName}: {(parts.Count > 0 ? string.Join(", ", parts) : "nothing useful")}.");
                 return;

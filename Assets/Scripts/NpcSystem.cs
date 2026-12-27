@@ -678,10 +678,25 @@ namespace Vanlife
             // --- Mara, the trader at the base camp, beside her stall ---
             float campY = WorldBuilder.HeightAt(3.6f, -36.4f);
             var mara = Spawn(parent, list, "mara", "Mara", "trader", NpcRole.Trader, new Vector3(3.6f, campY, -36.4f), 212f);
-            mara.Greeting = "Welcome to the valley! I trade with anyone who works for it. Bring me what the land gives and I will swap it for what you need.";
-            mara.OfferText = new[] { "Wood for scrap", "Stone for cloth", "Fiber for electronics", "Scrap for a bandage" };
-            mara.OfferCosts = new[] { new[] { new Cost(ItemId.Wood, 8) }, new[] { new Cost(ItemId.Stone, 6) }, new[] { new Cost(ItemId.Fiber, 5) }, new[] { new Cost(ItemId.Scrap, 5) } };
-            mara.OfferRewards = new[] { new[] { new Cost(ItemId.Scrap, 3) }, new[] { new Cost(ItemId.Cloth, 2) }, new[] { new Cost(ItemId.Electronics, 1) }, new[] { new Cost(ItemId.Bandage, 1) } };
+            mara.Greeting = "Welcome to the valley! Bring me what the land gives and I will swap it for what you need, or pay you cash for hides and meat. I also sell ammo, shells, fuel and bandages for cash.";
+            mara.OfferText = new[]
+            {
+                "Wood for scrap", "Stone for cloth", "Fiber for electronics", "Scrap for a bandage",
+                "Sell hide for cash", "Sell cooked meat for cash", "Sell 2 raw meat for cash",
+                "Buy a bandage", "Buy 6 ammo", "Buy 4 shotgun shells", "Buy 2 fuel"
+            };
+            mara.OfferCosts = new[]
+            {
+                new[] { new Cost(ItemId.Wood, 8) }, new[] { new Cost(ItemId.Stone, 6) }, new[] { new Cost(ItemId.Fiber, 5) }, new[] { new Cost(ItemId.Scrap, 5) },
+                new[] { new Cost(ItemId.Hide, 1) }, new[] { new Cost(ItemId.CookedMeat, 1) }, new[] { new Cost(ItemId.RawMeat, 2) },
+                new[] { new Cost(ItemId.Cash, 18) }, new[] { new Cost(ItemId.Cash, 24) }, new[] { new Cost(ItemId.Cash, 18) }, new[] { new Cost(ItemId.Cash, 16) }
+            };
+            mara.OfferRewards = new[]
+            {
+                new[] { new Cost(ItemId.Scrap, 3) }, new[] { new Cost(ItemId.Cloth, 2) }, new[] { new Cost(ItemId.Electronics, 1) }, new[] { new Cost(ItemId.Bandage, 1) },
+                new[] { new Cost(ItemId.Cash, 14) }, new[] { new Cost(ItemId.Cash, 12) }, new[] { new Cost(ItemId.Cash, 9) },
+                new[] { new Cost(ItemId.Bandage, 1) }, new[] { new Cost(ItemId.Ammo, 6) }, new[] { new Cost(ItemId.Shells, 4) }, new[] { new Cost(ItemId.Fuel, 2) }
+            };
             mara.Stock = new[] { new Cost(ItemId.Scrap, 2), new Cost(ItemId.Cloth, 1), new Cost(ItemId.Bandage, 1) }; mara.StartStock = (Cost[])mara.Stock.Clone();
             BuildStall(parent, new Vector3(5.5f, WorldBuilder.HeightAt(5.5f, -35.1f), -35.1f), 235f);
 

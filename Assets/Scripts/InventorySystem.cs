@@ -32,6 +32,7 @@ namespace Vanlife
             inv.Add(ItemId.Cloth, 10);
             inv.Add(ItemId.Fuel, 5);
             inv.Add(ItemId.Herb, 3);
+            inv.Add(ItemId.Cash, 20);
             inv.SelectedIndex = 0;
         }
 

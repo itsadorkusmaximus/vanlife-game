@@ -31,7 +31,12 @@ namespace Vanlife
         float swimDelay;
         Transform?[] viewWeapons = new Transform?[8];   // 0 axe, 1 spear, 2 machete, 3 club, 4 pistol, 5 revolver, 6 rifle, 7 shotgun
         Transform?[] viewFlashes = new Transform?[8];
-        float swingT, flashT;
+        readonly int[] gunLoaded = new int[8];   // rounds loaded in each gun, by weapon Style
+        float swingT, flashT, reloadT;
+        bool shelteredNow;
+
+        /// <summary>True while the player stands under a roof or inside a building or vehicle.</summary>
+        public bool IsSheltered => shelteredNow;
         InteractableBase? targetInteractable;
         PlacedObject? targetPlaced;
         VehicleHome? targetVehicle;
@@ -277,10 +282,42 @@ namespace Vanlife
         // ------------------------------------------------------------------------------------
         // Survival
         // ------------------------------------------------------------------------------------
+        /// <summary>Empties every gun magazine (new game, load).</summary>
+        public void ResetGuns()
+        {
+            for (int i = 0; i < gunLoaded.Length; i++) gunLoaded[i] = 0;
+            reloadT = 0f;
+        }
+
+        /// <summary>Rounds loaded in a gun right now.</summary>
+        public int LoadedRounds(WeaponDef wd)
+            => wd.Gun && wd.Style >= 0 && wd.Style < gunLoaded.Length ? gunLoaded[wd.Style] : 0;
+
+        /// <summary>Loads rounds from the backpack into a gun, up to its magazine size. Returns false when nothing moved.</summary>
+        public bool Reload(WeaponDef wd)
+        {
+            if (!wd.Gun) return false;
+            int style = Mathf.Clamp(wd.Style, 0, gunLoaded.Length - 1);
+            int mag = Mathf.Max(1, wd.MagSize);
+            int need = mag - gunLoaded[style];
+            string gunName = ItemCatalog.Get(wd.Id).Name, ammoName = ItemCatalog.Get(wd.Ammo).Name;
+            if (need <= 0) { if (game != null) game.Notify($"{gunName} is already loaded ({gunLoaded[style]}/{mag}).", 2f); return false; }
+            var inv = Inventory;
+            int have = inv != null ? inv.Count(wd.Ammo) : 0;
+            if (have < 1) { if (game != null) game.Notify($"No {ammoName} to reload. Craft more in the backpack [Tab] or buy them from Mara for cash.", 3.5f); return false; }
+            int take = Mathf.Min(need, have);
+            inv!.Remove(wd.Ammo, take);
+            gunLoaded[style] += take;
+            reloadT = 1f; attackCooldown = Mathf.Max(attackCooldown, 0.5f);
+            if (game != null) game.Notify($"Reloaded {gunName}: {gunLoaded[style]}/{mag} loaded, {inv.Count(wd.Ammo)} in the backpack.", 2.5f);
+            return true;
+        }
+
         void UpdateSurvival(float dt)
         {
             bool moving = CC != null && CC.velocity.sqrMagnitude > 0.5f;
-            bool sheltered = IsShelteredNow();
+            shelteredNow = IsShelteredNow();
+            bool sheltered = shelteredNow;
             bool nearFire = game.IsNearFire(transform.position);
             bool coldWeather = game.Weather == WeatherKind.Rain || game.Weather == WeatherKind.Storm;
             float hungerRate = 0.075f + (moving ? 0.015f : 0f) + (Energy < 15f ? 0f : 0f);
@@ -314,11 +351,18 @@ namespace Vanlife
         // ------------------------------------------------------------------------------------
         // Input
         // ------------------------------------------------------------------------------------
-        /// <summary>Steps through the hotbar slots, wrapping both ways. Used by the mouse wheel.</summary>
+        /// <summary>Steps through the hotbar slots, wrapping both ways and skipping empty slots. Used by the mouse wheel.</summary>
         public void CycleHotbar(int dir)
         {
             int n = InventorySystem.HotbarCount;
-            Inventory.SelectedIndex = ((Inventory.SelectedIndex + dir) % n + n) % n;
+            if (dir == 0) return;
+            int cur = Mathf.Clamp(Inventory.SelectedIndex, 0, n - 1);
+            int step = dir > 0 ? 1 : -1;
+            for (int k = 1; k <= n; k++)
+            {
+                int idx = ((cur + step * k) % n + n) % n;
+                if (Inventory.Slots[idx].count > 0) { Inventory.SelectedIndex = idx; return; }
+            }
         }
 
         void HandleHotbar()
@@ -463,6 +507,11 @@ namespace Vanlife
             // The bottom-left control panel switches to the driving keys while driving.
             TargetHint = "";
             PromptText = "";
+            if (Input.GetKeyDown(KeyCode.H))
+            {
+                vh.UseRescueGear(out string rescueMsg);
+                game.Notify(rescueMsg, 3.5f);
+            }
             if (Input.GetKeyDown(KeyCode.E)) StopDriving(true);
         }
 
@@ -529,8 +578,9 @@ namespace Vanlife
         {
             PromptText = ""; TargetHint = ""; targetInteractable = null; targetPlaced = null; targetVehicle = null; targetNpc = null;
             var heldSlot = Inventory.Selected;
-            string gunHint = heldSlot.count > 0 && WeaponCatalog.TryGet(heldSlot.item, out WeaponDef heldGun) && heldGun.Gun
-                ? $"Ammo: {Inventory.Count(heldGun.Ammo)}" : "";
+            string gunHint = "";
+            if (heldSlot.count > 0 && WeaponCatalog.TryGet(heldSlot.item, out WeaponDef heldGun) && heldGun.Gun)
+                gunHint = $"Loaded {LoadedRounds(heldGun)}/{heldGun.MagSize}  ·  {ItemCatalog.Get(heldGun.Ammo).Name} in backpack: {Inventory.Count(heldGun.Ammo)}  ·  [R] Reload";
             Ray ray = new Ray(Cam.transform.position, Cam.transform.forward);
             if (!Physics.Raycast(ray, out RaycastHit hit, 4.3f, Layers.InteractMask, QueryTriggerInteraction.Collide))
             {
@@ -620,6 +670,12 @@ namespace Vanlife
                 game.Notify(stealMsg);
                 interactCooldown = 0.3f;
             }
+            else if (Input.GetKeyDown(KeyCode.R) && attackCooldown <= 0f)
+            {
+                // R reloads the held gun; while aiming at a knocked-out villager it steals instead.
+                var rslot = Inventory.Selected;
+                if (rslot.count > 0 && WeaponCatalog.TryGet(rslot.item, out WeaponDef rwd) && rwd.Gun) Reload(rwd);
+            }
             if ((Input.GetKeyDown(KeyCode.X) || Input.GetKeyDown(KeyCode.Delete)) && interactCooldown <= 0f)
             {
                 game.Build.TryRemoveAimedPiece();
@@ -642,19 +698,25 @@ namespace Vanlife
             }
         }
 
-        /// <summary>Fires a gun along the view ray. Uses one round of ammo. A shotgun fires several pellets with spread.</summary>
+        /// <summary>
+        /// Fires a gun along the view ray. Uses one round loaded in the gun. When the magazine is empty it
+        /// reloads first if the backpack holds rounds. A shotgun fires several pellets with spread.
+        /// </summary>
         public bool FireGun(WeaponDef wd)
         {
             if (!wd.Gun || Cam == null) return false;
             var inv = Inventory;
             if (inv == null) return false;
-            if (inv.Count(wd.Ammo) < 1)
+            int style = Mathf.Clamp(wd.Style, 0, gunLoaded.Length - 1);
+            int mag = Mathf.Max(1, wd.MagSize);
+            if (gunLoaded[style] < 1)
             {
                 attackCooldown = 0.3f;
-                game.Notify($"Out of {ItemCatalog.Get(wd.Ammo).Name}. Craft more in the backpack [Tab].");
+                if (inv.Count(wd.Ammo) > 0) { Reload(wd); return false; }
+                if (game != null) game.Notify($"Out of {ItemCatalog.Get(wd.Ammo).Name}. Craft more in the backpack [Tab] or buy them from Mara for cash.", 3.5f);
                 return false;
             }
-            inv.Remove(wd.Ammo, 1);
+            gunLoaded[style]--;
             attackCooldown = wd.Cooldown; swingT = 1f; flashT = 0.055f;
             int pellets = Mathf.Max(1, wd.Pellets);
             int mask = Layers.InteractBit | Layers.StructureBit | Layers.PlacedBit | Layers.GroundBit | Layers.SurfaceBit;
@@ -761,6 +823,8 @@ namespace Vanlife
             if (style < 0 || viewWeapons[style] == null) return;
             var view = viewWeapons[style]!;
             swingT = Mathf.Max(0f, swingT - dt * 4.4f);
+            reloadT = Mathf.Max(0f, reloadT - dt * 1.9f);
+            float rd = Mathf.Sin(Mathf.Clamp01(reloadT) * Mathf.PI);
             float sw = Mathf.Sin(swingT * Mathf.PI);
             float bob = Mathf.Abs(Mathf.Sin(bobTimer)) * 0.006f;
             flashT = Mathf.Max(0f, flashT - dt);
@@ -791,8 +855,8 @@ namespace Vanlife
                 else if (style == 5) { basePos = new Vector3(0.3f, -0.31f, 0.54f); baseRot = new Vector3(-8f, -10f, 0f); }
                 else if (style == 6) { basePos = new Vector3(0.27f, -0.27f, 0.42f); baseRot = new Vector3(-3f, -5f, 0f); }
                 else { basePos = new Vector3(0.28f, -0.28f, 0.44f); baseRot = new Vector3(-4f, -6f, 0f); }
-                view.localPosition = basePos + new Vector3(-sw * 0.02f, sw * 0.035f - bob, -sw * 0.09f);
-                view.localRotation = Quaternion.Euler(baseRot.x - sw * 12f, baseRot.y + sw * 2f, baseRot.z);
+                view.localPosition = basePos + new Vector3(-sw * 0.02f, sw * 0.035f - bob - rd * 0.16f, -sw * 0.09f - rd * 0.03f);
+                view.localRotation = Quaternion.Euler(baseRot.x - sw * 12f + rd * 26f, baseRot.y + sw * 2f, baseRot.z + rd * 10f);
             }
             else
             {

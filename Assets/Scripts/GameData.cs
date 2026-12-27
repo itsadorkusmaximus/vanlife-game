@@ -9,7 +9,8 @@ namespace Vanlife
         Axe, Food, Water, Meal, CleanWater, Bandage,
         Wood, Stone, Scrap, Electronics, Fiber, Cloth, Fuel, Herb,
         Spear, Machete, Club,         // added at the end so older saves keep their item numbers
-        Hide, Bone, RawMeat, CookedMeat, Ammo, Shells, Pistol, Revolver, Rifle, Shotgun
+        Hide, Bone, RawMeat, CookedMeat, Ammo, Shells, Pistol, Revolver, Rifle, Shotgun,
+        Cash                          // money: from scavenging and from selling goods to the trader
     }
 
     public enum PlaceCategory
@@ -153,6 +154,7 @@ namespace Vanlife
             Add(ItemId.Cloth, "Cloth", "Soft fabric for beds, chairs and bandages.", new Color(0.78f, 0.7f, 0.58f));
             Add(ItemId.Fuel, "Fuel", "Fuel for cooking and purifying water.", new Color(0.88f, 0.66f, 0.2f));
             Add(ItemId.Herb, "Herb", "A medicinal herb for bandages.", new Color(0.36f, 0.66f, 0.4f));
+            Add(ItemId.Cash, "Cash", "Money. Find it while scavenging, or sell hides, meat and spare goods to Mara at the base camp. She also sells supplies for cash.", new Color(0.45f, 0.78f, 0.42f));
         }
 
         static void Add(ItemId id, string name, string desc, Color color, bool tool = false, bool consumable = false)
@@ -175,6 +177,7 @@ namespace Vanlife
         public ItemId Ammo;    // ammunition item for guns
         public int Pellets;    // 1 for a single round, 9 for buckshot
         public float Spread;   // random aim cone in degrees
+        public int MagSize;    // rounds the gun holds when loaded; reserve ammo stays in the backpack
     }
 
     public static class WeaponCatalog
@@ -185,10 +188,10 @@ namespace Vanlife
             new WeaponDef { Id = ItemId.Spear, Name = "Stone Spear", Damage = 34f, Reach = 4.6f, Cooldown = 0.72f, Style = 1 },
             new WeaponDef { Id = ItemId.Machete, Name = "Scrap Machete", Damage = 46f, Reach = 3.2f, Cooldown = 0.48f, Style = 2 },
             new WeaponDef { Id = ItemId.Club, Name = "Stone Club", Damage = 28f, Reach = 3.0f, Cooldown = 0.62f, Style = 3 },
-            new WeaponDef { Id = ItemId.Pistol, Name = "9mm Pistol", Damage = 36f, Reach = 45f, Cooldown = 0.32f, Style = 4, Gun = true, Ammo = ItemId.Ammo, Pellets = 1, Spread = 0.7f },
-            new WeaponDef { Id = ItemId.Revolver, Name = "Revolver", Damage = 62f, Reach = 55f, Cooldown = 0.62f, Style = 5, Gun = true, Ammo = ItemId.Ammo, Pellets = 1, Spread = 0.5f },
-            new WeaponDef { Id = ItemId.Rifle, Name = "Hunting Rifle", Damage = 115f, Reach = 110f, Cooldown = 1.15f, Style = 6, Gun = true, Ammo = ItemId.Ammo, Pellets = 1, Spread = 0.2f },
-            new WeaponDef { Id = ItemId.Shotgun, Name = "Pump Shotgun", Damage = 15f, Reach = 26f, Cooldown = 0.9f, Style = 7, Gun = true, Ammo = ItemId.Shells, Pellets = 9, Spread = 4.5f },
+            new WeaponDef { Id = ItemId.Pistol, Name = "9mm Pistol", Damage = 36f, Reach = 45f, Cooldown = 0.32f, Style = 4, Gun = true, Ammo = ItemId.Ammo, Pellets = 1, Spread = 0.7f, MagSize = 12 },
+            new WeaponDef { Id = ItemId.Revolver, Name = "Revolver", Damage = 62f, Reach = 55f, Cooldown = 0.62f, Style = 5, Gun = true, Ammo = ItemId.Ammo, Pellets = 1, Spread = 0.5f, MagSize = 6 },
+            new WeaponDef { Id = ItemId.Rifle, Name = "Hunting Rifle", Damage = 115f, Reach = 110f, Cooldown = 1.15f, Style = 6, Gun = true, Ammo = ItemId.Ammo, Pellets = 1, Spread = 0.2f, MagSize = 5 },
+            new WeaponDef { Id = ItemId.Shotgun, Name = "Pump Shotgun", Damage = 15f, Reach = 26f, Cooldown = 0.9f, Style = 7, Gun = true, Ammo = ItemId.Shells, Pellets = 9, Spread = 4.5f, MagSize = 6 },
         };
 
         public static bool TryGet(ItemId id, out WeaponDef def)
@@ -244,6 +247,9 @@ namespace Vanlife
             Add("water_barrel", "Water Barrel", "Collects rain. Press E to fill a water bottle.",
                 PlaceCategory.Survival, BuildPieceType.None, new Vector2(0.6f, 0.6f), 0.9f, null, 0f,
                 DeviceType.WaterSource, C(ItemId.Wood, 4), C(ItemId.Scrap, 2));
+            Add("fireplace", "Stone Fireplace", "A stone hearth with a real fire: warmth, light and a place to cook. Press E to cook a meal.",
+                PlaceCategory.Survival, BuildPieceType.None, new Vector2(1.6f, 0.62f), 1.42f, null, 0f,
+                DeviceType.Campfire, C(ItemId.Stone, 10), C(ItemId.Wood, 3), C(ItemId.Scrap, 2));
 
             Add("sofa", "Sofa", "A comfortable two-seat sofa.", PlaceCategory.Furniture, BuildPieceType.None,
                 new Vector2(1.95f, 0.88f), 0.84f, "sofa_02", 1.85f, DeviceType.None, C(ItemId.Wood, 4), C(ItemId.Cloth, 5), C(ItemId.Scrap, 2));
@@ -275,6 +281,16 @@ namespace Vanlife
                 new Vector2(1.5f, 0.6f), 0.86f, "painted_wooden_bench", 1.6f, DeviceType.None, C(ItemId.Wood, 5), C(ItemId.Scrap, 1));
             Add("oil_lamp", "Oil Lamp", "A vintage oil lamp for a shelf, a table or the camper. Free Poly Haven model.", PlaceCategory.Furniture, BuildPieceType.None,
                 new Vector2(0.22f, 0.22f), 0.38f, "vintage_oil_lamp", 0.42f, DeviceType.None, C(ItemId.Scrap, 1), C(ItemId.Cloth, 1));
+            Add("dining_table", "Dining Table", "A big timber table for four: meals, plans or a laptop.", PlaceCategory.Furniture, BuildPieceType.None,
+                new Vector2(1.9f, 0.95f), 0.78f, null, 0f, DeviceType.None, C(ItemId.Wood, 7), C(ItemId.Scrap, 1));
+            Add("nightstand", "Nightstand", "A bedside table with a drawer. Press E to open its storage.", PlaceCategory.Furniture, BuildPieceType.None,
+                new Vector2(0.52f, 0.46f), 0.62f, null, 0f, DeviceType.Storage, C(ItemId.Wood, 3), C(ItemId.Scrap, 1));
+            Add("stool", "Wooden Stool", "A small round stool for a table, a workbench or the camper.", PlaceCategory.Furniture, BuildPieceType.None,
+                new Vector2(0.42f, 0.42f), 0.48f, null, 0f, DeviceType.None, C(ItemId.Wood, 2));
+            Add("floor_lamp", "Floor Lamp", "A tall standing lamp with a warm fabric shade. Press E to switch it on or off.", PlaceCategory.Furniture, BuildPieceType.None,
+                new Vector2(0.46f, 0.46f), 1.68f, null, 0f, DeviceType.DeskLamp, C(ItemId.Scrap, 2), C(ItemId.Electronics, 1), C(ItemId.Cloth, 1));
+            Add("table_lamp", "Table Lamp", "A small shaded lamp for a nightstand, a desk or a sideboard. Press E to switch it on or off.", PlaceCategory.Furniture, BuildPieceType.None,
+                new Vector2(0.32f, 0.32f), 0.52f, null, 0f, DeviceType.DeskLamp, C(ItemId.Scrap, 1), C(ItemId.Electronics, 1), C(ItemId.Cloth, 1));
 
             // --- Modern computer workstation ---
             Add("pc_desk", "Computer Desk", "A metal office desk. Put the PC and monitors on top.", PlaceCategory.Workstation, BuildPieceType.None,
@@ -349,6 +365,10 @@ namespace Vanlife
                 new Vector2(0.9f, 0.1f), 0.72f, 1.08f, DeviceType.None, C(ItemId.Cloth, 2), C(ItemId.Fiber, 1));
             AddWall("wall_hooks", "Coat & Bag Rack", "A wall board with pegs, a hanging jacket and a shoulder bag.",
                 new Vector2(0.6f, 0.14f), 0.5f, 1.3f, DeviceType.None, C(ItemId.Wood, 2), C(ItemId.Cloth, 1));
+            AddWall("porch_lantern", "Porch Lantern", "A metal lantern on a wall bracket with warm light. Press E to switch it on or off.",
+                new Vector2(0.24f, 0.24f), 0.46f, 1.35f, DeviceType.DeskLamp, C(ItemId.Scrap, 2), C(ItemId.Electronics, 1));
+            AddWall("string_lights", "String Lights", "A sagging string of warm bulbs on a wall or over a porch. Press E to switch it on or off.",
+                new Vector2(1.1f, 0.16f), 0.34f, 1.9f, DeviceType.DeskLamp, C(ItemId.Scrap, 1), C(ItemId.Electronics, 1), C(ItemId.Cloth, 1));
 
             // --- Vehicles ---
             Add("camper_van", "Camper Van", "A driveable-size camper shell with a walk-in living space. Enter from the rear, then place compact furniture inside.",
