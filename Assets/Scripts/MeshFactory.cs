@@ -151,5 +151,43 @@ namespace Vanlife
             var m = new Mesh { name = "Ribbon" }; m.vertices = verts; m.uv = uvs; m.triangles = tris; m.RecalculateNormals(); m.RecalculateBounds();
             return m;
         }
+
+        /// <summary>A clump of thin grass, reed or fern blades. Each blade is a bent, tapered strip with two faces.</summary>
+        public static Mesh GrassClump(int seed, int blades, float height, float width, float spread)
+        {
+            var verts = new List<Vector3>(); var uvs = new List<Vector2>(); var tris = new List<int>();
+            var rng = new System.Random(seed * 7919 + 13);
+            for (int b = 0; b < blades; b++)
+            {
+                float ang = (float)rng.NextDouble() * Mathf.PI * 2f;
+                float rad = (float)rng.NextDouble() * spread;
+                Vector3 b0 = new Vector3(Mathf.Cos(ang) * rad, 0f, Mathf.Sin(ang) * rad);
+                float yaw = (float)rng.NextDouble() * Mathf.PI * 2f;
+                float lean = ((float)rng.NextDouble() - 0.5f) * 0.85f;
+                float h = height * (0.62f + (float)rng.NextDouble() * 0.55f);
+                float w = width * (0.75f + (float)rng.NextDouble() * 0.5f);
+                Vector3 side = new Vector3(Mathf.Cos(yaw), 0f, Mathf.Sin(yaw));
+                Vector3 leanDir = new Vector3(-side.z, 0f, side.x);
+                int start = verts.Count;
+                const int segs = 3;
+                for (int s = 0; s <= segs; s++)
+                {
+                    float t = s / (float)segs;
+                    float hw = w * 0.5f * Mathf.Pow(1f - t, 0.85f);
+                    Vector3 c = b0 + Vector3.up * (h * t) + leanDir * (lean * h * t * t);
+                    verts.Add(c - side * hw); uvs.Add(new Vector2(0f, t));
+                    verts.Add(c + side * hw); uvs.Add(new Vector2(1f, t));
+                }
+                for (int s = 0; s < segs; s++)
+                {
+                    int a = start + s * 2, b1 = a + 1, c1 = a + 2, d = a + 3;
+                    tris.Add(a); tris.Add(c1); tris.Add(b1); tris.Add(b1); tris.Add(c1); tris.Add(d);
+                    tris.Add(a); tris.Add(b1); tris.Add(c1); tris.Add(b1); tris.Add(d); tris.Add(c1);
+                }
+            }
+            var m = new Mesh { name = "GrassClump" };
+            m.SetVertices(verts); m.SetUVs(0, uvs); m.SetTriangles(tris, 0); m.RecalculateNormals(); m.RecalculateBounds();
+            return m;
+        }
     }
 }

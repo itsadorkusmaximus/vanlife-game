@@ -25,6 +25,7 @@ namespace Vanlife
         public static Material RustBody, RustStripe, RustMetal, BrokenGlass, FadedPaint, GrimePaint, DirtWood, DirtFloor, TarpCloth, SolarPanel;
         // Lifelike details: faces, fur, vehicle paint and lamps
         public static Material EyeWhite, IrisAmber, Pupil, Lips, BodyCream, HeadlightOn, TailLightOn, IndicatorAmber, BrakeDisc, Curtain;
+        public static Material MuzzleFlash, GrassBladeA, GrassBladeB, GrassBladeC, ReedBlade, YellowFlower, WhiteFlower, Moss;
         public static Texture2D GrassTex, DirtTex, SandTex, RockTex, WoodSidingTex, WoodFloorTex, RoofTex, BarkTex, FabricTex, ConcreteTex, PlasterTex, FurTex;
 
         static readonly string LitShader = "Universal Render Pipeline/Lit";
@@ -52,12 +53,18 @@ namespace Vanlife
 
         static void BuildTextures()
         {
-            GrassTex = MakeTex(256, 256, (x, y) =>
+            // Grass: dark and light green patches, dry straw patches and fine blade streaks at three scales.
+            GrassTex = MakeTex(512, 512, (x, y) =>
             {
-                float n = Mathf.PerlinNoise(x * 0.05f + 3.1f, y * 0.05f + 9.4f);
-                float n2 = Mathf.PerlinNoise(x * 0.21f + 17f, y * 0.21f + 2f);
-                float blade = Hash(x * 0.7f, y * 0.7f) * 0.09f;
-                return Mix(new Color(0.17f, 0.27f, 0.09f), new Color(0.36f, 0.46f, 0.17f), n * 0.7f + n2 * 0.3f) + new Color(blade * 0.35f, blade * 0.5f, blade * 0.1f, 0);
+                float big = Mathf.PerlinNoise(x * 0.012f + 3.1f, y * 0.012f + 9.4f);
+                float mid = Mathf.PerlinNoise(x * 0.05f + 3.1f, y * 0.05f + 9.4f);
+                float fine = Mathf.PerlinNoise(x * 0.24f + 17f, y * 0.24f + 2f);
+                float blade = Mathf.PerlinNoise(x * 0.55f + 1f, y * 0.06f + 4f) * 0.16f;
+                float grain = Hash(x * 1.3f, y * 1.3f) * 0.05f;
+                Color dark = new Color(0.11f, 0.21f, 0.07f), light = new Color(0.39f, 0.5f, 0.19f), dry = new Color(0.52f, 0.46f, 0.24f);
+                Color c = Mix(dark, light, Mathf.Clamp01(big * 0.42f + mid * 0.32f + fine * 0.2f + blade + grain));
+                float dryT = Mathf.Clamp01((Mathf.PerlinNoise(x * 0.02f + 31f, y * 0.02f + 12f) - 0.55f) * 3f);
+                return Color.Lerp(c, dry, dryT * 0.32f);
             });
             DirtTex = MakeTex(256, 256, (x, y) =>
             {
@@ -112,11 +119,14 @@ namespace Vanlife
                 float grain = 0.9f + Hash(x * 0.9f, y * 0.9f) * 0.15f;
                 Color c = new Color(0.2f, 0.2f, 0.22f) * tone * seam * grain; c.a = 1f; return c;
             });
-            BarkTex = MakeTex(128, 128, (x, y) =>
+            // Bark: deep vertical furrows, raised plates and a little green moss.
+            BarkTex = MakeTex(256, 256, (x, y) =>
             {
-                float n = Mathf.PerlinNoise(x * 0.19f, y * 0.045f + 8f);
-                float r = Mathf.Abs(Mathf.PerlinNoise(x * 0.35f + 5f, y * 0.03f) - 0.5f) * 2f;
-                return Mix(new Color(0.17f, 0.12f, 0.08f), new Color(0.38f, 0.29f, 0.2f), n * 0.7f + (1f - r) * 0.3f);
+                float n = Mathf.PerlinNoise(x * 0.06f, y * 0.022f + 8f);
+                float ridge = Mathf.Abs(Mathf.PerlinNoise(x * 0.12f + 5f, y * 0.018f) - 0.5f) * 2f;
+                float moss = Mathf.PerlinNoise(x * 0.03f + 11f, y * 0.03f + 4f);
+                Color bark = Mix(new Color(0.11f, 0.075f, 0.05f), new Color(0.43f, 0.33f, 0.23f), n * 0.5f + (1f - ridge) * 0.5f);
+                return Color.Lerp(bark, new Color(0.2f, 0.3f, 0.14f), Mathf.Clamp01((moss - 0.6f) * 2.5f) * 0.6f);
             });
             FabricTex = MakeTex(64, 64, (x, y) =>
             {
@@ -314,6 +324,16 @@ namespace Vanlife
             HeadlightOn = Emissive("HeadlightOn", new Color(1f, 0.96f, 0.88f), new Color(1f, 0.93f, 0.78f), 1.4f, null, 0.85f);
             TailLightOn = Emissive("TailLightOn", new Color(0.78f, 0.06f, 0.05f), new Color(1f, 0.08f, 0.04f), 1.2f, null, 0.75f);
             IndicatorAmber = Emissive("IndicatorAmber", new Color(0.92f, 0.5f, 0.06f), new Color(1f, 0.45f, 0.03f), 0.85f, null, 0.75f);
+
+            // Muzzle flash, ground cover, wildflowers and moss.
+            MuzzleFlash = Emissive("MuzzleFlash", new Color(1f, 0.85f, 0.4f), new Color(1f, 0.72f, 0.25f), 5.5f, null, 0.2f);
+            GrassBladeA = Make("GrassBladeA", new Color(0.34f, 0.46f, 0.17f), 0f, 0.1f, GrassTex); GrassBladeA.SetFloat("_Cull", 0f);
+            GrassBladeB = Make("GrassBladeB", new Color(0.42f, 0.5f, 0.2f), 0f, 0.1f, GrassTex); GrassBladeB.SetFloat("_Cull", 0f);
+            GrassBladeC = Make("GrassBladeC", new Color(0.28f, 0.4f, 0.14f), 0f, 0.1f, GrassTex); GrassBladeC.SetFloat("_Cull", 0f);
+            ReedBlade = Make("ReedBlade", new Color(0.5f, 0.52f, 0.24f), 0f, 0.1f, GrassTex); ReedBlade.SetFloat("_Cull", 0f);
+            YellowFlower = Emissive("YellowFlower", new Color(0.95f, 0.8f, 0.22f), new Color(0.7f, 0.55f, 0.12f), 0.25f, null, 0.4f);
+            WhiteFlower = Emissive("WhiteFlower", new Color(0.93f, 0.92f, 0.86f), new Color(0.45f, 0.45f, 0.4f), 0.2f, null, 0.4f);
+            Moss = Make("Moss", new Color(0.25f, 0.36f, 0.15f), 0f, 0.06f, GrassTex);
         }
 
         public static Material Get(string name) => cache.TryGetValue(name, out var m) ? m : null;

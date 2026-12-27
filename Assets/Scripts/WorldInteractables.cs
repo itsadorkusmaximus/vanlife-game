@@ -437,6 +437,8 @@ namespace Vanlife
                 if (rng.NextDouble() < 0.5) AddLoot(inv, parts, ItemId.Water, rng.Next(1, 3));
                 if (rng.NextDouble() < 0.35) AddLoot(inv, parts, ItemId.Herb, 1);
                 if (rng.NextDouble() < 0.25) AddLoot(inv, parts, ItemId.Bandage, 1);
+                if (rng.NextDouble() < 0.3) AddLoot(inv, parts, ItemId.Ammo, rng.Next(2, 6));
+                if (rng.NextDouble() < 0.15) AddLoot(inv, parts, ItemId.Shells, rng.Next(1, 4));
                 Remaining = 0f;
                 GameManager.I.Notify($"Scavenged {DisplayName}: {(parts.Count > 0 ? string.Join(", ", parts) : "nothing useful")}.");
                 return;

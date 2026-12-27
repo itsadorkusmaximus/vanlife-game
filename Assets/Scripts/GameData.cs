@@ -8,7 +8,8 @@ namespace Vanlife
     {
         Axe, Food, Water, Meal, CleanWater, Bandage,
         Wood, Stone, Scrap, Electronics, Fiber, Cloth, Fuel, Herb,
-        Spear, Machete, Club          // added at the end so older saves keep their item numbers
+        Spear, Machete, Club,         // added at the end so older saves keep their item numbers
+        Hide, Bone, RawMeat, CookedMeat, Ammo, Shells, Pistol, Revolver, Rifle, Shotgun
     }
 
     public enum PlaceCategory
@@ -129,6 +130,16 @@ namespace Vanlife
             Add(ItemId.Spear, "Stone Spear", "A long wooden spear with a stone point. Long reach (4.6 m) and 34 damage. Good for wolves and bears.", new Color(0.78f, 0.62f, 0.4f), true);
             Add(ItemId.Machete, "Scrap Machete", "A sharp blade ground from scrap. Fast swing (0.48 s) and 46 damage.", new Color(0.68f, 0.72f, 0.76f), true);
             Add(ItemId.Club, "Stone Club", "A heavy wooden club with a stone head. 28 damage.", new Color(0.6f, 0.46f, 0.3f), true);
+            Add(ItemId.Pistol, "9mm Pistol", "A semi-auto pistol. 36 damage, 45 m range. Select it and click to fire. Uses Ammo.", new Color(0.45f, 0.48f, 0.52f), true);
+            Add(ItemId.Revolver, "Revolver", ".44 revolver. 62 damage, 55 m range. Slow, hard hitting. Uses Ammo.", new Color(0.62f, 0.6f, 0.56f), true);
+            Add(ItemId.Rifle, "Hunting Rifle", "Bolt-action rifle with a scope. 115 damage, 110 m range. Uses Ammo.", new Color(0.5f, 0.38f, 0.24f), true);
+            Add(ItemId.Shotgun, "Pump Shotgun", "9 pellets of buckshot. Deadly up close. Uses Shotgun Shells.", new Color(0.7f, 0.45f, 0.22f), true);
+            Add(ItemId.Ammo, "Ammo", "Cartridges for the pistol, revolver and hunting rifle. Craft them from scrap and fuel.", new Color(0.85f, 0.72f, 0.3f));
+            Add(ItemId.Shells, "Shotgun Shells", "Red shells for the pump shotgun. Craft them from scrap, fuel and cloth.", new Color(0.78f, 0.2f, 0.16f));
+            Add(ItemId.Hide, "Animal Hide", "Tough leather cut from hunted animals. Used for crafting and trade.", new Color(0.58f, 0.4f, 0.26f));
+            Add(ItemId.Bone, "Bone", "A clean bone from a dead animal. Used for tools and trade.", new Color(0.88f, 0.85f, 0.76f));
+            Add(ItemId.RawMeat, "Raw Meat", "Fresh meat cut from a carcass. Cook it on a campfire or stove for a real meal.", new Color(0.72f, 0.26f, 0.26f), false, true);
+            Add(ItemId.CookedMeat, "Cooked Meat", "Roasted meat. Restores a lot of hunger and some health.", new Color(0.6f, 0.36f, 0.2f), false, true);
             Add(ItemId.Food, "Food", "A can or a ration. Eat to restore hunger.", new Color(0.86f, 0.55f, 0.24f), false, true);
             Add(ItemId.Water, "Water", "A bottle of water. Drink to restore thirst.", new Color(0.25f, 0.62f, 0.9f), false, true);
             Add(ItemId.Meal, "Cooked Meal", "A hot meal. Restores a lot of hunger and some health.", new Color(0.95f, 0.72f, 0.36f), false, true);
@@ -159,7 +170,11 @@ namespace Vanlife
         public ItemId Id;
         public string Name;
         public float Damage, Reach, Cooldown;
-        public int Style;      // 0 axe, 1 spear, 2 machete, 3 club (view model and pose)
+        public int Style;      // 0 axe, 1 spear, 2 machete, 3 club, 4 pistol, 5 revolver, 6 rifle, 7 shotgun (view model and pose)
+        public bool Gun;       // guns fire a ray instead of a swing and use ammunition
+        public ItemId Ammo;    // ammunition item for guns
+        public int Pellets;    // 1 for a single round, 9 for buckshot
+        public float Spread;   // random aim cone in degrees
     }
 
     public static class WeaponCatalog
@@ -170,6 +185,10 @@ namespace Vanlife
             new WeaponDef { Id = ItemId.Spear, Name = "Stone Spear", Damage = 34f, Reach = 4.6f, Cooldown = 0.72f, Style = 1 },
             new WeaponDef { Id = ItemId.Machete, Name = "Scrap Machete", Damage = 46f, Reach = 3.2f, Cooldown = 0.48f, Style = 2 },
             new WeaponDef { Id = ItemId.Club, Name = "Stone Club", Damage = 28f, Reach = 3.0f, Cooldown = 0.62f, Style = 3 },
+            new WeaponDef { Id = ItemId.Pistol, Name = "9mm Pistol", Damage = 36f, Reach = 45f, Cooldown = 0.32f, Style = 4, Gun = true, Ammo = ItemId.Ammo, Pellets = 1, Spread = 0.7f },
+            new WeaponDef { Id = ItemId.Revolver, Name = "Revolver", Damage = 62f, Reach = 55f, Cooldown = 0.62f, Style = 5, Gun = true, Ammo = ItemId.Ammo, Pellets = 1, Spread = 0.5f },
+            new WeaponDef { Id = ItemId.Rifle, Name = "Hunting Rifle", Damage = 115f, Reach = 110f, Cooldown = 1.15f, Style = 6, Gun = true, Ammo = ItemId.Ammo, Pellets = 1, Spread = 0.2f },
+            new WeaponDef { Id = ItemId.Shotgun, Name = "Pump Shotgun", Damage = 15f, Reach = 26f, Cooldown = 0.9f, Style = 7, Gun = true, Ammo = ItemId.Shells, Pellets = 9, Spread = 4.5f },
         };
 
         public static bool TryGet(ItemId id, out WeaponDef def)
@@ -382,6 +401,20 @@ namespace Vanlife
                 Costs = new[] { new Cost(ItemId.Scrap, 4), new Cost(ItemId.Cloth, 1) } },
             new RecipeDef { Id = "club", Name = "Stone Club", Description = "28 damage. Cheap and sturdy.", Output = ItemId.Club, OutputCount = 1,
                 Costs = new[] { new Cost(ItemId.Wood, 4), new Cost(ItemId.Stone, 2) } },
+            new RecipeDef { Id = "pistol", Name = "9mm Pistol", Description = "Semi-auto gun. 36 damage, 45 m range. Uses Ammo.", Output = ItemId.Pistol, OutputCount = 1,
+                Costs = new[] { new Cost(ItemId.Scrap, 6), new Cost(ItemId.Wood, 1), new Cost(ItemId.Electronics, 1) } },
+            new RecipeDef { Id = "revolver", Name = "Revolver", Description = "62 damage, 55 m range. Slow and hard hitting.", Output = ItemId.Revolver, OutputCount = 1,
+                Costs = new[] { new Cost(ItemId.Scrap, 8), new Cost(ItemId.Wood, 1) } },
+            new RecipeDef { Id = "rifle", Name = "Hunting Rifle", Description = "Scoped rifle. 115 damage, 110 m range. One shot drops a deer.", Output = ItemId.Rifle, OutputCount = 1,
+                Costs = new[] { new Cost(ItemId.Scrap, 10), new Cost(ItemId.Wood, 4), new Cost(ItemId.Electronics, 1) } },
+            new RecipeDef { Id = "shotgun", Name = "Pump Shotgun", Description = "9 pellets of buckshot. Deadly up close. Uses Shells.", Output = ItemId.Shotgun, OutputCount = 1,
+                Costs = new[] { new Cost(ItemId.Scrap, 10), new Cost(ItemId.Wood, 4), new Cost(ItemId.Cloth, 1) } },
+            new RecipeDef { Id = "ammo", Name = "Ammo x8", Description = "Cartridges for the pistol, revolver and rifle.", Output = ItemId.Ammo, OutputCount = 8,
+                Costs = new[] { new Cost(ItemId.Scrap, 2), new Cost(ItemId.Fuel, 1) } },
+            new RecipeDef { Id = "shells", Name = "Shotgun Shells x4", Description = "Buckshot shells for the pump shotgun.", Output = ItemId.Shells, OutputCount = 4,
+                Costs = new[] { new Cost(ItemId.Scrap, 2), new Cost(ItemId.Fuel, 1), new Cost(ItemId.Cloth, 1) } },
+            new RecipeDef { Id = "cooked_meat", Name = "Cooked Meat", Description = "Roast raw meat from a carcass. Restores 50 hunger and 10 health.", Output = ItemId.CookedMeat, OutputCount = 1,
+                Costs = new[] { new Cost(ItemId.RawMeat, 1), new Cost(ItemId.Fuel, 1) } },
             new RecipeDef { Id = "bandage", Name = "Bandage", Description = "Heals 35 health. Needs Cloth and a Herb.", Output = ItemId.Bandage, OutputCount = 1,
                 Costs = new[] { new Cost(ItemId.Cloth, 1), new Cost(ItemId.Herb, 1) } },
             new RecipeDef { Id = "meal", Name = "Cooked Meal", Description = "Restores 65 hunger and 15 health.", Output = ItemId.Meal, OutputCount = 1,

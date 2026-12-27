@@ -67,7 +67,7 @@ namespace Vanlife
         static readonly Color Good = new Color(0.46f, 0.9f, 0.55f);
         static readonly Color Bad = new Color(1f, 0.42f, 0.36f);
 
-        GUIStyle panel = null!, panelSoft = null!, button = null!, buttonCenter = null!, buttonAccent = null!, tab = null!, tabActive = null!, itemBtn = null!;
+        GUIStyle panel = null!, panelSoft = null!, button = null!, buttonCenter = null!, buttonAccent = null!, tab = null!, tabActive = null!, itemBtn = null!, recipeBtn = null!;
         GUIStyle label = null!, small = null!, tiny = null!, h1 = null!, h1Build = null!, h2 = null!, h3 = null!, center = null!, title = null!, subtitle = null!, big = null!, hotbarName = null!, hotKey = null!, overlay = null!;
         Texture2D whiteTex = null!;
         bool stylesReady;
@@ -247,6 +247,8 @@ namespace Vanlife
             tabActive.padding = new RectOffset(6, 6, 4, 4);
             itemBtn = new GUIStyle(); StyleButton(itemBtn, 18, TextAnchor.MiddleLeft, new Color(0.1f, 0.125f, 0.15f, 0.96f), new Color(0.17f, 0.21f, 0.25f, 1f), new Color(0.32f, 0.25f, 0.14f, 1f), Text);
             itemBtn.padding = new RectOffset(14, 12, 6, 6);
+            recipeBtn = new GUIStyle(itemBtn); StyleButton(recipeBtn, 14, TextAnchor.MiddleLeft, new Color(0.1f, 0.125f, 0.15f, 0.96f), new Color(0.17f, 0.21f, 0.25f, 1f), new Color(0.32f, 0.25f, 0.14f, 1f), Text);
+            recipeBtn.padding = new RectOffset(10, 8, 4, 4);
 
             label = MakeStyle(20, Text, TextAnchor.MiddleLeft);
             small = MakeStyle(15, Muted, TextAnchor.UpperLeft, true);
@@ -577,7 +579,8 @@ namespace Vanlife
             {
                 var idef = ItemCatalog.Get(selected.item);
                 bool placing = game.Build != null && game.Build.IsBusy;
-                string extra = placing ? "  ·  placing..." : idef.Consumable ? "  ·  [F] Use" : idef.Tool ? "  ·  [LMB] Swing / gather" : "";
+                string extra = placing ? "  ·  placing..." : idef.Consumable ? "  ·  [F] Use"
+                    : idef.Tool ? (WeaponCatalog.TryGet(selected.item, out WeaponDef held) && held.Gun ? $"  ·  [LMB] Fire  ·  {ItemCatalog.Get(held.Ammo).Name}: {game.Inventory.Count(held.Ammo)}" : "  ·  [LMB] Swing / gather") : "";
                 GUI.Label(new Rect(x0, y0 - 28, total, 24), $"Selected: {idef.Name}{extra}", MakeStyle(17, Text, TextAnchor.MiddleCenter, false, true));
             }
         }
@@ -654,7 +657,7 @@ namespace Vanlife
         void DrawInventory()
         {
             Fill(new Rect(0, 0, vw, VH), new Color(0.01f, 0.015f, 0.02f, 0.4f));
-            float w = 1080f, h = 690f, x = (vw - w) * 0.5f, y = (VH - h) * 0.5f - 10f;
+            float w = 1180f, h = 690f, x = (vw - w) * 0.5f, y = (VH - h) * 0.5f - 10f;
             DrawPanel(new Rect(x, y, w, h), panel);
             GUI.Label(new Rect(x + 28, y + 18, 620, 48), "BACKPACK & CRAFTING", h1Build);
             if (GUI.Button(new Rect(x + w - 162, y + 24, 136, 36), "Close [Tab]", buttonCenter)) { invOpen = false; return; }
@@ -693,22 +696,28 @@ namespace Vanlife
             }
             else GUI.Label(new Rect(hr.x + 16, hr.y + 28, hr.width - 32, 30), "Click a slot to select it. Click a backpack slot to swap it with the selected hotbar slot (or use keys 1-6).", small);
 
-            // right: crafting
-            float cx = x + 580, cy = y + 96, cw = w - 610;
+            // right: crafting, two compact columns so every recipe fits on the panel
+            float cx = x + 580, cy = y + 96, cw = w - 608;
             GUI.Label(new Rect(cx, y + 66, cw, 24), "CRAFTING", h3);
+            int perCol = Mathf.CeilToInt(RecipeCatalog.All.Count / 2f);
+            float colW = (cw - 8f) * 0.5f;
+            string hoveredRecipe = "";
             for (int i = 0; i < RecipeCatalog.All.Count; i++)
             {
                 var r = RecipeCatalog.All[i];
                 bool afford = game.Inventory.CanAfford(r.Costs); bool blockAxe = r.Id == "axe" && game.Inventory.Count(ItemId.Axe) > 0;
                 Color old = GUI.backgroundColor; if (!afford || blockAxe) GUI.backgroundColor = new Color(0.68f, 0.55f, 0.55f, 1f);
-                Rect br = new Rect(cx, cy + i * 106f, cw, 96f);
-                string txt = $"<b>{r.Name}</b>   {r.CostText()}\n{r.Description}" + (blockAxe ? "\n(You already own a Stone Axe)" : "");
-                if (GUI.Button(br, txt, itemBtn)) Craft(r);
+                int col = i / perCol, row = i % perCol;
+                Rect br = new Rect(cx + col * (colW + 8f), cy + row * 62f, colW, 56f);
+                string txt = $"<b>{r.Name}</b>   {r.CostText()}" + (blockAxe ? "  (owned)" : "");
+                if (GUI.Button(br, txt, recipeBtn)) Craft(r);
                 GUI.backgroundColor = old;
+                if (Hover(br)) hoveredRecipe = r.Description + (afford ? "" : "  (missing materials)");
             }
-            Rect tip = new Rect(cx, cy + RecipeCatalog.All.Count * 106f + 6f, cw, 86f);
+            Rect tip = new Rect(cx, cy + perCol * 62f + 8f, cw, 84f);
             DrawPanel(tip, panelSoft);
-            GUI.Label(new Rect(tip.x + 14, tip.y + 9, tip.width - 28, 68), "Building uses the same materials. Open the catalog with [B]. Cook meals at a campfire or stove, and fill water bottles at a lake, barrel or water system.", tiny);
+            string craftHint = hoveredRecipe != "" ? hoveredRecipe : "Hover a recipe to see what it does. Building uses the same materials [B]. Cook meat at a campfire or stove, and fill water bottles at a lake, barrel or water system.";
+            GUI.Label(new Rect(tip.x + 14, tip.y + 9, tip.width - 28, 68), craftHint, tiny);
         }
 
         /// <summary>Slot click in the backpack panel: first 6 slots select, the rest swap with the selected slot.</summary>

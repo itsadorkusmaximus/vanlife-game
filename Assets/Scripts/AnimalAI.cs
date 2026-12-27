@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Vanlife
@@ -33,10 +34,12 @@ namespace Vanlife
                 case "Deer": Hostile = false; MaxHealth = Health = 48; WalkSpeed = 1.2f; RunSpeed = 6.0f; FleeRange = 13f; DetectRange = 0f; DisplayName = "Deer"; DropFood = 3; break;
                 case "Wolf": Hostile = true; MaxHealth = Health = 62; WalkSpeed = 1.8f; RunSpeed = 5.2f; Damage = 9f; DetectRange = 20f; AttackRange = 2.0f; DisplayName = "Wolf"; DropFood = 1; break;
                 case "Bear": Hostile = true; MaxHealth = Health = 145; WalkSpeed = 1.3f; RunSpeed = 4.3f; Damage = 22f; DetectRange = 24f; AttackRange = 2.4f; DisplayName = "Bear"; DropFood = 4; break;
+                case "Fox": Hostile = false; MaxHealth = Health = 30; WalkSpeed = 1.6f; RunSpeed = 6.4f; FleeRange = 15f; DetectRange = 0f; DisplayName = "Fox"; DropFood = 1; break;
+                case "Boar": Hostile = true; MaxHealth = Health = 85; WalkSpeed = 1.4f; RunSpeed = 5.0f; Damage = 16f; DetectRange = 13f; AttackRange = 2.0f; DisplayName = "Boar"; DropFood = 3; break;
             }
             cc = gameObject.AddComponent<CharacterController>();
-            cc.height = species == "Rabbit" ? 0.4f : species == "Wolf" ? 0.9f : species == "Deer" ? 1.5f : 1.75f;
-            cc.radius = species == "Rabbit" ? 0.2f : species == "Wolf" ? 0.34f : species == "Deer" ? 0.36f : 0.5f;
+            cc.height = species == "Rabbit" ? 0.4f : species == "Wolf" ? 0.9f : species == "Deer" ? 1.5f : species == "Fox" ? 0.62f : species == "Boar" ? 0.95f : 1.75f;
+            cc.radius = species == "Rabbit" ? 0.2f : species == "Wolf" ? 0.34f : species == "Deer" ? 0.36f : species == "Fox" ? 0.26f : species == "Boar" ? 0.4f : 0.5f;
             cc.center = new Vector3(0, cc.height * 0.5f, 0);
             cc.stepOffset = 0.35f; cc.slopeLimit = 42f;
             gameObject.layer = Layers.Interact;
@@ -132,7 +135,7 @@ namespace Vanlife
             if (rig == null) { visual.localPosition = Vector3.zero; return; }
             float sb = rig.Seed;
             bool rabbit = Species == "Rabbit";
-            float stride = rabbit ? 0.4f : Species == "Deer" ? 1.3f : Species == "Wolf" ? 0.95f : 1.15f;
+            float stride = rabbit ? 0.4f : Species == "Deer" ? 1.3f : Species == "Wolf" ? 0.95f : Species == "Fox" ? 0.72f : Species == "Boar" ? 0.85f : 1.15f;
             moveBlend = Mathf.MoveTowards(moveBlend, speedNow > 0.15f ? 1f : 0f, dt * 4.5f);
             if (moveBlend > 0.01f) cycle += dt * Mathf.Max(0.6f, speedNow) / stride * Mathf.PI * 2f;
             float run = Mathf.InverseLerp(WalkSpeed * 1.6f, RunSpeed, speedNow);
@@ -152,7 +155,7 @@ namespace Vanlife
                 }
             }
             // Body bounce, pitch and roll follow the stride.
-            float bobAmp = rabbit ? 0.09f : Species == "Bear" ? 0.025f : 0.035f;
+            float bobAmp = rabbit ? 0.09f : Species == "Bear" ? 0.025f : Species == "Boar" ? 0.03f : 0.035f;
             float bob = (rabbit ? Mathf.Abs(Mathf.Sin(cycle)) : Mathf.Abs(Mathf.Sin(cycle + 0.6f))) * bobAmp * moveBlend;
             visual.localPosition = new Vector3(0f, bob, 0f);
             visual.localRotation = Quaternion.Euler(
@@ -168,13 +171,13 @@ namespace Vanlife
 
             if (rig.Neck != null)
             {
-                float grazeNeck = Species == "Deer" ? 80f : Species == "Rabbit" ? 10f : Species == "Bear" ? 16f : 24f;
+                float grazeNeck = Species == "Deer" ? 80f : Species == "Rabbit" ? 10f : Species == "Bear" ? 16f : Species == "Boar" ? 34f : Species == "Fox" ? 34f : 24f;
                 float neckX = rig.NeckRestEuler.x + Mathf.Sin(t * 0.63f + 0.7f) * 2.5f + Mathf.Sin(cycle * 2f) * 2.5f * moveBlend + grazeBlend * grazeNeck;
                 rig.Neck.localRotation = Quaternion.Euler(neckX, Mathf.Sin(t * 0.37f) * 4f * (1f - grazeBlend), 0f);
             }
             if (rig.Head != null)
             {
-                float grazeHead = Species == "Deer" ? -64f : Species == "Rabbit" ? -6f : Species == "Bear" ? -14f : -20f;
+                float grazeHead = Species == "Deer" ? -64f : Species == "Rabbit" ? -6f : Species == "Bear" ? -14f : Species == "Boar" ? -30f : Species == "Fox" ? -32f : -20f;
                 float headX = rig.HeadRestEuler.x - Mathf.Sin(cycle * 2f + 0.3f) * 2f * moveBlend + grazeBlend * grazeHead + Mathf.Sin(t * 0.9f) * 1.5f * (1f - moveBlend);
                 float lookYaw = Mathf.Sin(t * 0.31f) * 10f * (1f - moveBlend) * (1f - grazeBlend);
                 rig.Head.localRotation = Quaternion.Euler(headX, lookYaw, 0f);
@@ -183,8 +186,8 @@ namespace Vanlife
                 rig.Jaw.localRotation = Quaternion.Euler(Mathf.Sin(t * 6.5f) * 7f * grazeBlend, 0f, 0f);
             if (rig.Tail != null)
             {
-                float sway = Species == "Wolf" ? 16f : Species == "Deer" ? 10f : Species == "Rabbit" ? 6f : 4f;
-                float wag = Mathf.Sin(t * (Species == "Wolf" ? 2.6f : 1.8f)) * sway * (0.35f + 0.65f * moveBlend);
+                float sway = Species == "Wolf" ? 16f : Species == "Fox" ? 20f : Species == "Deer" ? 10f : Species == "Rabbit" ? 6f : Species == "Boar" ? 5f : 4f;
+                float wag = Mathf.Sin(t * (Species == "Wolf" ? 2.6f : Species == "Fox" ? 2.9f : 1.8f)) * sway * (0.35f + 0.65f * moveBlend);
                 rig.Tail.localRotation = Quaternion.Euler(rig.TailRestEuler.x + Mathf.Sin(cycle * 2f) * 4f * moveBlend, rig.TailRestEuler.y + wag, rig.TailRestEuler.z);
             }
             float twitch = Mathf.Max(0f, Mathf.Sin(t * 2.7f + sb)) * Mathf.Max(0f, Mathf.Sin(t * 9.3f)) * 14f;
@@ -218,21 +221,88 @@ namespace Vanlife
             if (Health <= 0f) Die();
         }
 
+        /// <summary>Meat, hide and bone the player can take from the carcass of this species.</summary>
+        public List<InvSlot> CorpseLoot()
+        {
+            var list = new List<InvSlot>();
+            switch (Species)
+            {
+                case "Rabbit": list.Add(new InvSlot(ItemId.RawMeat, 1)); list.Add(new InvSlot(ItemId.Hide, 1)); break;
+                case "Deer": list.Add(new InvSlot(ItemId.RawMeat, 3)); list.Add(new InvSlot(ItemId.Hide, 1)); list.Add(new InvSlot(ItemId.Bone, 1)); break;
+                case "Wolf": list.Add(new InvSlot(ItemId.RawMeat, 1)); list.Add(new InvSlot(ItemId.Hide, 1)); list.Add(new InvSlot(ItemId.Bone, 1)); break;
+                case "Fox": list.Add(new InvSlot(ItemId.RawMeat, 1)); list.Add(new InvSlot(ItemId.Hide, 1)); list.Add(new InvSlot(ItemId.Bone, 1)); break;
+                case "Boar": list.Add(new InvSlot(ItemId.RawMeat, 3)); list.Add(new InvSlot(ItemId.Hide, 1)); list.Add(new InvSlot(ItemId.Bone, 1)); break;
+                default: list.Add(new InvSlot(ItemId.RawMeat, 3)); list.Add(new InvSlot(ItemId.Hide, 2)); list.Add(new InvSlot(ItemId.Bone, 1)); break;   // Bear
+            }
+            return list;
+        }
+
         void Die()
         {
             dead = true;
             var gm = GameManager.I;
-            int food = DropFood;
-            if (gm != null && gm.Inventory != null)
+            if (cc != null) Destroy(cc);
+            cc = null;
+            if (visual != null)
             {
-                gm.Inventory.Add(ItemId.Food, food);
-                int cloth = Species == "Bear" || Species == "Deer" ? 1 : 0;
-                if (cloth > 0) gm.Inventory.Add(ItemId.Cloth, cloth);
-                gm.Notify($"Hunted {DisplayName}: +{food} Food{(cloth > 0 ? "  +1 Cloth" : "")}.");
+                // The body falls onto its side.
+                visual.localRotation = Quaternion.Euler(0f, 0f, 88f);
+                visual.localPosition = new Vector3(0f, 0.16f, 0f);
             }
-            if (cc != null) cc.enabled = false;
-            if (visual != null) visual.localRotation = Quaternion.Euler(0, 0, 88f);
-            Destroy(gameObject, 0.15f);
+            // The carcass stays in the world. Walk up and press [E] to take meat, hide and bone.
+            float len = Species == "Rabbit" ? 0.4f : Species == "Fox" ? 0.85f : Species == "Wolf" ? 1.15f : Species == "Boar" ? 1.3f : 1.5f;
+            var box = gameObject.AddComponent<BoxCollider>();
+            box.center = new Vector3(0f, 0.24f, 0f);
+            box.size = new Vector3(len * 0.62f, 0.48f, len);
+            var corpse = gameObject.AddComponent<AnimalCorpse>();
+            corpse.Setup(Species, DisplayName, CorpseLoot());
+            if (gm != null) gm.Notify(DisplayName + " is down. Walk up and press [E] to butcher it.");
+            Destroy(this);
+        }
+    }
+
+    /// <summary>Carcass of a dead animal. The player takes meat, hide and bone from it with [E].</summary>
+    public class AnimalCorpse : InteractableBase
+    {
+        public string Species = "Deer";
+        public string DisplayName = "Deer";
+        readonly List<InvSlot> loot = new List<InvSlot>();
+
+        public void Setup(string species, string displayName, List<InvSlot> items)
+        {
+            Species = species; DisplayName = displayName; loot.Clear();
+            foreach (var s in items) loot.Add(s);
+            Destroy(gameObject, 420f);   // the carcass rots away after seven minutes
+        }
+
+        public int Remaining()
+        {
+            int n = 0;
+            for (int i = 0; i < loot.Count; i++) if (loot[i].count > 0) n += loot[i].count;
+            return n;
+        }
+
+        public override string Prompt(PlayerController p)
+        {
+            int n = Remaining();
+            return n > 0 ? $"[E] Butcher {DisplayName} ({n} left)" : $"{DisplayName} carcass (empty)";
+        }
+
+        public override void Interact(PlayerController p)
+        {
+            if (p == null) return;
+            var inv = p.Inventory;
+            if (inv == null) return;
+            for (int i = 0; i < loot.Count; i++)
+            {
+                if (loot[i].count <= 0) continue;
+                int added = inv.Add(loot[i].item, 1);
+                if (added <= 0) { if (GameManager.I != null) GameManager.I.Notify("Your backpack is full."); return; }
+                loot[i] = new InvSlot(loot[i].item, loot[i].count - 1);
+                int left = Remaining();
+                if (GameManager.I != null) GameManager.I.Notify($"+1 {ItemCatalog.Get(loot[i].item).Name} from the {DisplayName}" + (left > 0 ? $" ({left} left)." : "."));
+                return;
+            }
         }
     }
 

@@ -29,8 +29,9 @@ namespace Vanlife
         float interactCooldown;
         float lastDamageTime = -99f;
         float swimDelay;
-        Transform?[] viewWeapons = new Transform?[4];   // 0 axe, 1 spear, 2 machete, 3 club
-        float swingT;
+        Transform?[] viewWeapons = new Transform?[8];   // 0 axe, 1 spear, 2 machete, 3 club, 4 pistol, 5 revolver, 6 rifle, 7 shotgun
+        Transform?[] viewFlashes = new Transform?[8];
+        float swingT, flashT;
         InteractableBase? targetInteractable;
         PlacedObject? targetPlaced;
         VehicleHome? targetVehicle;
@@ -121,13 +122,96 @@ namespace Vanlife
             VisualFactory.Round(club, "Spike", new Vector3(0.1f, 0.3f, 0), new Vector3(0.07f, 0.09f, 0.07f), 0.02f, AssetLibrary.StoneTop, default, false);
             viewWeapons[3] = club;
 
+            // 4: 9mm Pistol
+            var pistol = new GameObject("ViewPistol").transform;
+            pistol.SetParent(Cam.transform, false);
+            pistol.localPosition = new Vector3(0.3f, -0.3f, 0.52f);
+            pistol.localRotation = Quaternion.Euler(-6f, -8f, 0f);
+            pistol.localScale = Vector3.one * 0.62f;
+            VisualFactory.Round(pistol, "Slide", new Vector3(0, 0.05f, 0.05f), new Vector3(0.06f, 0.075f, 0.34f), 0.012f, AssetLibrary.MetalDark, default, false);
+            VisualFactory.Round(pistol, "Barrel", new Vector3(0, 0.045f, 0.21f), new Vector3(0.035f, 0.035f, 0.1f), 0.01f, AssetLibrary.MetalLight, default, false);
+            VisualFactory.Round(pistol, "Frame", new Vector3(0, -0.005f, 0.02f), new Vector3(0.055f, 0.05f, 0.24f), 0.012f, AssetLibrary.BlackPlastic, default, false);
+            VisualFactory.Round(pistol, "Grip", new Vector3(0, -0.12f, -0.05f), new Vector3(0.055f, 0.2f, 0.09f), 0.018f, AssetLibrary.BlackPlastic, new Vector3(-14f, 0f, 0f), false);
+            VisualFactory.Round(pistol, "TriggerGuard", new Vector3(0, -0.055f, 0.03f), new Vector3(0.03f, 0.03f, 0.09f), 0.008f, AssetLibrary.MetalDark, default, false);
+            VisualFactory.Round(pistol, "SightRear", new Vector3(0, 0.095f, -0.07f), new Vector3(0.05f, 0.022f, 0.025f), 0.006f, AssetLibrary.MetalDark, default, false);
+            VisualFactory.Round(pistol, "SightFront", new Vector3(0, 0.095f, 0.2f), new Vector3(0.02f, 0.025f, 0.02f), 0.005f, AssetLibrary.MetalDark, default, false);
+            viewWeapons[4] = pistol;
+            viewFlashes[4] = MuzzleFlash(pistol, new Vector3(0f, 0.045f, 0.29f));
+
+            // 5: Revolver
+            var revolver = new GameObject("ViewRevolver").transform;
+            revolver.SetParent(Cam.transform, false);
+            revolver.localPosition = new Vector3(0.3f, -0.31f, 0.54f);
+            revolver.localRotation = Quaternion.Euler(-8f, -10f, 0f);
+            revolver.localScale = Vector3.one * 0.62f;
+            VisualFactory.Round(revolver, "Barrel", new Vector3(0, 0.04f, 0.2f), new Vector3(0.04f, 0.05f, 0.3f), 0.012f, AssetLibrary.MetalLight, default, false);
+            VisualFactory.Round(revolver, "Underlug", new Vector3(0, 0.01f, 0.16f), new Vector3(0.03f, 0.03f, 0.24f), 0.01f, AssetLibrary.MetalDark, default, false);
+            VisualFactory.Round(revolver, "Cylinder", new Vector3(0, 0.03f, 0f), new Vector3(0.08f, 0.088f, 0.13f), 0.03f, AssetLibrary.MetalLight, default, false);
+            VisualFactory.Round(revolver, "Frame", new Vector3(0, 0.02f, -0.06f), new Vector3(0.055f, 0.09f, 0.16f), 0.014f, AssetLibrary.MetalDark, default, false);
+            VisualFactory.Round(revolver, "TopStrap", new Vector3(0, 0.078f, -0.02f), new Vector3(0.03f, 0.02f, 0.22f), 0.008f, AssetLibrary.MetalDark, default, false);
+            VisualFactory.Round(revolver, "Grip", new Vector3(0, -0.1f, -0.11f), new Vector3(0.055f, 0.19f, 0.09f), 0.02f, AssetLibrary.WoodFurniture, new Vector3(-18f, 0f, 0f), false);
+            VisualFactory.Round(revolver, "Hammer", new Vector3(0, 0.09f, -0.13f), new Vector3(0.025f, 0.045f, 0.03f), 0.008f, AssetLibrary.MetalDark, new Vector3(20f, 0f, 0f), false);
+            VisualFactory.Round(revolver, "TriggerGuard", new Vector3(0, -0.05f, 0.02f), new Vector3(0.03f, 0.035f, 0.08f), 0.01f, AssetLibrary.MetalDark, default, false);
+            VisualFactory.Round(revolver, "SightFront", new Vector3(0, 0.082f, 0.31f), new Vector3(0.015f, 0.02f, 0.02f), 0.005f, AssetLibrary.MetalDark, default, false);
+            viewWeapons[5] = revolver;
+            viewFlashes[5] = MuzzleFlash(revolver, new Vector3(0f, 0.04f, 0.37f));
+
+            // 6: Hunting Rifle with a wooden stock and a scope
+            var rifle = new GameObject("ViewRifle").transform;
+            rifle.SetParent(Cam.transform, false);
+            rifle.localPosition = new Vector3(0.27f, -0.27f, 0.42f);
+            rifle.localRotation = Quaternion.Euler(-3f, -5f, 0f);
+            rifle.localScale = Vector3.one * 0.62f;
+            VisualFactory.Round(rifle, "Stock", new Vector3(0, -0.06f, -0.26f), new Vector3(0.07f, 0.14f, 0.42f), 0.02f, AssetLibrary.WoodFurniture, new Vector3(-8f, 0f, 0f), false);
+            VisualFactory.Round(rifle, "Butt", new Vector3(0, -0.09f, -0.47f), new Vector3(0.075f, 0.17f, 0.08f), 0.025f, AssetLibrary.WoodDark, default, false);
+            VisualFactory.Round(rifle, "Receiver", new Vector3(0f, 0f, 0f), new Vector3(0.075f, 0.1f, 0.34f), 0.018f, AssetLibrary.MetalDark, default, false);
+            VisualFactory.Round(rifle, "Barrel", new Vector3(0f, 0.03f, 0.55f), new Vector3(0.035f, 0.035f, 0.8f), 0.015f, AssetLibrary.MetalLight, default, false);
+            VisualFactory.Round(rifle, "BarrelBand", new Vector3(0f, 0.02f, 0.22f), new Vector3(0.06f, 0.065f, 0.05f), 0.012f, AssetLibrary.MetalDark, default, false);
+            VisualFactory.Round(rifle, "Forend", new Vector3(0f, -0.025f, 0.3f), new Vector3(0.065f, 0.06f, 0.3f), 0.02f, AssetLibrary.WoodFurniture, default, false);
+            VisualFactory.Round(rifle, "Scope", new Vector3(0f, 0.12f, 0.04f), new Vector3(0.05f, 0.05f, 0.32f), 0.024f, AssetLibrary.MetalDark, default, false);
+            VisualFactory.Round(rifle, "ScopeBell", new Vector3(0f, 0.12f, 0.22f), new Vector3(0.07f, 0.07f, 0.08f), 0.034f, AssetLibrary.MetalDark, default, false);
+            VisualFactory.Round(rifle, "ScopeEye", new Vector3(0f, 0.12f, -0.14f), new Vector3(0.065f, 0.065f, 0.07f), 0.03f, AssetLibrary.MetalDark, default, false);
+            VisualFactory.Box(rifle, "MountA", new Vector3(0f, 0.085f, 0.16f), new Vector3(0.03f, 0.05f, 0.04f), AssetLibrary.MetalDark);
+            VisualFactory.Box(rifle, "MountB", new Vector3(0f, 0.085f, -0.08f), new Vector3(0.03f, 0.05f, 0.04f), AssetLibrary.MetalDark);
+            VisualFactory.Round(rifle, "TriggerGuard", new Vector3(0f, -0.08f, -0.06f), new Vector3(0.03f, 0.035f, 0.1f), 0.01f, AssetLibrary.MetalDark, default, false);
+            VisualFactory.Round(rifle, "Bolt", new Vector3(0.055f, 0.02f, -0.04f), new Vector3(0.05f, 0.028f, 0.028f), 0.01f, AssetLibrary.MetalLight, default, false);
+            viewWeapons[6] = rifle;
+            viewFlashes[6] = MuzzleFlash(rifle, new Vector3(0f, 0.03f, 0.98f));
+
+            // 7: Pump Shotgun
+            var shotgun = new GameObject("ViewShotgun").transform;
+            shotgun.SetParent(Cam.transform, false);
+            shotgun.localPosition = new Vector3(0.28f, -0.28f, 0.44f);
+            shotgun.localRotation = Quaternion.Euler(-4f, -6f, 0f);
+            shotgun.localScale = Vector3.one * 0.62f;
+            VisualFactory.Round(shotgun, "Stock", new Vector3(0, -0.06f, -0.26f), new Vector3(0.07f, 0.14f, 0.42f), 0.02f, AssetLibrary.WoodFurniture, new Vector3(-8f, 0f, 0f), false);
+            VisualFactory.Round(shotgun, "Butt", new Vector3(0, -0.09f, -0.47f), new Vector3(0.075f, 0.17f, 0.08f), 0.025f, AssetLibrary.WoodDark, default, false);
+            VisualFactory.Round(shotgun, "Receiver", new Vector3(0f, 0f, 0f), new Vector3(0.075f, 0.1f, 0.3f), 0.018f, AssetLibrary.MetalDark, default, false);
+            VisualFactory.Round(shotgun, "Barrel", new Vector3(0f, 0.035f, 0.5f), new Vector3(0.042f, 0.042f, 0.72f), 0.018f, AssetLibrary.MetalDark, default, false);
+            VisualFactory.Round(shotgun, "MagTube", new Vector3(0f, -0.02f, 0.42f), new Vector3(0.04f, 0.04f, 0.6f), 0.017f, AssetLibrary.MetalLight, default, false);
+            VisualFactory.Round(shotgun, "Pump", new Vector3(0f, -0.025f, 0.3f), new Vector3(0.07f, 0.065f, 0.22f), 0.022f, AssetLibrary.WoodFurniture, default, false);
+            VisualFactory.Round(shotgun, "Bead", new Vector3(0f, 0.062f, 0.86f), new Vector3(0.018f, 0.018f, 0.018f), 0.008f, AssetLibrary.Chrome, default, false);
+            for (int sh = 0; sh < 3; sh++)
+                VisualFactory.Round(shotgun, "Shell", new Vector3(0.048f, 0.01f, -0.1f + sh * 0.052f), new Vector3(0.026f, 0.07f, 0.026f), 0.01f, sh == 0 ? AssetLibrary.AccentRed : AssetLibrary.Copper, default, false);
+            viewWeapons[7] = shotgun;
+            viewFlashes[7] = MuzzleFlash(shotgun, new Vector3(0f, 0.035f, 0.88f));
+
             HideWeaponViews();
+        }
+
+        Transform MuzzleFlash(Transform gun, Vector3 localPos)
+        {
+            var flash = VisualFactory.Prim(gun, PrimitiveType.Sphere, "MuzzleFlash", localPos, new Vector3(0.2f, 0.2f, 0.34f), AssetLibrary.MuzzleFlash, default, false, -1, false);
+            flash.gameObject.SetActive(false);
+            return flash;
         }
 
         void HideWeaponViews()
         {
             for (int i = 0; i < viewWeapons.Length; i++)
                 if (viewWeapons[i] != null && viewWeapons[i]!.gameObject.activeSelf) viewWeapons[i]!.gameObject.SetActive(false);
+            for (int i = 0; i < viewFlashes.Length; i++)
+                if (viewFlashes[i] != null && viewFlashes[i]!.gameObject.activeSelf) viewFlashes[i]!.gameObject.SetActive(false);
         }
 
         public void Teleport(Vector3 pos, float yaw, float pitch = 0f)
@@ -432,8 +516,15 @@ namespace Vanlife
         void UpdateTarget()
         {
             PromptText = ""; TargetHint = ""; targetInteractable = null; targetPlaced = null; targetVehicle = null; targetNpc = null;
+            var heldSlot = Inventory.Selected;
+            string gunHint = heldSlot.count > 0 && WeaponCatalog.TryGet(heldSlot.item, out WeaponDef heldGun) && heldGun.Gun
+                ? $"Ammo: {Inventory.Count(heldGun.Ammo)}" : "";
             Ray ray = new Ray(Cam.transform.position, Cam.transform.forward);
-            if (!Physics.Raycast(ray, out RaycastHit hit, 4.3f, Layers.InteractMask, QueryTriggerInteraction.Collide)) return;
+            if (!Physics.Raycast(ray, out RaycastHit hit, 4.3f, Layers.InteractMask, QueryTriggerInteraction.Collide))
+            {
+                if (gunHint != "") TargetHint = gunHint;
+                return;
+            }
             targetInteractable = hit.collider.GetComponentInParent<InteractableBase>();
             targetPlaced = targetInteractable as PlacedObject;
             if (targetInteractable != null)
@@ -476,6 +567,7 @@ namespace Vanlife
                 var bAim = hit.collider.GetComponentInParent<BuildingPiece>();
                 if (bAim != null && !bAim.StaticWorld) TargetHint = (TargetHint.Length > 0 ? TargetHint + "  " : "") + "Press [X] to remove " + bAim.Def.Name + " (50% refund).";
             }
+            if (gunHint != "") TargetHint = (TargetHint.Length > 0 ? TargetHint + "  " : "") + gunHint;
         }
 
         void HandleActions(float dt)
@@ -530,8 +622,54 @@ namespace Vanlife
             if (Input.GetMouseButtonDown(0) && attackCooldown <= 0f)
             {
                 var slot = Inventory.Selected;
-                if (slot.count > 0 && WeaponCatalog.TryGet(slot.item, out WeaponDef wd)) SwingWeapon(wd);
+                if (slot.count > 0 && WeaponCatalog.TryGet(slot.item, out WeaponDef wd))
+                {
+                    if (wd.Gun) FireGun(wd);
+                    else SwingWeapon(wd);
+                }
             }
+        }
+
+        /// <summary>Fires a gun along the view ray. Uses one round of ammo. A shotgun fires several pellets with spread.</summary>
+        public bool FireGun(WeaponDef wd)
+        {
+            if (!wd.Gun || Cam == null) return false;
+            var inv = Inventory;
+            if (inv == null) return false;
+            if (inv.Count(wd.Ammo) < 1)
+            {
+                attackCooldown = 0.3f;
+                game.Notify($"Out of {ItemCatalog.Get(wd.Ammo).Name}. Craft more in the backpack [Tab].");
+                return false;
+            }
+            inv.Remove(wd.Ammo, 1);
+            attackCooldown = wd.Cooldown; swingT = 1f; flashT = 0.055f;
+            int pellets = Mathf.Max(1, wd.Pellets);
+            int mask = Layers.InteractBit | Layers.StructureBit | Layers.PlacedBit | Layers.GroundBit | Layers.SurfaceBit;
+            for (int i = 0; i < pellets; i++)
+            {
+                Vector3 dir = Cam.transform.forward;
+                if (wd.Spread > 0.001f)
+                {
+                    float ang = Random.value * Mathf.PI * 2f;
+                    float rad = Mathf.Sqrt(Random.value) * wd.Spread;
+                    Vector3 axis = Cam.transform.right * Mathf.Cos(ang) + Cam.transform.up * Mathf.Sin(ang);
+                    dir = Quaternion.AngleAxis(rad, axis) * dir;
+                }
+                var hits = Physics.RaycastAll(new Ray(Cam.transform.position, dir), wd.Reach, mask, QueryTriggerInteraction.Collide);
+                System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+                foreach (var hit in hits)
+                {
+                    if (hit.collider == null || hit.collider.transform.IsChildOf(transform)) continue;
+                    var npc = hit.collider.GetComponentInParent<NpcController>();
+                    if (npc != null) { npc.TakeHit(wd.Damage, this); break; }
+                    var animal = hit.collider.GetComponentInParent<AnimalAI>();
+                    if (animal != null) { animal.DamageFrom(wd.Damage, transform.position); break; }
+                    // A wall, a vehicle, the ground or a carcass stops the bullet.
+                    break;
+                }
+            }
+            return true;
         }
 
         /// <summary>Swings the selected weapon along the view ray. It hits villagers, animals and gatherable nodes.</summary>
@@ -581,6 +719,8 @@ namespace Vanlife
                 case ItemId.Water: Thirst = Mathf.Min(100f, Thirst + 40f); msg = "Drank water."; break;
                 case ItemId.Meal: Hunger = Mathf.Min(100f, Hunger + 68f); Health = Mathf.Min(100f, Health + 16f); msg = "Ate a hot meal."; break;
                 case ItemId.CleanWater: Thirst = Mathf.Min(100f, Thirst + 72f); Health = Mathf.Min(100f, Health + 5f); msg = "Drank purified water."; break;
+                case ItemId.RawMeat: Hunger = Mathf.Min(100f, Hunger + 18f); Health = Mathf.Max(1f, Health - 6f); msg = "Ate raw meat. You feel a little sick. Cook it next time."; break;
+                case ItemId.CookedMeat: Hunger = Mathf.Min(100f, Hunger + 52f); Health = Mathf.Min(100f, Health + 10f); msg = "Ate cooked meat."; break;
                 case ItemId.Bandage:
                     if (Health >= 99.5f) { game.Notify("You do not need a bandage now."); used = false; break; }
                     Health = Mathf.Min(100f, Health + 38f); msg = "Bandaged your wounds."; break;
@@ -611,6 +751,14 @@ namespace Vanlife
             swingT = Mathf.Max(0f, swingT - dt * 4.4f);
             float sw = Mathf.Sin(swingT * Mathf.PI);
             float bob = Mathf.Abs(Mathf.Sin(bobTimer)) * 0.006f;
+            flashT = Mathf.Max(0f, flashT - dt);
+            var flash = viewFlashes[style];
+            if (flash != null)
+            {
+                bool on = flashT > 0f;
+                if (flash.gameObject.activeSelf != on) flash.gameObject.SetActive(on);
+                if (on) { float f = 0.8f + Random.value * 0.7f; flash.localScale = new Vector3(0.2f, 0.2f, 0.36f) * f; flash.localRotation = Quaternion.Euler(0f, 0f, Random.value * 360f); }
+            }
             if (style == 1)
             {
                 // Spear: thrust forward
@@ -622,6 +770,17 @@ namespace Vanlife
                 // Machete: quick slash across the view
                 view.localPosition = new Vector3(0.33f - sw * 0.16f, -0.32f + sw * 0.05f - bob, 0.55f + sw * 0.08f);
                 view.localRotation = Quaternion.Euler(-18f - sw * 44f, -28f + sw * 34f, 12f - sw * 40f);
+            }
+            else if (style >= 4)
+            {
+                // Guns: the weapon kicks up and back from the shoulder.
+                Vector3 basePos; Vector3 baseRot;
+                if (style == 4) { basePos = new Vector3(0.3f, -0.3f, 0.52f); baseRot = new Vector3(-6f, -8f, 0f); }
+                else if (style == 5) { basePos = new Vector3(0.3f, -0.31f, 0.54f); baseRot = new Vector3(-8f, -10f, 0f); }
+                else if (style == 6) { basePos = new Vector3(0.27f, -0.27f, 0.42f); baseRot = new Vector3(-3f, -5f, 0f); }
+                else { basePos = new Vector3(0.28f, -0.28f, 0.44f); baseRot = new Vector3(-4f, -6f, 0f); }
+                view.localPosition = basePos + new Vector3(-sw * 0.02f, sw * 0.035f - bob, -sw * 0.09f);
+                view.localRotation = Quaternion.Euler(baseRot.x - sw * 12f, baseRot.y + sw * 2f, baseRot.z);
             }
             else
             {

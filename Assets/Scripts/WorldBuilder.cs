@@ -62,6 +62,7 @@ namespace Vanlife
             BuildTrees();
             BuildRocks();
             BuildShrubs();
+            BuildGroundCover();
             BuildStarterCamp();
             BuildHamlet();
             BuildWrecks();
@@ -87,7 +88,7 @@ namespace Vanlife
                 float wx = -half + x * cell, wz = -half + z * cell;
                 int i = z * (N + 1) + x;
                 verts[i] = new Vector3(wx, HeightAt(wx, wz), wz);
-                uvs[i] = new Vector2(wx / 4.2f, wz / 4.2f);
+                uvs[i] = new Vector2(wx / 6.2f, wz / 6.2f);
             }
             var triGrass = new List<int>(); var triRock = new List<int>(); var triSand = new List<int>();
             for (int z = 0; z < N; z++)
@@ -224,7 +225,7 @@ namespace Vanlife
         {
             var rng = new System.Random(27);
             int count = 0, attempts = 0, index = 0;
-            while (count < 82 && attempts++ < 1500)
+            while (count < 100 && attempts++ < 2400)
             {
                 float x = (float)(rng.NextDouble() * 204 - 102), z = (float)(rng.NextDouble() * 204 - 102);
                 if (Mathf.Abs(x) > 104 || Mathf.Abs(z) > 104) continue;
@@ -248,31 +249,182 @@ namespace Vanlife
             root.transform.position = pos; root.transform.rotation = Quaternion.Euler(0, (float)rng.NextDouble() * 360f, 0); root.layer = Layers.Interact;
 
             var full = new GameObject("FullTree"); full.transform.SetParent(root.transform, false); full.transform.localScale = Vector3.one * scale;
-            VisualFactory.MeshObject(full.transform, "Trunk", MeshFactory.TaperedCylinder(0.44f, 0.22f, 4.9f, 10), new Vector3(0, 2.45f, 0), Vector3.one, AssetLibrary.Bark);
-            for (int b = 0; b < 4; b++)
+            // Two tree kinds: tall dark conifers (pine) and wide broadleaf trees (oak and beech).
+            bool pine = rng.NextDouble() < 0.42;
+            float trunkH = pine ? 7.8f : 4.9f;
+            float trunkBase = pine ? 0.3f : 0.44f;
+            float trunkTop = pine ? 0.09f : 0.22f;
+
+            // Trunk with a flared base and buttress roots that grip the ground.
+            VisualFactory.MeshObject(full.transform, "Trunk", MeshFactory.TaperedCylinder(trunkBase, trunkTop, trunkH, 12), new Vector3(0, trunkH * 0.5f, 0), Vector3.one, AssetLibrary.Bark);
+            VisualFactory.MeshObject(full.transform, "RootFlare", MeshFactory.TaperedCylinder(trunkBase * 1.8f, trunkBase * 1.02f, 0.8f, 12), new Vector3(0, 0.36f, 0), Vector3.one, AssetLibrary.Bark);
+            for (int r = 0; r < 5; r++)
             {
-                float ang = b * 1.57f + index * 0.7f; float tilt = 0.62f + (b % 2) * 0.15f;
-                Vector3 dir = new Vector3(Mathf.Cos(ang) * Mathf.Sin(tilt), Mathf.Cos(tilt), Mathf.Sin(ang) * Mathf.Sin(tilt)).normalized;
-                Vector3 center = new Vector3(0, 3.35f + b * 0.26f, 0) + dir * 0.95f;
-                VisualFactory.MeshObject(full.transform, "Branch", MeshFactory.TaperedCylinder(0.13f, 0.045f, 2.0f, 6), center, Vector3.one, AssetLibrary.Bark, Quaternion.FromToRotation(Vector3.up, dir).eulerAngles);
+                float ang = r * 1.257f + (float)rng.NextDouble() * 0.5f;
+                Vector3 dir = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
+                Vector3 axis = (dir + Vector3.down * 0.38f).normalized;
+                Vector3 p = dir * (trunkBase * 1.35f) + Vector3.up * 0.2f;
+                VisualFactory.MeshObject(full.transform, "Root", MeshFactory.TaperedCylinder(trunkBase * 0.36f, trunkBase * 0.1f, 1.0f, 7), p, Vector3.one, AssetLibrary.Bark, Quaternion.FromToRotation(Vector3.up, axis).eulerAngles);
             }
-            int clusters = 7;
-            for (int c = 0; c < clusters; c++)
+
+            if (pine)
             {
-                float ang = c * 2.399f + index * 0.37f; float rad = c == 0 ? 0f : 1.05f + (c % 3) * 0.33f;
-                Vector3 p = new Vector3(Mathf.Cos(ang) * rad, 5.45f + (c == 0 ? 0.85f : (c % 3) * 0.38f - 0.25f), Mathf.Sin(ang) * rad);
-                float r = c == 0 ? 1.85f : 1.25f + (c % 3) * 0.19f;
-                var leaf = VisualFactory.MeshObject(full.transform, "Canopy", MeshFactory.NoisySphere(20 + (index + c) % 9, 0.28f, 10, 7), p, new Vector3(r, r * 0.82f, r), AssetLibrary.Foliage[(index + c) % AssetLibrary.Foliage.Length], new Vector3(index * 13f + c * 21f, c * 47f, c * 31f));
+                // Stacked, drooping needle tiers. Each tier is a cone with a ring of boughs at its rim.
+                int tiers = 8;
+                for (int t = 0; t < tiers; t++)
+                {
+                    float f = t / (float)(tiers - 1);
+                    float y = 1.6f + f * (trunkH - 2.4f);
+                    float r = Mathf.Lerp(2.4f, 0.36f, f) * (0.9f + (float)rng.NextDouble() * 0.2f);
+                    float h = Mathf.Lerp(2.5f, 1.3f, f);
+                    VisualFactory.MeshObject(full.transform, "Needles", MeshFactory.TaperedCylinder(r, 0.02f, h, 12), new Vector3(0, y + h * 0.5f, 0), Vector3.one,
+                        AssetLibrary.Foliage[(index + t) % 2 == 0 ? 2 : 0], new Vector3(0f, index * 37f + t * 53f, 0f));
+                    for (int b = 0; b < 4; b++)
+                    {
+                        float a = b * 1.5708f + t * 0.7f + index * 0.6f;
+                        Vector3 bp = new Vector3(Mathf.Cos(a) * r * 0.6f, y + h * 0.2f, Mathf.Sin(a) * r * 0.6f);
+                        VisualFactory.MeshObject(full.transform, "Bough", MeshFactory.NoisySphere(20 + (index + t + b) % 9, 0.3f, 9, 6), bp,
+                            new Vector3(r * 0.62f, h * 0.3f, r * 0.62f), AssetLibrary.Foliage[(index + t + b) % 4], new Vector3(a * 57f, t * 31f, b * 43f));
+                    }
+                }
+                VisualFactory.MeshObject(full.transform, "Spire", MeshFactory.TaperedCylinder(0.3f, 0.01f, 1.2f, 9), new Vector3(0, trunkH + 0.35f, 0), Vector3.one, AssetLibrary.Foliage[index % 2 == 0 ? 2 : 0]);
+            }
+            else
+            {
+                // Broadleaf: spreading limbs, each with its own leaf spray, under a rounded crown.
+                for (int b = 0; b < 6; b++)
+                {
+                    float ang = b * 1.047f + index * 0.7f;
+                    float tilt = 0.55f + (b % 3) * 0.13f + (float)rng.NextDouble() * 0.08f;
+                    Vector3 dir = new Vector3(Mathf.Cos(ang) * Mathf.Sin(tilt), Mathf.Cos(tilt), Mathf.Sin(ang) * Mathf.Sin(tilt)).normalized;
+                    Vector3 basePos = new Vector3(0, 3.0f + b * 0.26f, 0);
+                    VisualFactory.MeshObject(full.transform, "Branch", MeshFactory.TaperedCylinder(0.14f, 0.04f, 2.5f, 7), basePos + dir * 1.1f, Vector3.one, AssetLibrary.Bark,
+                        Quaternion.FromToRotation(Vector3.up, dir).eulerAngles);
+                    Vector3 tip = basePos + dir * 2.15f;
+                    float tr = 0.95f + (float)rng.NextDouble() * 0.35f;
+                    VisualFactory.MeshObject(full.transform, "BranchLeaves", MeshFactory.NoisySphere(20 + (index + b) % 9, 0.3f, 10, 7), tip,
+                        new Vector3(tr, tr * 0.8f, tr), AssetLibrary.Foliage[(index + b) % 4], new Vector3(index * 13f + b * 21f, b * 47f, b * 31f));
+                }
+                int clusters = 11;
+                for (int c = 0; c < clusters; c++)
+                {
+                    float ang = c * 2.399f + index * 0.37f;
+                    float rad = c == 0 ? 0f : 1.0f + (c % 4) * 0.34f;
+                    Vector3 p = new Vector3(Mathf.Cos(ang) * rad, 5.5f + (c == 0 ? 1.0f : (c % 4) * 0.34f - 0.55f), Mathf.Sin(ang) * rad);
+                    float r = c == 0 ? 2.05f : 1.15f + (c % 4) * 0.2f;
+                    VisualFactory.MeshObject(full.transform, "Canopy", MeshFactory.NoisySphere(20 + (index + c) % 9, 0.3f, 11, 8), p, new Vector3(r, r * 0.8f, r),
+                        AssetLibrary.Foliage[(index + c) % AssetLibrary.Foliage.Length], new Vector3(index * 13f + c * 21f, c * 47f, c * 31f));
+                }
             }
             var stump = new GameObject("Stump"); stump.transform.SetParent(root.transform, false);
-            VisualFactory.MeshObject(stump.transform, "StumpMesh", MeshFactory.TaperedCylinder(0.5f, 0.4f, 0.85f, 10), new Vector3(0, 0.425f, 0), Vector3.one, AssetLibrary.Bark);
-            VisualFactory.Prim(stump.transform, PrimitiveType.Cylinder, "Cut", new Vector3(0, 0.86f, 0), new Vector3(0.78f, 0.012f, 0.78f), AssetLibrary.WoodFurniture);
+            float stumpR = trunkBase * 1.08f;
+            VisualFactory.MeshObject(stump.transform, "StumpMesh", MeshFactory.TaperedCylinder(stumpR * 1.2f, stumpR, 0.85f, 10), new Vector3(0, 0.425f, 0), Vector3.one, AssetLibrary.Bark);
+            VisualFactory.Prim(stump.transform, PrimitiveType.Cylinder, "Cut", new Vector3(0, 0.86f, 0), new Vector3(stumpR * 1.9f, 0.012f, stumpR * 1.9f), AssetLibrary.WoodFurniture);
             stump.SetActive(false);
 
-            var cap = root.AddComponent<CapsuleCollider>(); cap.radius = Mathf.Max(0.3f, 0.4f * scale); cap.height = 4.2f * scale; cap.center = new Vector3(0, 2.1f * scale, 0);
+            var cap = root.AddComponent<CapsuleCollider>(); cap.radius = Mathf.Max(0.3f, trunkBase * scale + 0.06f); cap.height = 4.2f * scale; cap.center = new Vector3(0, 2.1f * scale, 0);
             var node = root.AddComponent<ResourceNode>(); node.FullVisual = full; node.StumpVisual = stump;
             node.Initialize("tree_" + index, ResourceKind.Wood, 8 + rng.Next(0, 5), "Tree", true);
             Nodes.Add(node);
+        }
+
+        /// <summary>Grass tufts, wildflowers, lakeside reeds, pebbles and fallen mossy logs. No colliders, so they never block building or driving.</summary>
+        void BuildGroundCover()
+        {
+            var rng = new System.Random(2468);
+            var cover = new GameObject("GroundCover"); cover.transform.SetParent(natureRoot, false);
+            Material[] grassMats = { AssetLibrary.GrassBladeA, AssetLibrary.GrassBladeB, AssetLibrary.GrassBladeC };
+            Material[] flowerMats = { AssetLibrary.YellowFlower, AssetLibrary.WhiteFlower, AssetLibrary.Flower };
+
+            bool Open(float x, float z, float campClear, float townClear, float lakeClear, out float h)
+            {
+                h = HeightAt(x, z);
+                if (h < 0.35f || h > 16f) return false;
+                if (Dist2(x, z, CampCenter.x, CampCenter.z) < campClear) return false;
+                if (Dist2(x, z, TownCenter.x, TownCenter.z) < townClear) return false;
+                if (Dist2(x, z, LakeCenter.x, LakeCenter.y) < lakeClear) return false;
+                return !NearRoad(x, z);
+            }
+
+            // Grass tufts in natural drifts (noise), taller where the drift is dense.
+            int tufts = 0, attempts = 0;
+            while (tufts < 600 && attempts++ < 6000)
+            {
+                float x = (float)(rng.NextDouble() * 196 - 98), z = (float)(rng.NextDouble() * 196 - 98);
+                if (!Open(x, z, 9f, 26f, 24f, out float h)) continue;
+                float n = Mathf.PerlinNoise(x * 0.045f + 3.1f, z * 0.045f + 5.7f);
+                if (n < 0.36f) continue;
+                bool tall = n > 0.6f;
+                var mesh = MeshFactory.GrassClump(tufts % 10, tall ? 9 : 7, tall ? 0.6f : 0.34f, tall ? 0.05f : 0.045f, tall ? 0.26f : 0.18f);
+                float sc = tall ? 0.9f + (float)rng.NextDouble() * 0.55f : 0.6f + (float)rng.NextDouble() * 0.5f;
+                VisualFactory.MeshObject(cover.transform, "Tuft_" + tufts, mesh, new Vector3(x, h - 0.02f, z), Vector3.one * sc,
+                    grassMats[tufts % grassMats.Length], new Vector3(0f, (float)rng.NextDouble() * 360f, 0f), false);
+                tufts++;
+            }
+
+            // Wildflowers in small patches.
+            int flowers = 0; attempts = 0;
+            while (flowers < 70 && attempts++ < 2500)
+            {
+                float x = (float)(rng.NextDouble() * 180 - 90), z = (float)(rng.NextDouble() * 180 - 90);
+                if (!Open(x, z, 10f, 27f, 25f, out float h)) continue;
+                float patch = Mathf.PerlinNoise(x * 0.06f + 21f, z * 0.06f + 7f);
+                if (patch < 0.52f) continue;
+                Material fm = flowerMats[(int)(patch * 9f) % flowerMats.Length];
+                var root = new GameObject("Flower_" + flowers); root.transform.SetParent(cover.transform, false);
+                root.transform.position = new Vector3(x, h - 0.01f, z); root.transform.rotation = Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, 0f);
+                for (int f = 0; f < 3; f++)
+                {
+                    float ox = ((float)rng.NextDouble() - 0.5f) * 0.22f, oz = ((float)rng.NextDouble() - 0.5f) * 0.22f;
+                    float sh = 0.2f + (float)rng.NextDouble() * 0.18f;
+                    VisualFactory.MeshObject(root.transform, "Stem", MeshFactory.TaperedCylinder(0.009f, 0.006f, sh, 5), new Vector3(ox, sh * 0.5f, oz), Vector3.one, AssetLibrary.GrassBladeC, default, false);
+                    VisualFactory.Prim(root.transform, PrimitiveType.Sphere, "Bloom", new Vector3(ox, sh + 0.015f, oz), new Vector3(0.075f, 0.045f, 0.075f), fm, default, false, -1, false);
+                }
+                flowers++;
+            }
+
+            // Reeds along the lake shore.
+            int reeds = 0; attempts = 0;
+            while (reeds < 46 && attempts++ < 2000)
+            {
+                float ang = (float)(rng.NextDouble() * Mathf.PI * 2f);
+                float rad = 18.5f + (float)rng.NextDouble() * 5.5f;
+                float x = LakeCenter.x + Mathf.Cos(ang) * rad, z = LakeCenter.y + Mathf.Sin(ang) * rad;
+                float h = HeightAt(x, z);
+                if (h < WaterLevel - 0.28f || h > WaterLevel + 0.42f) continue;
+                var mesh = MeshFactory.GrassClump(30 + reeds % 5, 8, 1.25f, 0.034f, 0.2f);
+                VisualFactory.MeshObject(cover.transform, "Reeds_" + reeds, mesh, new Vector3(x, h - 0.05f, z), Vector3.one * (0.8f + (float)rng.NextDouble() * 0.5f),
+                    AssetLibrary.ReedBlade, new Vector3(0f, (float)rng.NextDouble() * 360f, 0f), false);
+                reeds++;
+            }
+
+            // Pebbles and small stones.
+            int stones = 0; attempts = 0;
+            while (stones < 90 && attempts++ < 1500)
+            {
+                float x = (float)(rng.NextDouble() * 190 - 95), z = (float)(rng.NextDouble() * 190 - 95);
+                if (!Open(x, z, 8f, 26f, 22f, out float h)) continue;
+                float s = 0.14f + (float)rng.NextDouble() * 0.3f;
+                VisualFactory.MeshObject(cover.transform, "Pebble_" + stones, MeshFactory.NoisySphere(40 + stones % 7, 0.32f, 8, 5), new Vector3(x, h + s * 0.25f, z),
+                    new Vector3(s * 1.3f, s * 0.7f, s), AssetLibrary.Rock, new Vector3(stones * 23f, stones * 41f, stones * 17f));
+                stones++;
+            }
+
+            // Fallen mossy logs.
+            for (int l = 0; l < 6; l++)
+            {
+                float x = 0, z = 0, h = 0; bool found = false;
+                for (int tries = 0; tries < 200 && !found; tries++)
+                {
+                    x = (float)(rng.NextDouble() * 176 - 88); z = (float)(rng.NextDouble() * 176 - 88);
+                    if (Open(x, z, 14f, 30f, 28f, out h) && Mathf.Abs(HeightAt(x + 1.3f, z) - h) < 0.35f && Mathf.Abs(HeightAt(x, z + 1.3f) - h) < 0.35f) found = true;
+                }
+                if (!found) continue;
+                var root = new GameObject("FallenLog_" + l); root.transform.SetParent(cover.transform, false);
+                root.transform.position = new Vector3(x, h + 0.2f, z); root.transform.rotation = Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, 0f);
+                VisualFactory.MeshObject(root.transform, "Log", MeshFactory.TaperedCylinder(0.23f, 0.19f, 2.7f, 12), Vector3.zero, Vector3.one, AssetLibrary.Bark, new Vector3(0f, 0f, 90f));
+                VisualFactory.MeshObject(root.transform, "Moss", MeshFactory.NoisySphere(60 + l, 0.3f, 9, 5), new Vector3(0.1f, 0.16f, 0f), new Vector3(0.5f, 0.16f, 1.15f), AssetLibrary.Moss, new Vector3(l * 17f, l * 31f, 0f));
+            }
         }
 
         void BuildRocks()
@@ -649,6 +801,8 @@ namespace Vanlife
             SpawnAnimal("Rabbit", -10, -39.5f); SpawnAnimal("Rabbit", 12, -34); SpawnAnimal("Rabbit", -19, -46); SpawnAnimal("Rabbit", 18, -9); SpawnAnimal("Rabbit", 7, 39); SpawnAnimal("Rabbit", 68, 22);
             SpawnAnimal("Wolf", 30, -10); SpawnAnimal("Wolf", -31, 2);
             SpawnAnimal("Bear", 72, -27); SpawnAnimal("Bear", -65, -15);
+            SpawnAnimal("Fox", -46, -22); SpawnAnimal("Fox", 52, 58);
+            SpawnAnimal("Boar", -22, 14); SpawnAnimal("Boar", 66, 6);
         }
 
         void SpawnAnimal(string species, float x, float z)

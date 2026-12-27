@@ -604,8 +604,8 @@ namespace Vanlife
             yield return new WaitForSecondsRealtime(0.3f);
 
             // 23: wildlife close-ups. Each animal is paused in a mid-stride pose on the open grass near camp.
-            string[] speciesList = { "Deer", "Wolf", "Bear", "Rabbit" };
-            float[] gapList = { 3.1f, 2.6f, 3.4f, 1.6f };
+            string[] speciesList = { "Deer", "Wolf", "Bear", "Rabbit", "Fox", "Boar" };
+            float[] gapList = { 3.1f, 2.6f, 3.4f, 1.6f, 2.0f, 2.5f };
             var usedSpots = new List<Vector3>();
             for (int si = 0; si < speciesList.Length; si++)
             {
@@ -643,7 +643,7 @@ namespace Vanlife
                     Vector3 feetPos = spot + front * gapList[si] + side * (gapList[si] * 0.45f);
                     feetPos.y = WorldBuilder.HeightAt(feetPos.x, feetPos.z) + 0.12f;
                     Log("WILDLIFE " + sp + " at " + spot.ToString("0.0"));
-                    Stand(feetPos, spot + Vector3.up * (sp == "Rabbit" ? 0.34f : sp == "Deer" ? 0.95f : sp == "Wolf" ? 0.7f : 1.0f));
+                    Stand(feetPos, spot + Vector3.up * (sp == "Rabbit" ? 0.34f : sp == "Deer" ? 0.95f : sp == "Wolf" ? 0.7f : sp == "Fox" ? 0.48f : sp == "Boar" ? 0.72f : 1.0f));
                 }, "pose " + sp + " for a visual shot");
                 yield return new WaitForSecondsRealtime(0.4f);
                 yield return Shot("23" + (si == 0 ? "" : ((char)('a' + si - 1)).ToString()) + "_wild_" + sp.ToLower() + ".png");
@@ -683,6 +683,42 @@ namespace Vanlife
             }, "view settler Lena");
             yield return new WaitForSecondsRealtime(0.8f);
             yield return Shot("25_villager_settler.png");
+
+            // 26: a dead deer carcass with the butcher prompt. 27: the hunting rifle in first person.
+            Safe(() =>
+            {
+                var deerShot = gm.World.Animals.Find(a => a != null && a.Species == "Deer");
+                if (deerShot == null) return;
+                if (deerShot.GetComponent<CharacterController>() == null) return;
+                Vector3 c = new Vector3(-24f, 0f, -14f); c.y = WorldBuilder.HeightAt(c.x, c.z) + 0.06f;
+                deerShot.enabled = false;
+                var cc0 = deerShot.GetComponent<CharacterController>(); if (cc0 != null) cc0.enabled = false;
+                deerShot.transform.position = c; deerShot.transform.rotation = Quaternion.Euler(0f, 60f, 0f);
+                for (int k = 0; k < 6; k++) CallPrivate(deerShot, "Animate", 0.02f, 0f);
+                deerShot.DamageFrom(999f, c + Vector3.right * 2f);
+            }, "pose a deer carcass");
+            yield return new WaitForSecondsRealtime(0.5f);
+            Safe(() =>
+            {
+                Vector3 look = new Vector3(-24f, 0f, -14f);
+                Vector3 feetPos = look + new Vector3(1.1f, 0f, -1.9f);
+                feetPos.y = WorldBuilder.HeightAt(feetPos.x, feetPos.z) + 0.12f;
+                look.y = WorldBuilder.HeightAt(look.x, look.z) + 0.2f;
+                Stand(feetPos, look);
+            }, "aim at the deer carcass");
+            yield return new WaitForSecondsRealtime(0.5f);
+            Log("CARCASS prompt=\"" + gm.Player.PromptText + "\"");
+            yield return Shot("26_deer_carcass.png");
+            Safe(() =>
+            {
+                gm.Inventory.Slots[5] = new InvSlot(ItemId.Rifle, 1);
+                gm.Inventory.SelectedIndex = 5;
+                Vector3 feetPos = new Vector3(-24f, 0f, -11f);
+                feetPos.y = WorldBuilder.HeightAt(feetPos.x, feetPos.z) + 0.12f;
+                Stand(feetPos, new Vector3(-30f, feetPos.y + 1.3f, -24f));
+            }, "equip the hunting rifle");
+            yield return new WaitForSecondsRealtime(0.6f);
+            yield return Shot("27_rifle_view.png");
 
             // The self-test uses its own save file; remove it so the next run starts clean and the title screen shows New Game.
             Safe(() => { if (File.Exists(GameManager.SavePath)) File.Delete(GameManager.SavePath); }, "remove self-test save");
@@ -1234,7 +1270,7 @@ namespace Vanlife
                             yield return null;
                             bool gone = true;
                             foreach (var pc2 in gm.Build.DynamicPieces) if (pc2 == wallP) gone = false;
-                            Log("REMOVE wall gone=" + gone + " wood " + woodW + "->" + inv.Count(ItemId.Wood) + " hint=\"" + p.TargetHint + "\"");
+                            Log("REMOVE wall gone=" + gone + " wood " + woodW + "->" + inv.Count(ItemId.Wood) + " hint=\"" + p.TargetHint + "\" cam=" + p.Cam.transform.position.ToString("0.00") + " fwd=" + p.Cam.transform.forward.ToString("0.00") + " pivot=" + p.CamPivot.localPosition.ToString("0.00") + " pitch=" + p.Pitch.ToString("0.0") + " wp=" + wp.ToString("0.00") + " busy=" + (gm.Build != null && gm.Build.IsBusy) + " modal=" + gm.Ui.AnyModalOpen + " driving=" + (p.Driving != null) + " dead=" + p.IsDead);
                             Check(gone && inv.Count(ItemId.Wood) == woodW + 2, "X removes the aimed wall and refunds half (2 wood): gone=" + gone + " wood " + woodW + "->" + inv.Count(ItemId.Wood));
                         }
                         gm.Build.RemovePiece(floorPiece, 0.5f);
@@ -1253,7 +1289,7 @@ namespace Vanlife
                 Vector3 feet = new Vector3(mp.x - 0.9f, WorldBuilder.HeightAt(mp.x - 0.9f, mp.z - 1.9f) + 0.12f, mp.z - 1.9f);
                 Stand(feet, mp + Vector3.up * 1.3f);
                 yield return new WaitForSecondsRealtime(0.7f);
-                Log("NPCVIEW mara=" + mp.ToString("0.00") + " player=" + p.transform.position.ToString("0.00") + " prompt=\"" + p.PromptText + "\" hint=\"" + p.TargetHint + "\"");
+                Log("NPCVIEW mara=" + mp.ToString("0.00") + " player=" + p.transform.position.ToString("0.00") + " prompt=\"" + p.PromptText + "\" hint=\"" + p.TargetHint + "\" cam=" + p.Cam.transform.position.ToString("0.00") + " fwd=" + p.Cam.transform.forward.ToString("0.00") + " pivot=" + p.CamPivot.localPosition.ToString("0.00") + " pitch=" + p.Pitch.ToString("0.0") + " busy=" + (gm.Build != null && gm.Build.IsBusy) + " modal=" + gm.Ui.AnyModalOpen + " driving=" + (p.Driving != null) + " dead=" + p.IsDead);
                 Check(p.PromptText.Contains("Talk to Mara"), "aiming at Mara shows the talk prompt: \"" + p.PromptText + "\"");
                 yield return Shot("16_villager_trader.png");
                 gm.OpenNpc(mara);
@@ -1324,8 +1360,10 @@ namespace Vanlife
                 && hydrantMat.HasProperty("_BaseMap") && hydrantMat.GetTexture("_BaseMap") != null;
             Check(hydrantOk, "Asset Store fire hydrants stand beside the hamlet street with colliders and textures: " + hydrants);
 
-            // Weapons: four weapons exist and every one has a crafting recipe.
-            Check(WeaponCatalog.All.Length == 4, "four weapons are available: " + WeaponCatalog.Names());
+            // Weapons: four melee weapons and four guns exist and every one has a crafting recipe.
+            int meleeCount = 0, gunCount = 0;
+            foreach (var wd0 in WeaponCatalog.All) { if (wd0.Gun) gunCount++; else meleeCount++; }
+            Check(WeaponCatalog.All.Length == 8 && meleeCount == 4 && gunCount == 4, "four melee weapons and four guns are available: " + WeaponCatalog.Names());
             bool allRecipes = true;
             foreach (var wd0 in WeaponCatalog.All)
             {
@@ -1333,7 +1371,33 @@ namespace Vanlife
                 foreach (var rc in RecipeCatalog.All) if (rc.Output == wd0.Id) found = true;
                 if (!found) allRecipes = false;
             }
-            Check(allRecipes, "every weapon has a crafting recipe");
+            Check(allRecipes && RecipeCatalog.All.Exists(r => r.Output == ItemId.Ammo) && RecipeCatalog.All.Exists(r => r.Output == ItemId.Shells) && RecipeCatalog.All.Exists(r => r.Output == ItemId.CookedMeat),
+                "every weapon, ammo type and cooked meat has a crafting recipe: " + RecipeCatalog.All.Count + " recipes");
+
+            // Guns: a gun fires a ray and uses one round. A dead deer leaves a carcass that gives meat, hide and bone.
+            WeaponCatalog.TryGet(ItemId.Rifle, out WeaponDef rifle);
+            int ammo0 = inv.Count(ItemId.Ammo);
+            inv.Add(ItemId.Ammo, 3);
+            bool fired = p.FireGun(rifle);
+            Check(fired && inv.Count(ItemId.Ammo) == ammo0 + 2, "the hunting rifle fires one round of ammo: " + inv.Count(ItemId.Ammo) + " left");
+            var deer = gm.World.Animals.Find(a => a != null && a.Species == "Deer");
+            if (deer != null)
+            {
+                GameObject deerGo = deer.gameObject;
+                int meat0 = inv.Count(ItemId.RawMeat), hide0 = inv.Count(ItemId.Hide), bone0 = inv.Count(ItemId.Bone);
+                deer.DamageFrom(999f, deer.transform.position + Vector3.right);
+                yield return new WaitForSecondsRealtime(0.2f);
+                var corpse = deerGo.GetComponent<AnimalCorpse>();
+                Check(corpse != null && corpse.Remaining() >= 4, "a dead deer leaves a carcass that can be butchered: " + (corpse != null ? corpse.Remaining() : 0) + " parts");
+                if (corpse != null)
+                {
+                    int guard = 0;
+                    while (corpse.Remaining() > 0 && guard++ < 12) corpse.Interact(p);
+                    Check(inv.Count(ItemId.RawMeat) == meat0 + 3 && inv.Count(ItemId.Hide) == hide0 + 1 && inv.Count(ItemId.Bone) == bone0 + 1,
+                        "butchering a deer gives 3 raw meat, 1 hide and 1 bone: meat +" + (inv.Count(ItemId.RawMeat) - meat0) + " hide +" + (inv.Count(ItemId.Hide) - hide0) + " bone +" + (inv.Count(ItemId.Bone) - bone0));
+                }
+            }
+            else Check(false, "a deer is available for the hunting check");
 
             // Attack and steal: knock Ben out with the spear, then take from his stock.
             if (ben != null)

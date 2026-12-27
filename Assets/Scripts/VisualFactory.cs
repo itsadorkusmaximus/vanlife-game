@@ -992,6 +992,14 @@ namespace Vanlife
                     by = 0.98f; bodyH = 0.86f; bodyW = 0.78f; bodyLen = 1.62f; hipY = 0.93f; upper = 0.46f; lower = 0.42f; legR = 0.13f; legX = 0.3f;
                     frontZ = 0.42f; rearZ = -0.44f; neckLen = 0.2f; neckTilt = 16f; hr = 0.29f; tailLen = 0.1f;
                     baseCol = new Color(0.21f, 0.14f, 0.09f); lightCol = new Color(0.43f, 0.31f, 0.2f); break;
+                case "Fox":
+                    by = 0.36f; bodyH = 0.3f; bodyW = 0.27f; bodyLen = 0.84f; hipY = 0.34f; upper = 0.17f; lower = 0.15f; legR = 0.042f; legX = 0.095f;
+                    frontZ = 0.23f; rearZ = -0.25f; neckLen = 0.16f; neckTilt = 32f; hr = 0.13f; tailLen = 0.62f;
+                    baseCol = new Color(0.68f, 0.31f, 0.1f); lightCol = new Color(0.92f, 0.86f, 0.76f); break;
+                case "Boar":
+                    by = 0.62f; bodyH = 0.62f; bodyW = 0.5f; bodyLen = 1.3f; hipY = 0.58f; upper = 0.27f; lower = 0.25f; legR = 0.08f; legX = 0.2f;
+                    frontZ = 0.36f; rearZ = -0.38f; neckLen = 0.2f; neckTilt = 20f; hr = 0.24f; tailLen = 0.2f;
+                    baseCol = new Color(0.22f, 0.16f, 0.12f); lightCol = new Color(0.38f, 0.3f, 0.22f); break;
                 default: // Deer
                     by = 0.86f; bodyH = 0.6f; bodyW = 0.42f; bodyLen = 1.5f; hipY = 0.83f; upper = 0.43f; lower = 0.34f; legR = 0.06f; legX = 0.16f;
                     frontZ = 0.43f; rearZ = -0.44f; neckLen = 0.44f; neckTilt = 42f; hr = 0.185f; tailLen = 0.12f;
@@ -1015,6 +1023,8 @@ namespace Vanlife
             if (species == "Wolf") Ball(t, "Saddle", new Vector3(0, by + bodyH * 0.36f, -0.03f), new Vector3(bodyW * 0.66f, bodyH * 0.42f, bodyLen * 0.56f), darkMat);
             if (species == "Deer") Ball(t, "RumpPatch", new Vector3(0, by + bodyH * 0.02f, -bodyLen * 0.43f), new Vector3(bodyW * 0.5f, bodyH * 0.4f, 0.1f), lightMat);
             Ball(t, "Ruff", new Vector3(0, by + bodyH * 0.22f, bodyLen * 0.33f), new Vector3(bodyW * 0.66f, bodyH * 0.56f, bodyLen * 0.24f), species == "Wolf" || species == "Bear" ? lightMat : furMat);
+            if (species == "Boar") Ball(t, "Mane", new Vector3(0, by + bodyH * 0.44f, bodyLen * 0.02f), new Vector3(bodyW * 0.34f, bodyH * 0.3f, bodyLen * 0.72f), darkMat);
+            if (species == "Fox") Ball(t, "ChestBib", new Vector3(0, by - bodyH * 0.18f, bodyLen * 0.36f), new Vector3(bodyW * 0.62f, bodyH * 0.56f, bodyLen * 0.3f), lightMat);
 
             // ---- Legs: hip pivot, thigh, knee pivot, shin and hoof/paw ----
             string[] legNames = { "LegFL", "LegFR", "LegRL", "LegRR" };
@@ -1030,19 +1040,21 @@ namespace Vanlife
                 Ball(hip.transform, "Thigh", new Vector3(0, -upper * 0.45f, 0), new Vector3(r * 2.3f, upper * 1.15f, r * 2.9f), furMat);
                 var knee = new GameObject("Knee"); knee.transform.SetParent(hip.transform, false);
                 knee.transform.localPosition = new Vector3(0, -upper, 0); knee.transform.localRotation = Quaternion.identity;
-                Ball(knee.transform, "Shin", new Vector3(0, -lower * 0.45f, 0), new Vector3(legR * 1.5f * (rear ? 1.08f : 1f), lower * 1.12f, legR * 1.75f), furMat);
+                // Foxes have dark lower legs ("black stockings").
+                Ball(knee.transform, "Shin", new Vector3(0, -lower * 0.45f, 0), new Vector3(legR * 1.5f * (rear ? 1.08f : 1f), lower * 1.12f, legR * 1.75f), species == "Fox" ? darkMat : furMat);
                 if (species == "Rabbit")
                 {
                     Round(knee.transform, "Paw", new Vector3(0, -lower + 0.018f, 0.055f), new Vector3(legR * 2.0f, 0.055f, 0.16f), 0.025f, furMat);
                 }
-                else if (species == "Deer")
+                else if (species == "Deer" || species == "Boar")
                 {
                     Round(knee.transform, "Hoof", new Vector3(0, -lower + 0.033f, 0.014f), new Vector3(legR * 1.5f, 0.07f, legR * 2.2f), 0.02f, hoofMat);
-                    Ball(knee.transform, "Fetlock", new Vector3(0, -lower - 0.02f, -0.022f), new Vector3(legR * 1.05f, legR * 1.5f, legR * 1.2f), furMat);
+                    if (species == "Deer") Ball(knee.transform, "Fetlock", new Vector3(0, -lower - 0.02f, -0.022f), new Vector3(legR * 1.05f, legR * 1.5f, legR * 1.2f), furMat);
+                    else for (int c = -1; c <= 1; c += 2) Ball(knee.transform, "Toe", new Vector3(c * legR * 0.45f, -lower + 0.02f, legR * 1.35f), new Vector3(legR * 0.7f, legR * 0.62f, legR * 1.1f), hoofMat);
                 }
                 else
                 {
-                    var pawMat = species == "Wolf" ? darkMat : furMat;
+                    var pawMat = species == "Wolf" || species == "Fox" ? darkMat : furMat;
                     Round(knee.transform, "Paw", new Vector3(0, -lower + 0.032f, 0.036f), new Vector3(legR * 2.5f, 0.075f, legR * 3.3f), 0.032f, pawMat);
                     for (int c = -1; c <= 1; c++)
                         Ball(knee.transform, "Claw", new Vector3(c * legR * 0.75f, -lower + 0.02f, legR * 2.0f), Vector3.one * legR * 0.42f, hoofMat);
@@ -1059,12 +1071,19 @@ namespace Vanlife
                 tail.transform.localRotation = Quaternion.Euler(-12f, 0, 0);
                 Ball(tail.transform, "CottonTail", new Vector3(0, 0.01f, -0.05f), Vector3.one * 0.16f, lightMat);
             }
-            else if (species == "Wolf")
+            else if (species == "Wolf" || species == "Fox")
             {
-                tail.transform.localRotation = Quaternion.Euler(30f, 0, 0);
-                Ball(tail.transform, "TailBrush", new Vector3(0, -0.04f, -tailLen * 0.48f), new Vector3(legR * 3.3f, legR * 3.0f, tailLen), furMat);
+                bool fox = species == "Fox";
+                tail.transform.localRotation = Quaternion.Euler(fox ? 22f : 30f, 0, 0);
+                Ball(tail.transform, "TailBrush", new Vector3(0, -0.04f, -tailLen * 0.48f), new Vector3(legR * (fox ? 2.9f : 3.3f), legR * (fox ? 2.7f : 3.0f), tailLen), furMat);
                 Ball(tail.transform, "TailUnder", new Vector3(0, -0.085f, -tailLen * 0.42f), new Vector3(legR * 2.4f, legR * 1.7f, tailLen * 0.72f), lightMat);
-                Ball(tail.transform, "TailTip", new Vector3(0, -0.07f, -tailLen * 0.86f), new Vector3(legR * 2.5f, legR * 2.3f, legR * 3f), darkMat);
+                Ball(tail.transform, "TailTip", new Vector3(0, -0.07f, -tailLen * 0.86f), new Vector3(legR * 2.5f, legR * 2.3f, legR * 3f), fox ? lightMat : darkMat);
+            }
+            else if (species == "Boar")
+            {
+                tail.transform.localRotation = Quaternion.Euler(48f, 0, 0);
+                Round(tail.transform, "TailThin", new Vector3(0, 0f, -0.1f), new Vector3(0.05f, 0.05f, 0.22f), 0.02f, furMat);
+                Ball(tail.transform, "TailTuft", new Vector3(0, 0f, -0.21f), new Vector3(0.06f, 0.06f, 0.09f), darkMat);
             }
             else if (species == "Deer")
             {
@@ -1097,6 +1116,26 @@ namespace Vanlife
             Ball(head.transform, "Muzzle", new Vector3(0, -hr * 0.16f, muzzleZ), new Vector3(hr * (species == "Deer" ? 0.7f : species == "Bear" ? 1.0f : 0.82f), hr * 0.62f, hr * (species == "Bear" ? 1.0f : 0.95f)), lightMat);
             if (species != "Rabbit") Ball(head.transform, "SnoutRidge", new Vector3(0, -hr * 0.02f, muzzleZ * 0.62f), new Vector3(hr * 0.56f, hr * 0.42f, hr * 0.92f), furMat);
             Ball(head.transform, "Nose", new Vector3(0, -hr * 0.08f, muzzleZ + hr * 0.44f), Vector3.one * hr * (species == "Bear" ? 0.42f : 0.3f), hoofMat);
+            if (species == "Boar")
+            {
+                // Flat snout disc with nostrils, a bristly crest and two curved tusks.
+                Ball(head.transform, "SnoutDisc", new Vector3(0, -hr * 0.18f, muzzleZ + hr * 0.46f), new Vector3(hr * 0.62f, hr * 0.5f, hr * 0.22f), darkMat);
+                for (int sx = -1; sx <= 1; sx += 2)
+                {
+                    Ball(head.transform, "Nostril", new Vector3(sx * hr * 0.14f, -hr * 0.18f, muzzleZ + hr * 0.56f), Vector3.one * hr * 0.09f, hoofMat);
+                    var tusk = new GameObject("Tusk"); tusk.transform.SetParent(head.transform, false);
+                    tusk.transform.localPosition = new Vector3(sx * hr * 0.36f, -hr * 0.16f, muzzleZ + hr * 0.22f);
+                    tusk.transform.localRotation = Quaternion.Euler(-34f, 0f, sx * -24f);
+                    MeshObject(tusk.transform, "TuskShape", MeshFactory.TaperedCylinder(0.022f, 0.006f, 0.16f, 7), new Vector3(0, 0.08f, 0), Vector3.one, AssetLibrary.Cream);
+                }
+                Ball(head.transform, "Bristle", new Vector3(0, hr * 0.5f, -hr * 0.02f), new Vector3(hr * 0.5f, hr * 0.4f, hr * 1.1f), darkMat);
+            }
+            if (species == "Fox")
+            {
+                // White bib under the chin and a pale muzzle.
+                Ball(head.transform, "Bib", new Vector3(0, -hr * 0.62f, hr * 0.34f), new Vector3(hr * 0.7f, hr * 0.44f, hr * 0.8f), lightMat);
+                Ball(head.transform, "WhiskerPad", new Vector3(0, -hr * 0.2f, muzzleZ + hr * 0.12f), new Vector3(hr * 0.52f, hr * 0.3f, hr * 0.3f), lightMat);
+            }
 
             var jaw = new GameObject("Jaw"); jaw.transform.SetParent(head.transform, false);
             jaw.transform.localPosition = new Vector3(0, -hr * 0.3f, hr * 0.22f);
@@ -1124,11 +1163,14 @@ namespace Vanlife
                 if (species == "Rabbit") { pos = new Vector3(sx * hr * 0.32f, hr * 0.55f, -hr * 0.05f); rot = new Vector3(-6f, 0, sx * -10f); shape = new Vector3(hr * 0.34f, hr * 2.3f, hr * 0.22f); innerShape = new Vector3(hr * 0.18f, hr * 2.0f, hr * 0.08f); }
                 else if (species == "Deer") { pos = new Vector3(sx * hr * 0.6f, hr * 0.5f, -hr * 0.12f); rot = new Vector3(0, sx * 14f, sx * -56f); shape = new Vector3(hr * 0.34f, hr * 0.95f, hr * 0.52f); innerShape = new Vector3(hr * 0.2f, hr * 0.72f, hr * 0.16f); }
                 else if (species == "Wolf") { pos = new Vector3(sx * hr * 0.48f, hr * 0.58f, -hr * 0.05f); rot = new Vector3(0, 0, sx * -16f); shape = new Vector3(hr * 0.38f, hr * 0.9f, hr * 0.32f); innerShape = new Vector3(hr * 0.2f, hr * 0.6f, hr * 0.1f); }
+                else if (species == "Fox") { pos = new Vector3(sx * hr * 0.5f, hr * 0.56f, -hr * 0.05f); rot = new Vector3(0, 0, sx * -12f); shape = new Vector3(hr * 0.42f, hr * 1.0f, hr * 0.3f); innerShape = new Vector3(hr * 0.2f, hr * 0.62f, hr * 0.1f); }
+                else if (species == "Boar") { pos = new Vector3(sx * hr * 0.54f, hr * 0.6f, -hr * 0.08f); rot = new Vector3(0, sx * 8f, sx * -34f); shape = new Vector3(hr * 0.44f, hr * 0.5f, hr * 0.3f); innerShape = new Vector3(hr * 0.26f, hr * 0.28f, hr * 0.1f); }
                 else { pos = new Vector3(sx * hr * 0.52f, hr * 0.56f, -hr * 0.06f); rot = new Vector3(0, 0, sx * -26f); shape = new Vector3(hr * 0.56f, hr * 0.56f, hr * 0.36f); innerShape = new Vector3(hr * 0.32f, hr * 0.32f, hr * 0.12f); }
                 ear.transform.localPosition = pos; ear.transform.localRotation = Quaternion.Euler(rot);
                 float earLen = species == "Rabbit" ? hr * 1.1f : hr * 0.44f;
                 Ball(ear.transform, "EarShape", new Vector3(0, earLen, 0), shape, species == "Wolf" ? darkMat : furMat);
-                Ball(ear.transform, "EarInner", new Vector3(0, earLen, shape.z * 0.32f), innerShape, species == "Wolf" ? lightMat : lightMat);
+                Ball(ear.transform, "EarInner", new Vector3(0, earLen, shape.z * 0.32f), innerShape, lightMat);
+                if (species == "Fox") Ball(ear.transform, "EarTip", new Vector3(0, earLen + hr * 0.22f, 0), new Vector3(shape.x * 0.5f, shape.y * 0.42f, shape.z * 0.5f), darkMat);
                 ears[e] = ear.transform;
             }
             rig.EarL = ears[0]; rig.EarR = ears[1];
