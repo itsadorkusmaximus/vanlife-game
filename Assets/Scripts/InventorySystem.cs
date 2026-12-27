@@ -114,6 +114,15 @@ namespace Vanlife
 
         public InvSlot Selected => Slots[Mathf.Clamp(SelectedIndex, 0, HotbarCount - 1)];
 
+        /// <summary>Swaps a backpack slot with the selected hotbar slot. Used by clicking a slot in the backpack.</summary>
+        public void SwapWithSelected(int index)
+        {
+            int sel = Mathf.Clamp(SelectedIndex, 0, HotbarCount - 1);
+            if (index < 0 || index >= SlotCount || index == sel) return;
+            var a = Slots[sel]; Slots[sel] = Slots[index]; Slots[index] = a;
+            SelectedIndex = sel; EnsureSelectedValid();
+        }
+
         public void EnsureSelectedValid()
         {
             if (Slots[SelectedIndex].count > 0) return;

@@ -52,7 +52,7 @@ namespace Vanlife
             camGo.transform.SetParent(CamPivot, false);
             camGo.tag = "MainCamera";
             Cam = camGo.AddComponent<Camera>();
-            Cam.fieldOfView = 68f; Cam.nearClipPlane = 0.06f; Cam.farClipPlane = 420f;
+            Cam.fieldOfView = GameSettings.FieldOfView; Cam.nearClipPlane = 0.06f; Cam.farClipPlane = 420f;
             Cam.allowHDR = true;
             camGo.AddComponent<AudioListener>();
             var data = Cam.GetUniversalAdditionalCameraData();
@@ -105,6 +105,9 @@ namespace Vanlife
             if (game.Ui.PauseMenuOpen) { if (viewAxe != null) viewAxe.gameObject.SetActive(false); return; }
 
             float dt = Time.deltaTime;
+            // Apply live settings (menu sliders / toggles take effect at once).
+            if (Cam != null && Mathf.Abs(Cam.fieldOfView - GameSettings.FieldOfView) > 0.01f) Cam.fieldOfView = GameSettings.FieldOfView;
+            AudioListener.volume = GameSettings.Volume;
             DamageFlash = Mathf.Max(0f, DamageFlash - dt * 2.5f);
             UpdateSurvival(dt);
             if (IsDead) { if (Driving != null) StopDriving(false); PromptText = ""; TargetHint = ""; if (viewAxe != null) viewAxe.gameObject.SetActive(false); return; }
@@ -182,8 +185,8 @@ namespace Vanlife
         void HandleLook()
         {
             if (Cursor.lockState != CursorLockMode.Locked) return;
-            float mx = Input.GetAxisRaw("Mouse X") * 2.15f;
-            float my = Input.GetAxisRaw("Mouse Y") * 2.15f;
+            float mx = Input.GetAxisRaw("Mouse X") * GameSettings.MouseSensitivity;
+            float my = Input.GetAxisRaw("Mouse Y") * GameSettings.MouseSensitivity * (GameSettings.InvertY ? -1f : 1f);
             Yaw += mx; Pitch = Mathf.Clamp(Pitch - my, -82f, 82f);
             transform.rotation = Quaternion.Euler(0, Yaw, 0);
             CamPivot.localRotation = Quaternion.Euler(Pitch, 0, 0);

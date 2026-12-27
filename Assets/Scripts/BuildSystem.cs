@@ -53,6 +53,15 @@ namespace Vanlife
         VehicleHome? ghostSurfaceVehicle;
         PlacedObject? movingObj;
 
+        // Placement grid overlay: a thin ground grid and a highlighted snap cell.
+        public bool GridVisible { get; private set; }
+        public Vector3 GridCellCenter { get; private set; }
+        GameObject? gridLinesGo, gridCellGo;
+        Mesh? gridLinesMesh, gridCellMesh;
+        MeshRenderer? gridLinesRend, gridCellRend;
+        readonly List<Vector3> gridVerts = new List<Vector3>();
+        readonly List<int> gridTris = new List<int>();
+
         readonly Dictionary<string, BuildingPiece> occ = new Dictionary<string, BuildingPiece>();
         readonly List<BuildingPiece> staticPieces = new List<BuildingPiece>();
         readonly List<BuildingPiece> dynamicPieces = new List<BuildingPiece>();
@@ -116,6 +125,7 @@ namespace Vanlife
             if (movingObj != null) { movingObj.gameObject.SetActive(true); movingObj = null; }
             IsMoving = false; CurrentDef = null; GhostHasSurface = false; GhostValid = false;
             GhostReason = ""; ghostSurfaceVehicle = null;
+            HideGrid(); GridCellCenter = Vector3.zero;
         }
 
         public void ResetForReload()
@@ -132,11 +142,18 @@ namespace Vanlife
         void Update()
         {
             if (CurrentDef == null || game == null || player == null) return;
-            if (game.Ui != null && game.Ui.ModalOpen) return;
+            if (game.Ui != null && game.Ui.ModalOpen) { HideGrid(); return; }
             if (!game.Started) return;
 
+            // Rotate the ghost: R / Right arrow = clockwise, Q / Left arrow = counter-clockwise, mouse wheel = either.
+            // Hold Shift for 15 degree steps on furniture; structures always turn in 90 degree steps.
             float rotStep = CurrentDef.IsStructural ? 90f : (Input.GetKey(KeyCode.LeftShift) ? 15f : 45f);
-            if (Input.GetKeyDown(KeyCode.R)) ghostYaw = Mathf.Repeat(ghostYaw + rotStep, 360f);
+            float rotDir = 0f;
+            if (Input.GetKeyDown(KeyCode.R) || Input.GetKeyDown(KeyCode.RightArrow)) rotDir += 1f;
+            if (Input.GetKeyDown(KeyCode.Q) || Input.GetKeyDown(KeyCode.LeftArrow)) rotDir -= 1f;
+            float wheel = Input.GetAxis("Mouse ScrollWheel");
+            if (Mathf.Abs(wheel) > 0.01f) rotDir += wheel > 0f ? 1f : -1f;
+            if (rotDir != 0f) ghostYaw = Mathf.Repeat(ghostYaw + rotDir * rotStep, 360f);
             if (Input.GetKeyDown(KeyCode.X) && !IsMoving) TryRemoveAimedPiece();
 
             UpdateGhostPose();
@@ -165,6 +182,108 @@ namespace Vanlife
         }
 
         void UpdateGhostPose()
+        {
+            ComputeGhostPose();
+            UpdateGridOverlay();
+        }
+
+        void HideGrid()
+        {
+            GridVisible = false;
+            if (gridLinesGo != null) gridLinesGo.SetActive(false);
+            if (gridCellGo != null) gridCellGo.SetActive(false);
+        }
+
+        void EnsureGridObjects()
+        {
+            if (gridLinesGo == null)
+            {
+                gridLinesGo = new GameObject("PlacementGridLines");
+                gridLinesGo.AddComponent<MeshFilter>();
+                gridLinesMesh = new Mesh { name = "PlacementGridLines" }; gridLinesMesh.MarkDynamic();
+                gridLinesGo.GetComponent<MeshFilter>().sharedMesh = gridLinesMesh;
+                gridLinesRend = gridLinesGo.AddComponent<MeshRenderer>();
+                gridLinesRend.sharedMaterial = AssetLibrary.GridLine;
+                gridLinesRend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; gridLinesRend.receiveShadows = false;
+            }
+            if (gridCellGo == null)
+            {
+                gridCellGo = new GameObject("PlacementGridCell");
+                gridCellGo.AddComponent<MeshFilter>();
+                gridCellMesh = new Mesh { name = "PlacementGridCell" }; gridCellMesh.MarkDynamic();
+                gridCellGo.GetComponent<MeshFilter>().sharedMesh = gridCellMesh;
+                gridCellRend = gridCellGo.AddComponent<MeshRenderer>();
+                gridCellRend.sharedMaterial = AssetLibrary.GhostGreen;
+                gridCellRend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; gridCellRend.receiveShadows = false;
+            }
+        }
+
+        void AppendGridLine(Vector3 a, Vector3 b, float width)
+        {
+            Vector3 d = b - a; d.y = 0f; float len = d.magnitude; if (len < 0.001f) return;
+            d /= len;
+            Vector3 p = new Vector3(-d.z, 0f, d.x) * (width * 0.5f);
+            int i = gridVerts.Count;
+            gridVerts.Add(a - p); gridVerts.Add(a + p); gridVerts.Add(b + p); gridVerts.Add(b - p);
+            gridTris.Add(i); gridTris.Add(i + 1); gridTris.Add(i + 2); gridTris.Add(i); gridTris.Add(i + 2); gridTris.Add(i + 3);
+        }
+
+        /// <summary>Shows the snap grid under the ghost and highlights the cell / footprint it will take.</summary>
+        void UpdateGridOverlay()
+        {
+            if (CurrentDef == null || !GhostHasSurface) { HideGrid(); return; }
+            EnsureGridObjects();
+            var def = CurrentDef;
+            float y = ghostPos.y + 0.03f;
+            Quaternion q = Quaternion.Euler(0f, ghostYaw, 0f);
+            Vector3 cellCenter; float cellHX, cellHZ;
+            float step, half, lineW;
+            Vector3 origin; Quaternion gridRot;
+            if (def.IsStructural)
+            {
+                // 4 m build grid. Cell centres sit on multiples of 4, cell edges on 4k + 2 (the wall lines).
+                step = 4f; half = 8f; lineW = 0.055f;
+                gridRot = Quaternion.identity;
+                origin = new Vector3(Mathf.Round((ghostPos.x - 2f) / 4f) * 4f + 2f, y, Mathf.Round((ghostPos.z - 2f) / 4f) * 4f + 2f);
+                cellCenter = new Vector3(Mathf.Round(ghostPos.x / 4f) * 4f, y, Mathf.Round(ghostPos.z / 4f) * 4f);
+                if (def.IsWallLike) { cellHX = 2f; cellHZ = 0.28f; }
+                else { cellHX = 2f; cellHZ = 2f; }
+            }
+            else
+            {
+                // Furniture: 0.25 m grid. Vehicles: 1 m grid, both aligned to the ghost yaw.
+                step = def.IsVehicle ? 1f : 0.25f; half = def.IsVehicle ? 6f : 1f; lineW = def.IsVehicle ? 0.05f : 0.014f;
+                gridRot = q; origin = new Vector3(ghostPos.x, y, ghostPos.z);
+                cellCenter = origin; cellHX = Mathf.Max(0.1f, def.Footprint.x * 0.5f); cellHZ = Mathf.Max(0.1f, def.Footprint.y * 0.5f);
+            }
+
+            gridVerts.Clear(); gridTris.Clear();
+            Vector3 gr = gridRot * Vector3.right, gf = gridRot * Vector3.forward;
+            int n = def.IsStructural ? 2 : (def.IsVehicle ? 2 : 4);
+            for (int i = -n; i <= n; i++)
+            {
+                float o = i * step;
+                AppendGridLine(origin + gr * o - gf * half, origin + gr * o + gf * half, lineW);
+                AppendGridLine(origin + gf * o - gr * half, origin + gf * o + gr * half, lineW);
+            }
+            gridLinesMesh!.Clear();
+            gridLinesMesh.SetVertices(gridVerts); gridLinesMesh.SetTriangles(gridTris, 0);
+            gridLinesMesh.RecalculateNormals(); gridLinesMesh.RecalculateBounds();   // normals are needed, or the lit material draws black
+            gridLinesGo!.SetActive(true);
+
+            Vector3 cr = q * Vector3.right * cellHX, cf = q * Vector3.forward * cellHZ;
+            Vector3[] cv = new Vector3[4];
+            cv[0] = cellCenter - cr - cf; cv[1] = cellCenter + cr - cf; cv[2] = cellCenter + cr + cf; cv[3] = cellCenter - cr + cf;
+            gridCellMesh!.Clear(); gridCellMesh.vertices = cv; gridCellMesh.triangles = new[] { 0, 2, 1, 0, 3, 2 };
+            gridCellMesh.RecalculateNormals(); gridCellMesh.RecalculateBounds();
+            gridCellRend!.sharedMaterial = GhostValid ? AssetLibrary.GhostGreen : AssetLibrary.GhostRed;
+            gridCellGo!.SetActive(true);
+
+            GridCellCenter = new Vector3(cellCenter.x, ghostPos.y, cellCenter.z);
+            GridVisible = true;
+        }
+
+        void ComputeGhostPose()
         {
             var def = CurrentDef!;
             GhostHasSurface = false; GhostValid = false; ghostSurfaceVehicle = null; GhostReason = "Aim at a surface";

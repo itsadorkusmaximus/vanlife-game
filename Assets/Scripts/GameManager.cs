@@ -93,6 +93,8 @@ namespace Vanlife
         public void SetupAll()
         {
             I = this;
+            GameSettings.Load();
+            AudioListener.volume = GameSettings.Volume;
             AssetLibrary.EnsureReady();
             Application.targetFrameRate = 120;
             QualitySettings.vSyncCount = 1;

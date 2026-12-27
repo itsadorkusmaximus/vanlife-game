@@ -122,6 +122,13 @@ namespace Vanlife
             // 00: main menu before the game starts
             yield return Shot("00_title.png");
             Check(!gm.Started, "game waits on the title screen before start");
+            // Title menu pages: Settings and Controls use the same panels as the pause menu.
+            Safe(() => gm.Ui.SetPage(true, 1), "title settings page");
+            Check(gm.Ui.CurrentPage(true) == 1 && !gm.Started, "title screen opens the settings page");
+            Safe(() => gm.Ui.SetPage(true, 2), "title controls page");
+            Check(gm.Ui.CurrentPage(true) == 2, "title screen opens the controls page");
+            Safe(() => SetField(gm.Ui, "titlePage", 0), "title main page");
+            yield return new WaitForSecondsRealtime(0.2f);
 
             Safe(() =>
             {
@@ -329,6 +336,55 @@ namespace Vanlife
             yield return Shot("08_build_catalog.png");
             Safe(() => gm.Ui.CloseAnyOpenPanel(), "close UI panels");
             yield return new WaitForSecondsRealtime(0.25f);
+
+            // 08b-d: pause menu pages (Settings and Controls are shared with the title screen)
+            Safe(() => SetField(gm.Ui, "paused", true), "open pause menu");
+            yield return new WaitForSecondsRealtime(0.3f);
+            Check(gm.Ui.PauseMenuOpen, "pause menu opens");
+            yield return Shot("08b_pause_menu.png");
+            Safe(() =>
+            {
+                gm.Ui.SetPage(false, 1);
+                GameSettings.MouseSensitivity = 3.5f; GameSettings.InvertY = true; GameSettings.Volume = 0.5f; GameSettings.FieldOfView = 80f;
+            }, "open settings page");
+            yield return new WaitForSecondsRealtime(0.3f);
+            Check(gm.Ui.CurrentPage(false) == 1, "pause menu has a settings page");
+            yield return Shot("08c_settings.png");
+            Safe(() => gm.Ui.SetPage(false, 2), "open controls page");
+            yield return new WaitForSecondsRealtime(0.3f);
+            Check(gm.Ui.CurrentPage(false) == 2, "pause menu has a controls page");
+            yield return Shot("08d_controls.png");
+            Safe(() => { gm.Ui.SetPage(false, 0); SetField(gm.Ui, "paused", false); }, "close pause menu");
+            yield return new WaitForSecondsRealtime(0.2f);
+            Check(gm.Ui.CurrentPage(false) == 0 && Mathf.Abs(gm.Player.Cam.fieldOfView - 80f) < 0.5f && Mathf.Abs(AudioListener.volume - 0.5f) < 0.01f, "settings reach the camera and audio: fov=" + gm.Player.Cam.fieldOfView.ToString("0.0") + " vol=" + AudioListener.volume.ToString("0.00"));
+            // Restore in memory only, so the player's saved options are not changed by the self-test.
+            Safe(() => { GameSettings.ResetToDefaults(); AudioListener.volume = GameSettings.Volume; }, "restore default settings");
+            yield return new WaitForSecondsRealtime(0.1f);
+
+            // Inventory slot clicks: hotbar slots select, backpack slots swap with the selected slot.
+            Safe(() =>
+            {
+                var inv = gm.Inventory;
+                int bag = -1;
+                for (int i = InventorySystem.HotbarCount; i < InventorySystem.SlotCount; i++) if (inv.Slots[i].count > 0) { bag = i; break; }
+                if (bag < 0) { inv.Add(ItemId.Stone, 2); for (int i = InventorySystem.HotbarCount; i < InventorySystem.SlotCount; i++) if (inv.Slots[i].count > 0) { bag = i; break; } }
+                inv.SelectedIndex = 0;
+                gm.Ui.SlotClicked(1);
+                bool hot = inv.SelectedIndex == 1;
+                gm.Ui.SlotClicked(0);
+                if (bag >= 0)
+                {
+                    var a = inv.Slots[0]; var c = inv.Slots[bag];
+                    gm.Ui.SlotClicked(bag);
+                    bool swapped = inv.Slots[0].item == c.item && inv.Slots[0].count == c.count && inv.Slots[bag].item == a.item && inv.Slots[bag].count == a.count && inv.SelectedIndex == 0;
+                    Check(swapped, "clicking a backpack slot swaps it with the selected hotbar slot: slot" + bag);
+                    // swap back so later checks see the same hotbar
+                    gm.Ui.SlotClicked(bag);
+                }
+                else Check(false, "backpack slot found for swap check");
+                Check(hot, "clicking a hotbar slot selects it");
+            }, "inventory slot clicks");
+            yield return new WaitForSecondsRealtime(0.1f);
 
             // 09: night lighting at base camp
             Safe(() =>
@@ -734,6 +790,14 @@ namespace Vanlife
                 chest.StoreMaterials(inv);
                 Check(stored, "chest stores raw materials");
                 Check(taken, "chest Take All returns materials");
+                // One-at-a-time moves used by the [Take 1] and [Store 1] buttons in the storage panel.
+                chest.TakeAll(inv); chest.StoreMaterials(inv);
+                int sHave = StorageCount(chest, ItemId.Scrap), bHave = inv.Count(ItemId.Scrap);
+                int sIdx = chest.Storage.FindIndex(s => s.count > 0 && s.item == ItemId.Scrap);
+                bool tookOne = sIdx >= 0 && chest.TakeOne(inv, sIdx) && StorageCount(chest, ItemId.Scrap) == sHave - 1 && inv.Count(ItemId.Scrap) == bHave + 1;
+                bool storedOne = chest.StoreOne(inv, ItemId.Scrap, 1) && StorageCount(chest, ItemId.Scrap) == sHave && inv.Count(ItemId.Scrap) == bHave;
+                Check(tookOne, "storage Take 1 moves one item to the backpack");
+                Check(storedOne, "storage Store 1 moves one item into the container");
                 Check(StorageCount(chest, ItemId.Scrap) >= 12, "chest keeps stored materials for the save test");
             }
             else Check(false, "chest found");
@@ -803,6 +867,10 @@ namespace Vanlife
             CallPrivate(b, "UpdateGhostPose");
             Check(b.GhostHasSurface && b.GhostValid, "foundation ghost is valid on open ground: " + b.GhostReason + (b.GhostHasSurface ? " pos=" + b.CurrentDef!.Name : ""));
             Check(!gm.InputBlocked, "player can look around and walk while placing");
+            // Placement grid: visible while the ghost has a surface, and the highlighted cell is the snap cell.
+            Check(b.GridVisible && Mathf.Abs(b.GridCellCenter.x - fx) < 0.05f && Mathf.Abs(b.GridCellCenter.z - fz) < 0.05f, "placement grid highlights the 4 m snap cell: " + b.GridCellCenter.ToString("0.00"));
+            var gridGo = GameObject.Find("PlacementGridLines");
+            Check(gridGo != null && gridGo.activeInHierarchy && gridGo.GetComponent<MeshRenderer>()?.sharedMaterial == AssetLibrary.GridLine, "placement grid lines are drawn with the grid material");
             int dyn0 = b.DynamicPieces.Count, wood0 = inv.Count(ItemId.Wood), stone0 = inv.Count(ItemId.Stone);
             CallPrivate(b, "TryPlaceGhost");
             Check(b.DynamicPieces.Count == dyn0 + 1 && inv.Count(ItemId.Wood) == wood0 - 6 && inv.Count(ItemId.Stone) == stone0 - 4, "clicking places the foundation and spends materials");
@@ -851,6 +919,7 @@ namespace Vanlife
             b.BeginPlacement(PlaceableCatalog.Get("dining_chair"));
             CallPrivate(b, "UpdateGhostPose");
             Check(b.GhostHasSurface && b.GhostValid, "chair ghost is valid on the ground: " + b.GhostReason);
+            Check(b.GridVisible && Vector3.Distance(b.GridCellCenter, b.GhostPosition) < 0.05f, "placement grid is shown for furniture too: " + b.GridCellCenter.ToString("0.00"));
             int placed0 = gm.PlacedObjects.Count, woodC = inv.Count(ItemId.Wood);
             CallPrivate(b, "TryPlaceGhost");
             PlacedObject? chair = gm.PlacedObjects.Find(o => o != null && !o.IsStaticWorld && o.Def.Id == "dining_chair" && Vector3.Distance(o.transform.position, chairAim) < 3f);
@@ -858,6 +927,7 @@ namespace Vanlife
             Check(chair != null && gm.PlacedObjects.Count == placed0 + 1 && inv.Count(ItemId.Wood) == woodC - 3
                 && Mathf.Abs(chair.transform.position.y - chairAim.y) < 0.25f, "clicking places the chair on the ground and spends materials");
             b.CancelPlacement(true);
+            Check(!b.GridVisible && (gridGo == null || !gridGo.activeInHierarchy), "placement grid hides when placement ends");
 
             // 5) Compact item placed on the camper floor through the same ghost code.
             VehicleHome? camper = gm.FindVehicle(1000);

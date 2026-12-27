@@ -8,8 +8,8 @@ GitHub: <https://github.com/itsadorkusmaximus/vanlife-game>
 ## Current status
 
 - Built and tested with **Unity 6000.7.1f1** (URP, Windows, D3D11). `Build/Vanlife.exe` is included.
-- The built-in self-test passes all checks: `SUMMARY passed=104 failed=0`, `SELFTEST_OK`. It covers title/start, world, gathering, crafting, cooking, storage, building, furniture, camper interior, rear door open/close/lock, doorway walk-in clearance, clear camper floor, wheel geometry (flat axle, flush with the body, below the floor, on the ground), workstation power, weather, sleeping, camper driving (enter, drive, steer with steering front wheels and rolling wheels, brake, exit), real ghost placement (foundation on the ground, walls snapping to foundation edges, furniture on the ground, item on the camper floor), a placement sweep of every catalog item (all 30 non-structure items show a valid ghost and appear when placed) and a full save/load round trip.
-- Verified in the built game at 1600×900 with screenshots (`00_title.png` … `12_driving.png`): daylight camp, camper exterior and interior, two-story cabin, workstation, living room, backpack/crafting, build catalog, night camp, after-load view, foundation placement ghost and the driving chase camera. The final set is saved in `Screenshots/` together with `selftest.log`.
+- The built-in self-test passes all checks: `SUMMARY passed=121 failed=0`, `SELFTEST_OK`. It covers title/start, world, gathering, crafting, cooking, storage (including the one-at-a-time Take 1 / Store 1 buttons), building, furniture, camper interior, rear door open/close/lock, doorway walk-in clearance, clear camper floor, wheel geometry (flat axle, flush with the body, below the floor, on the ground), workstation power, weather, sleeping, camper driving (enter, drive, steer with steering front wheels and rolling wheels, brake, exit), real ghost placement (foundation on the ground, walls snapping to foundation edges, furniture on the ground, item on the camper floor, placement grid shown on the snap cell and hidden afterwards), menus (title and pause Settings and Controls pages, settings applied to the camera and audio, backpack slot clicks and hotbar selection), a placement sweep of every catalog item (all 30 non-structure items show a valid ghost and appear when placed) and a full save/load round trip.
+- Verified in the built game at 1600×900 with screenshots (`00_title.png` … `12_driving.png`): daylight camp, camper exterior and interior, two-story cabin, workstation, living room, backpack/crafting, build catalog, pause menu, settings page, controls page, night camp, after-load view, foundation placement ghost with the snap grid and the driving chase camera. The final set is saved in `Screenshots/` together with `selftest.log`.
 - The self-test takes its screenshots into `-captureDir` when run with `-selftest`; it uses a separate save file (`savegame_selftest.json`) and removes it when done, so it does not touch a normal save.
 
 ## How to run
@@ -46,14 +46,18 @@ The built game uses the legacy Input Manager.
 | `F` | Use the selected consumable (eat, drink, bandage) |
 | Left mouse | Swing the Stone Axe at trees, rocks, plants, animals or enemies |
 | `B` | Open the build catalog. After you pick an item you can still look and walk to aim the ghost; left click places it, `R` rotates, right click or `Esc` cancels |
-| `Tab` or `I` | Backpack and crafting |
-| `R` | Rotate the placement ghost (`Left Shift` = 15° steps) |
+| `Tab` or `I` | Backpack and crafting. Click a hotbar slot to hold it; click a backpack slot to swap it with the selected hotbar slot |
+| `R` / `Q` | Rotate the placement ghost clockwise / counter-clockwise (`Left Shift` = 15° steps) |
+| Mouse wheel (in placement) | Rotate the placement ghost |
+| Left / Right arrow (in placement) | Rotate the placement ghost |
 | Left mouse (in placement) | Place |
 | Right mouse | Cancel placement |
 | `X` (in placement) | Demolish the aimed piece you built |
 | `G` (aiming at your furniture) | Move / rotate furniture |
 | `F5` / `F9` | Quick save / quick load (includes parked and driven vehicle positions) |
-| `Esc` | Pause, or close the open panel |
+| `Esc` | Pause, or close the open panel. In the pause menu and on the title screen: step back one page, then resume or close |
+
+Menus: the title screen and the pause menu share the same **Settings** page (mouse sensitivity, field of view, master volume, invert mouse Y, reset to defaults — changes apply at once and are saved) and **Controls** page (full key list). The pause menu also has Resume, Save Game, Load Game, Quit to Title and Quit Game.
 
 ## What is in the game
 
@@ -62,7 +66,7 @@ The built game uses the legacy Input Manager.
 - **Gathering and scavenging:** trees, rocks, fiber plants, berry bushes, lake water, toolboxes, boxes, a covered car and house storage loot.
 - **Inventory and crafting:** 24-slot backpack, 6-slot hotbar, storage chests; craft a Stone Axe, Bandage, Cooked Meal and Purified Water.
 - **Cooking:** campfire, electric stove and camper kitchenette; recipes use Food and Fuel.
-- **Building:** 4 m grid, ghost preview, rotation, foundations, timber walls, doors, windows, floors, roofs, second stories, support/stability checks, collapse, demolition refunds. All costs are checked against the backpack. While the ghost is active the camera still follows the mouse. Walls, doors and windows aimed at a foundation or floor snap to the nearest cell edge; floors and roofs snap over the cell centre. The colliders of foundations, floors and roofs match their visible top surface, so items placed on them sit on the top instead of sinking in. Dirt roads are part of the ground, so items also sit on the road surface. Furniture snaps to 0.25 m on grounds, floors, desks and the camper floor, and to 0.125 m in a vehicle's own space, so it also snaps cleanly when the vehicle is parked at an angle. A small wall tolerance lets furniture stand against walls and fit inside the narrow camper interior.
+- **Building:** 4 m grid, ghost preview, rotation (R / Q, mouse wheel or Left / Right arrows), a visible snap grid with the highlighted cell under the ghost (4 m for structures, 0.25 m for furniture, 1 m for vehicles; red when blocked), foundations, timber walls, doors, windows, floors, roofs, second stories, support/stability checks, collapse, demolition refunds. All costs are checked against the backpack. While the ghost is active the camera still follows the mouse. Walls, doors and windows aimed at a foundation or floor snap to the nearest cell edge; floors and roofs snap over the cell centre. The colliders of foundations, floors and roofs match their visible top surface, so items placed on them sit on the top instead of sinking in. Dirt roads are part of the ground, so items also sit on the road surface. Furniture snaps to 0.25 m on grounds, floors, desks and the camper floor, and to 0.125 m in a vehicle's own space, so it also snaps cleanly when the vehicle is parked at an angle. A small wall tolerance lets furniture stand against walls and fit inside the narrow camper interior.
 - **Furniture and customization:** sofa, coffee table, sideboard, bookshelf, cabinet, stove, bed, dining chair, potted plant, chest, water barrel, and **G** to move/rotate placed furniture.
 - **Modern PC workstations:** computer desk, tempered-glass PC tower, single/dual/triple monitors, laptop, keyboard and mouse, speaker pair, headphones, desk lamp, desk accessories, gaming chair. Press **E** on the PC or a linked monitor to boot the station; monitors glow and show generated desktop screens.
 - **Camper vans and RVs:** walk-in camper van and RV with a clear, open living space (wide 1.05 m rear doorway, nothing on the floor, plain front wall), windows, steps and interior lighting. The hinged rear door starts open, opens straight back clear of the doorway, and closes, opens and locks with `E` / `L`. The body has a real lower shell: body-coloured rocker panels below the floor, cut-out wheel arches with black arch trims and dark wheel wells, a narrow chassis rail between the wheels, mud flaps, full cab door panels with windows, door seams and handles, and front fenders. The four wheels lie flat with their axle across the vehicle, sit in the arches with the outer tyre face flush with the body side, and stay below the interior floor. Each wheel has a tyre, an alloy rim, a hub cap and five spokes. Place compact camper furniture (bed, desk, kitchenette, cabinet, water system, lantern) inside; it moves with the vehicle. Two extra camper/RV shells can be parked from the Vehicles catalog page. Aim at a vehicle and press `E` to drive it: chase camera, `W`/`S` drive or reverse, `A`/`D` steer, `Space` brake, `E` exit on the driver's side. The vehicle follows the terrain, the wheels roll around their axles and the front pair steers, solid objects and deep water stop it, and its saved position is restored on load.
@@ -78,9 +82,9 @@ The game has a built-in check mode that uses the real game systems (no mouse or 
 Build/Vanlife.exe -selftest -captureDir "C:/Temp/vanlife_shots"
 ```
 
-It starts a new game, writes screenshots (`00_title.png` … `12_driving.png`, including `02b_camper_rear_door.png`) and `selftest.log`, then exits with code 0 if all checks pass. Last run: 104 passed, 0 failed. It checks:
+It starts a new game, writes screenshots (`00_title.png` … `12_driving.png`, including `02b_camper_rear_door.png`, `08b_pause_menu.png`, `08c_settings.png`, `08d_controls.png`) and `selftest.log`, then exits with code 0 if all checks pass. Last run: 121 passed, 0 failed. It checks:
 
-- title screen and start flow; world, trees, rocks, loot, wildlife, hamlet and starter camper
+- title screen and start flow, title Settings and Controls pages; world, trees, rocks, loot, wildlife, hamlet and starter camper
 - gathering (axe bonus, node depletion), water, looting, crafting, eating, cooking, storage, sleeping, weather and fire warmth
 - building with support rules (a 2×2-cell cabin with a second story), refused invalid placements, costs and refunds
 - camper interior furniture, rear door open/close/lock prompts, a player-sized capsule fits through the open doorway and is blocked by the closed door, underbody stays below the interior floor, modern workstation and powered devices
@@ -88,6 +92,8 @@ It starts a new game, writes screenshots (`00_title.png` … `12_driving.png`, i
 - house door lock, shut and unlock flow
 - camper driving: enter, drive and steer with the chase camera, ground fit, wheels roll while driving (measured turns in 0.25 s), front wheels steer and all wheels keep their axle along the vehicle axle, brake, exit beside the vehicle
 - placement through the real ghost code: foundation on open ground, wall snapped to the foundation edge, perpendicular side wall, chair on the ground, water system on the camper floor
+- placement grid: visible while the ghost has a surface, highlights the 4 m snap cell for structures and the footprint for furniture, hides when placement ends
+- menus: pause menu, Settings and Controls pages, settings reach the camera field of view and audio volume; backpack slot click swaps with the selected hotbar slot; storage Take 1 and Store 1 move exactly one item
 - catalog placement sweep: every one of the 30 non-structure items is placed on open ground through the real ghost code; each must show a valid ghost and a visible model of the right height (this caught 4 Poly Haven models that shrank to about 1 cm)
 - save/load round trip of structures, placed objects, camper items, driven camper pose, inventory, chest storage, power states and time
 

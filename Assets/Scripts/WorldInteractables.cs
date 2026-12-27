@@ -549,6 +549,27 @@ namespace Vanlife
             GameManager.I.Notify(moved > 0 ? $"Stored {moved} materials." : "No room, or no raw materials to store.");
         }
 
+        /// <summary>Takes one item from storage slot <paramref name="index"/> into the backpack.</summary>
+        public bool TakeOne(InventorySystem inv, int index)
+        {
+            if (index < 0 || index >= Storage.Count) return false;
+            var s = Storage[index]; if (s.count <= 0) return false;
+            int added = inv.Add(s.item, 1);
+            if (added <= 0) { GameManager.I.Notify("Your backpack is full."); return false; }
+            s.count -= added; Storage[index] = s;
+            return true;
+        }
+
+        /// <summary>Stores up to <paramref name="amount"/> of an item from the backpack.</summary>
+        public bool StoreOne(InventorySystem inv, ItemId item, int amount = 1)
+        {
+            int have = inv.Count(item); if (have <= 0) return false;
+            int added = StorageAdd(item, Mathf.Min(amount, have));
+            if (added <= 0) { GameManager.I.Notify("Storage is full."); return false; }
+            inv.Remove(item, added);
+            return true;
+        }
+
         public void TakeAll(InventorySystem inv)
         {
             int moved = 0;

@@ -20,7 +20,7 @@ namespace Vanlife
             WoodFurniture, WoodDark, StoneTop, Cream, BodyTeal, BodyWhite, BodyStripe, InteriorWood, Rubber, Copper, BluePlastic, WhitePlastic;
         public static Material ScreenOff, LampOff, LampOn, RgbOn, RgbDim, StoveOn, StoveOff, FanOn, FanOff;
         public static Material[] ScreenOn;
-        public static Material GhostGreen, GhostRed;
+        public static Material GhostGreen, GhostRed, GridLine;
         public static Texture2D GrassTex, DirtTex, SandTex, RockTex, WoodSidingTex, WoodFloorTex, RoofTex, BarkTex, FabricTex, ConcreteTex, PlasterTex;
 
         static readonly string LitShader = "Universal Render Pipeline/Lit";
@@ -273,6 +273,9 @@ namespace Vanlife
 
             GhostGreen = Make("GhostGreen", new Color(0.25f, 1f, 0.5f, 0.45f), 0f, 0.1f, null, true);
             GhostRed = Make("GhostRed", new Color(1f, 0.25f, 0.2f, 0.45f), 0f, 0.1f, null, true);
+            // Placement grid lines: warm amber, self-lit so they stay readable on grass, wood floors, in shade and at night.
+            GridLine = Make("GridLine", new Color(1f, 0.8f, 0.45f, 0.62f), 0f, 0f, null, true);
+            GridLine.SetColor("_EmissionColor", new Color(0.5f, 0.33f, 0.12f)); GridLine.EnableKeyword("_EMISSION");
         }
 
         public static Material Get(string name) => cache.TryGetValue(name, out var m) ? m : null;
