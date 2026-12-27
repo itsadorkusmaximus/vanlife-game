@@ -637,9 +637,15 @@ namespace Vanlife
                 }
                 var ai = hit.collider.GetComponentInParent<AnimalAI>();
                 if (ai != null) TargetHint = ai.DisplayName + " — select a weapon [1-6] and click to hunt.";
-                // Your own walls, windows, doors, floors and roofs can be removed with X.
+                // Buildings can be broken apart with a few weapon hits (or a fast vehicle). Your own pieces can also be removed with X.
                 var bAim = hit.collider.GetComponentInParent<BuildingPiece>();
-                if (bAim != null && !bAim.StaticWorld) TargetHint = (TargetHint.Length > 0 ? TargetHint + "  " : "") + "Press [X] to remove " + bAim.Def.Name + " (50% refund).";
+                if (bAim != null && !bAim.Broken)
+                {
+                    int hitsLeft = Mathf.CeilToInt(bAim.Health - 0.001f);
+                    string pieceHint = "Attack the " + bAim.Def.Name + " to break it (" + hitsLeft + " hit" + (hitsLeft == 1 ? "" : "s") + " left)";
+                    if (!bAim.StaticWorld) pieceHint += "  ·  [X] remove (50% refund)";
+                    TargetHint = (TargetHint.Length > 0 ? TargetHint + "  " : "") + pieceHint + ".";
+                }
             }
             if (gunHint != "") TargetHint = (TargetHint.Length > 0 ? TargetHint + "  " : "") + gunHint;
         }
@@ -765,6 +771,9 @@ namespace Vanlife
                     var hitNode = hit.collider.GetComponentInParent<ResourceNode>();
                     if (hitNode != null && (hitNode.Kind == ResourceKind.Wood || hitNode.Kind == ResourceKind.Stone || hitNode.Kind == ResourceKind.Plant || hitNode.Kind == ResourceKind.Berry))
                     { hitNode.TakeDamage(wd.Damage * 0.5f, transform.position); break; }
+                    // Bullets crack walls, doors, windows, floors and roofs; six hits break a piece.
+                    var hitPiece = hit.collider.GetComponentInParent<BuildingPiece>();
+                    if (hitPiece != null) { if (game != null && game.Build != null) game.Build.DamagePiece(hitPiece, 0.5f, transform.position); break; }
                     // A wall, a vehicle, the ground or a carcass stops the bullet.
                     break;
                 }
@@ -800,8 +809,13 @@ namespace Vanlife
                     else if (node.Kind == ResourceKind.Water) game.Notify("Hold [E] at the shore to collect water.");
                     return;
                 }
-                // Don't swing through a wall or a closed door at an animal behind it.
-                if (hit.collider.gameObject.layer == Layers.Structure && hit.collider.GetComponentInParent<BuildingPiece>() != null) return;
+                // Any wall, door, window, floor, roof or foundation (yours or one in the abandoned hamlet) breaks in a few hits.
+                var hitPiece = hit.collider.GetComponentInParent<BuildingPiece>();
+                if (hitPiece != null)
+                {
+                    if (game.Build != null && game.Build.DamagePiece(hitPiece, 1f, transform.position)) attackCooldown = Mathf.Max(attackCooldown, 0.5f);
+                    return;
+                }
                 if (hit.collider.GetComponentInParent<VehicleHome>() != null) return;
             }
         }

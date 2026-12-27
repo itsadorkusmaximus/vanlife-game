@@ -79,7 +79,7 @@ namespace Vanlife
         GUIStyle label = null!, small = null!, tiny = null!, h1 = null!, h1Build = null!, h2 = null!, h3 = null!, center = null!, title = null!, subtitle = null!, big = null!, hotbarName = null!, hotKey = null!, overlay = null!;
         // tablet shell and app styles
         GUIStyle tabletShadow = null!, tabletBody = null!, tabletScreen = null!, boxRound = null!, tileBtn = null!, tilePrimary = null!, tileDisabled = null!;
-        GUIStyle pill = null!, pillActive = null!, appBtn = null!, appBtnAccent = null!, chip = null!, chipActive = null!;
+        GUIStyle pill = null!, pillActive = null!, appBtn = null!, appBtnAccent = null!, chip = null!, chipActive = null!, tabPill = null!, tabPillActive = null!;
         Texture2D whiteTex = null!;
         bool stylesReady;
 
@@ -108,7 +108,10 @@ namespace Vanlife
             while (notes.Count > MaxNotes) notes.RemoveAt(0);
         }
 
-        /// <summary>Number of notes in the on-screen stack (oldest first).</summary>
+        /// <summary>Virtual-canvas rect of the small notes feed panel drawn into the HUD tablet column. Zero when no note shows.</summary>
+        public Rect NotePanelRect { get; private set; }
+
+        /// <summary>Number of notes in the notes feed (oldest first).</summary>
         public int NoteCount => notes.Count;
         public string NoteText(int index) => index >= 0 && index < notes.Count ? notes[index].text : "";
         public void ClearNotes() => notes.Clear();
@@ -350,6 +353,9 @@ namespace Vanlife
             tileDisabled = MakePlainRound(new Color(0.06f, 0.07f, 0.085f, 0.7f), new Color(1f, 1f, 1f, 0.06f), 12f, 1.5f);
             pill = MakeRoundStyle(new Color(0.085f, 0.105f, 0.135f, 0.96f), new Color(0.16f, 0.2f, 0.25f, 1f), new Color(0.24f, 0.29f, 0.35f, 1f), 17, TextAnchor.MiddleCenter, Muted, 10, 4);
             pillActive = MakeRoundStyle(new Color(0.66f, 0.42f, 0.16f, 0.98f), new Color(0.8f, 0.52f, 0.2f, 1f), new Color(0.6f, 0.37f, 0.13f, 1f), 17, TextAnchor.MiddleCenter, Color.white, 10, 4);
+            // Smaller tab labels for the build app: nine category tabs fit in one row.
+            tabPill = new GUIStyle(pill) { fontSize = 15, padding = new RectOffset(4, 4, 4, 4) };
+            tabPillActive = new GUIStyle(pillActive) { fontSize = 15, padding = new RectOffset(4, 4, 4, 4) };
             appBtn = MakeRoundStyle(new Color(0.1f, 0.13f, 0.16f, 0.98f), new Color(0.18f, 0.23f, 0.29f, 1f), new Color(0.27f, 0.33f, 0.4f, 1f), 16, TextAnchor.MiddleCenter, Text, 10, 4);
             appBtnAccent = MakeRoundStyle(new Color(0.55f, 0.34f, 0.12f, 0.98f), new Color(0.72f, 0.46f, 0.17f, 1f), new Color(0.5f, 0.3f, 0.1f, 1f), 16, TextAnchor.MiddleCenter, Color.white, 10, 4);
             chip = MakeRoundStyle(new Color(0.07f, 0.09f, 0.115f, 0.95f), new Color(0.15f, 0.19f, 0.24f, 1f), new Color(0.24f, 0.29f, 0.35f, 1f), 14, TextAnchor.MiddleCenter, Muted, 8, 2);
@@ -625,21 +631,43 @@ namespace Vanlife
             // hotbar
             DrawHotbar(p);
 
-            // notifications, newest first, at most MaxNotes, so the top of the screen stays clear
-            float ny = 20f; float now = Time.unscaledTime;
-            int shown = 0;
-            for (int i = notes.Count - 1; i >= 0 && shown < MaxNotes; i--)
+            // Notifications are a small tablet-style feed panel under the vitals, not popups across the screen.
+            // The newest line is on top; long lines wrap inside the 340 px column and older lines fade a little.
+            NotePanelRect = new Rect(0f, 0f, 0f, 0f);
+            float now = Time.unscaledTime;
+            const float noteW = 340f, notePad = 12f, noteMaxH = 218f;
+            float noteTextW = noteW - notePad * 2f;
+            var vis = new List<Note>();
+            for (int i = notes.Count - 1; i >= 0 && vis.Count < MaxNotes; i--)
             {
-                var n = notes[i]; float left = n.until - now; if (left <= 0f) continue;
-                shown++;
-                float alpha = Mathf.Clamp01(left / 0.45f) * (shown == 1 ? 1f : 0.92f);
-                GUIStyle ns = MakeStyle(17, new Color(0.95f, 0.96f, 0.95f, alpha), TextAnchor.MiddleCenter, true);
-                Vector2 size = ns.CalcSize(new GUIContent(n.text));
-                float w = Mathf.Clamp(size.x + 40f, 240f, 980f); float h = 38f + (size.y > 24f ? 12f : 0f);
-                Rect r = new Rect((vw - w) * 0.5f, ny, w, h);
-                Color old = GUI.color; GUI.color = new Color(1f, 1f, 1f, alpha); GUI.Box(r, GUIContent.none, panel); GUI.color = old;
-                GUI.Label(r, n.text, ns);
-                ny += h + 5f;
+                if (notes[i].until - now <= 0f) continue;
+                vis.Add(notes[i]);
+            }
+            if (vis.Count > 0)
+            {
+                // Measure first, so the panel takes only the room its lines need.
+                GUIStyle ms = MakeStyle(15, Text, TextAnchor.UpperLeft, true);
+                var heights = new float[vis.Count];
+                float h = 14f;
+                for (int i = 0; i < vis.Count; i++)
+                {
+                    heights[i] = Mathf.Max(21f, ms.CalcHeight(new GUIContent("› " + vis[i].text), noteTextW));
+                    h += heights[i] + 3f;
+                }
+                h = Mathf.Min(h, noteMaxH);
+                Rect pr = new Rect(24f, 356f, noteW, h);
+                NotePanelRect = pr;
+                DrawPanel(pr, panelSoft);
+                float y = pr.y + 7f;
+                for (int i = 0; i < vis.Count && y < pr.yMax - 8f; i++)
+                {
+                    var n = vis[i];
+                    float alpha = Mathf.Clamp01((n.until - now) / 0.45f) * (i == 0 ? 1f : 0.86f);
+                    GUIStyle ns = new GUIStyle(ms);
+                    ns.normal.textColor = new Color(0.95f, 0.96f, 0.95f, alpha); ns.clipping = TextClipping.Clip;
+                    GUI.Label(new Rect(pr.x + notePad, y, noteTextW, heights[i]), "› " + n.text, ns);
+                    y += heights[i] + 3f;
+                }
             }
             for (int i = notes.Count - 1; i >= 0; i--) if (notes[i].until <= now - 0.1f) notes.RemoveAt(i);
 
@@ -733,7 +761,7 @@ namespace Vanlife
             {
                 Rect tr = new Rect(c.x + i * (tw + gap), ty, tw, th);
                 var cat = (PlaceCategory)i;
-                if (GUI.Button(tr, PlaceableCatalog.CategoryNames[i], cat == catalogCategory ? pillActive : pill)) catalogCategory = cat;
+                if (GUI.Button(tr, PlaceableCatalog.CategoryNames[i], cat == catalogCategory ? tabPillActive : tabPill)) catalogCategory = cat;
             }
 
             var items = PlaceableCatalog.InCategory(catalogCategory);

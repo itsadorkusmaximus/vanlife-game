@@ -202,7 +202,9 @@ namespace Vanlife
                     break;
 
                 case BuildPieceType.Wall:
-                    BuildWallBody(root.transform, 4f, 3f, false, false);
+                    // Painted, plaster, brick, log, stone and wallpaper walls use their own surface on the same 4 x 3 m grid.
+                    if (def.Id != null && def.Id.StartsWith("wall_")) BuildStyledWall(root.transform, def.Id);
+                    else BuildWallBody(root.transform, 4f, 3f, false, false);
                     break;
 
                 case BuildPieceType.Door:
@@ -431,6 +433,15 @@ namespace Vanlife
                 case "wall_tool_rack": BuildWallToolRack(t); break;
                 case "wall_curtain": BuildWallCurtain(t); break;
                 case "wall_hooks": BuildWallHooks(t); break;
+                case "rug": BuildRug(t, false); break;
+                case "runner_rug": BuildRug(t, true); break;
+                case "potted_palm": BuildPottedPalm(t); break;
+                case "vase": BuildVase(t); break;
+                case "firewood_rack": BuildFirewoodRack(t); break;
+                case "screen_divider": BuildScreenDivider(t); break;
+                case "standing_mirror": BuildStandingMirror(t); break;
+                case "wall_painting": BuildWallPainting(t); break;
+                case "wall_mirror": BuildWallMirror(t); break;
                 default: Round(t, "Fallback", new Vector3(0, def.Height * 0.5f, 0), new Vector3(def.Footprint.x, def.Height, def.Footprint.y), 0.05f, AssetLibrary.WoodFurniture); break;
             }
         }
@@ -1108,6 +1119,322 @@ namespace Vanlife
             Round(t, "Bag", new Vector3(0.11f, 0.15f, 0.0f), new Vector3(0.2f, 0.18f, 0.09f), 0.03f, AssetLibrary.AccentTeal);
             Round(t, "BagFlap", new Vector3(0.11f, 0.2f, 0.02f), new Vector3(0.21f, 0.09f, 0.075f), 0.025f, AssetLibrary.Leather);
             Box(t, "BagClasp", new Vector3(0.11f, 0.18f, 0.06f), new Vector3(0.035f, 0.03f, 0.012f), AssetLibrary.MetalLight);
+        }
+
+        // -----------------------------------------------------------------------------------------
+        // Wall styles: painted, plaster, log, brick, stone and wallpaper wall surfaces
+        // -----------------------------------------------------------------------------------------
+        static readonly Dictionary<string, Material> paintMats = new Dictionary<string, Material>();
+
+        /// <summary>A flat painted material for wall styles and interior designs. One material per name.</summary>
+        static Material Paint(string name, Color c, float smoothness = 0.2f)
+        {
+            if (paintMats.TryGetValue(name, out var m) && m != null) return m;
+            m = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = name };
+            m.SetColor("_BaseColor", c); m.SetColor("_Color", c);
+            m.SetFloat("_Smoothness", smoothness); m.SetFloat("_Metallic", 0f); m.SetFloat("_ReceiveShadows", 1f);
+            paintMats[name] = m;
+            return m;
+        }
+
+        static void BuildStyledWall(Transform t, string style)
+        {
+            switch (style)
+            {
+                case "wall_plaster":
+                    AddBoxCollider(t, new Vector3(0, 1.5f, 0), new Vector3(4f, 3f, 0.22f), Layers.Structure);
+                    Box(t, "Plaster", new Vector3(0, 1.48f, 0), new Vector3(3.94f, 2.86f, 0.16f), Paint("PlasterCream", new Color(0.93f, 0.9f, 0.83f), 0.12f));
+                    Box(t, "Baseboard", new Vector3(0, 0.09f, 0), new Vector3(4f, 0.18f, 0.22f), AssetLibrary.WoodTrim);
+                    Box(t, "ChairRail", new Vector3(0, 1.02f, 0), new Vector3(3.94f, 0.05f, 0.2f), AssetLibrary.WoodTrim, default, false, -1, false);
+                    Box(t, "PictureRail", new Vector3(0, 2.8f, 0), new Vector3(4f, 0.07f, 0.22f), AssetLibrary.WoodTrim);
+                    for (int s = -1; s <= 1; s += 2) Box(t, "Post", new Vector3(s * 1.93f, 1.5f, 0), new Vector3(0.14f, 3f, 0.22f), AssetLibrary.WoodTrim);
+                    break;
+                case "wall_blue": BuildPaintedWall(t, Paint("PaintBlue", new Color(0.5f, 0.68f, 0.86f)), AssetLibrary.TrimWhite); break;
+                case "wall_sage": BuildPaintedWall(t, Paint("PaintSage", new Color(0.62f, 0.76f, 0.6f)), AssetLibrary.Cream); break;
+                case "wall_terracotta": BuildPaintedWall(t, Paint("PaintTerracotta", new Color(0.86f, 0.45f, 0.33f)), AssetLibrary.WoodDark); break;
+                case "wall_log": BuildLogWall(t); break;
+                case "wall_brick": BuildBrickWall(t); break;
+                case "wall_stone": BuildStoneWall(t); break;
+                default: BuildWallpaperWall(t); break;
+            }
+        }
+
+        static void BuildPaintedWall(Transform t, Material paint, Material trim)
+        {
+            AddBoxCollider(t, new Vector3(0, 1.5f, 0), new Vector3(4f, 3f, 0.22f), Layers.Structure);
+            Box(t, "Planks", new Vector3(0, 1.48f, 0), new Vector3(3.94f, 2.86f, 0.16f), paint);
+            Box(t, "Base", new Vector3(0, 0.07f, 0), new Vector3(4f, 0.14f, 0.22f), trim);
+            Box(t, "TopBeam", new Vector3(0, 2.93f, 0), new Vector3(4f, 0.14f, 0.22f), trim);
+            float[] railY = { 0.62f, 1.3f, 1.98f, 2.6f };
+            for (int s = -1; s <= 1; s += 2)
+            {
+                for (int r = 0; r < railY.Length; r++)
+                    Box(t, "Batten", new Vector3(0, railY[r], s * 0.085f), new Vector3(3.84f, 0.035f, 0.025f), trim, default, false, -1, false);
+                Box(t, "Post", new Vector3(s * 1.93f, 1.5f, 0), new Vector3(0.14f, 3f, 0.24f), trim);
+            }
+        }
+
+        static void BuildLogWall(Transform t)
+        {
+            AddBoxCollider(t, new Vector3(0, 1.5f, 0), new Vector3(4f, 3f, 0.32f), Layers.Structure);
+            Material[] logMats = { Paint("LogA", new Color(0.68f, 0.49f, 0.31f), 0.16f), Paint("LogB", new Color(0.58f, 0.4f, 0.24f), 0.16f), AssetLibrary.Bark };
+            Material chink = Paint("Chinking", new Color(0.86f, 0.83f, 0.74f), 0.1f);
+            const int rows = 10; float step = 2.88f / rows;
+            for (int r = 0; r < rows; r++)
+            {
+                float y = 0.14f + step * (r + 0.5f);
+                float len = r % 2 == 0 ? 4.0f : 3.9f;
+                Prim(t, PrimitiveType.Cylinder, "Log", new Vector3(r % 2 == 0 ? 0f : 0.04f, y, 0f), new Vector3(0.26f, len * 0.5f, 0.26f), logMats[r % 3], new Vector3(0f, 0f, 90f));
+                if (r < rows - 1) Box(t, "Chink", new Vector3(0f, y + step * 0.5f, 0f), new Vector3(3.88f, 0.06f, 0.13f), chink, default, false, -1, false);
+            }
+            Box(t, "Base", new Vector3(0, 0.07f, 0), new Vector3(4f, 0.14f, 0.34f), AssetLibrary.WoodDark);
+            Box(t, "TopBeam", new Vector3(0, 2.93f, 0), new Vector3(4f, 0.14f, 0.34f), AssetLibrary.WoodDark);
+            for (int s = -1; s <= 1; s += 2) Box(t, "Post", new Vector3(s * 1.93f, 1.5f, 0), new Vector3(0.15f, 3f, 0.36f), AssetLibrary.WoodDark);
+        }
+
+        static void BuildBrickWall(Transform t)
+        {
+            AddBoxCollider(t, new Vector3(0, 1.5f, 0), new Vector3(4f, 3f, 0.24f), Layers.Structure);
+            Material mortar = Paint("Mortar", new Color(0.78f, 0.75f, 0.69f), 0.08f);
+            Material[] bricks = { Paint("BrickA", new Color(0.76f, 0.36f, 0.25f), 0.12f), Paint("BrickB", new Color(0.64f, 0.29f, 0.2f), 0.12f), Paint("BrickC", new Color(0.86f, 0.47f, 0.31f), 0.12f) };
+            Box(t, "Mortar", new Vector3(0, 1.48f, 0), new Vector3(3.96f, 2.76f, 0.12f), mortar);
+            const int rows = 9; float rowH = 2.78f / rows, bw = 0.5f;
+            for (int r = 0; r < rows; r++)
+            {
+                float y = 0.12f + rowH * (r + 0.5f);
+                float off = r % 2 == 0 ? 0f : bw * 0.5f;
+                for (int b = 0; b < 9; b++)
+                {
+                    float x0 = Mathf.Max(-2f + b * bw - off + 0.025f, -1.97f), x1 = Mathf.Min(-2f + (b + 1) * bw - off - 0.025f, 1.97f);
+                    if (x1 - x0 < 0.1f) continue;
+                    Box(t, "Brick", new Vector3((x0 + x1) * 0.5f, y, 0f), new Vector3(x1 - x0, rowH - 0.055f, 0.19f), bricks[(r * 3 + b) % 3], default, false, -1, false);
+                }
+            }
+            Box(t, "Base", new Vector3(0, 0.06f, 0), new Vector3(4f, 0.12f, 0.26f), AssetLibrary.WoodDark);
+            Box(t, "TopBeam", new Vector3(0, 2.94f, 0), new Vector3(4f, 0.12f, 0.26f), AssetLibrary.WoodDark);
+            for (int s = -1; s <= 1; s += 2) Box(t, "Post", new Vector3(s * 1.94f, 1.5f, 0), new Vector3(0.12f, 3f, 0.28f), AssetLibrary.WoodDark);
+        }
+
+        static void BuildStoneWall(Transform t)
+        {
+            AddBoxCollider(t, new Vector3(0, 1.5f, 0), new Vector3(4f, 3f, 0.3f), Layers.Structure);
+            Material core = Paint("StoneMortar", new Color(0.2f, 0.19f, 0.18f), 0.08f);
+            Material[] stones = { Paint("StoneA", new Color(0.7f, 0.68f, 0.65f), 0.14f), Paint("StoneB", new Color(0.6f, 0.58f, 0.55f), 0.14f), Paint("StoneC", new Color(0.78f, 0.76f, 0.71f), 0.14f), Paint("StoneD", new Color(0.64f, 0.6f, 0.54f), 0.14f) };
+            Box(t, "MortarCore", new Vector3(0, 1.48f, 0f), new Vector3(3.96f, 2.82f, 0.16f), core);
+            const int rows = 9; float rowH = 2.8f / rows;
+            float[] widths = { 0.62f, 0.5f, 0.72f, 0.58f, 0.66f, 0.54f };
+            for (int r = 0; r < rows; r++)
+            {
+                float y = 0.1f + rowH * (r + 0.5f);
+                float x = -2f; int k = r;
+                while (x < 2f - 0.05f)
+                {
+                    float w = widths[(k + r * 2) % widths.Length];
+                    float x0 = Mathf.Max(x + 0.025f, -1.96f), x1 = Mathf.Min(x + w - 0.025f, 1.96f);
+                    if (x1 - x0 > 0.1f)
+                        Box(t, "Stone", new Vector3((x0 + x1) * 0.5f, y + (k % 2 == 0 ? 0f : 0.012f), (k + r) % 2 == 0 ? 0.012f : -0.012f), new Vector3(x1 - x0, rowH - 0.055f - (k % 3) * 0.012f, 0.26f), stones[(k + r * 3) % stones.Length], new Vector3(0f, 0f, ((k % 3) - 1) * 1.6f), false, -1, false);
+                    x += w; k++;
+                }
+            }
+            Box(t, "Base", new Vector3(0, 0.06f, 0), new Vector3(4f, 0.12f, 0.32f), AssetLibrary.WoodDark);
+            Box(t, "CrossBeam", new Vector3(0, 1.5f, 0), new Vector3(4f, 0.11f, 0.33f), AssetLibrary.WoodDark);
+            Box(t, "TopBeam", new Vector3(0, 2.94f, 0), new Vector3(4f, 0.12f, 0.32f), AssetLibrary.WoodDark);
+            for (int s = -1; s <= 1; s += 2) Box(t, "Post", new Vector3(s * 1.94f, 1.5f, 0), new Vector3(0.13f, 3f, 0.34f), AssetLibrary.WoodDark);
+        }
+
+        static void BuildWallpaperWall(Transform t)
+        {
+            AddBoxCollider(t, new Vector3(0, 1.5f, 0), new Vector3(4f, 3f, 0.22f), Layers.Structure);
+            Material paper = Paint("PaperCream", new Color(0.94f, 0.9f, 0.8f), 0.1f);
+            Material rose = Paint("PaperRose", new Color(0.82f, 0.48f, 0.5f), 0.1f);
+            Material gold = Paint("PaperGold", new Color(0.85f, 0.68f, 0.32f), 0.2f);
+            Material leaf = Paint("PaperLeaf", new Color(0.52f, 0.62f, 0.46f), 0.1f);
+            Box(t, "Paper", new Vector3(0, 1.48f, 0), new Vector3(3.94f, 2.84f, 0.16f), paper);
+            for (int s = -4; s <= 4; s++)
+            {
+                float x = s * 0.44f;
+                Box(t, "Stripe", new Vector3(x, 1.48f, 0f), new Vector3(0.085f, 2.84f, 0.168f), rose, default, false, -1, false);
+                Box(t, "StripeEdge", new Vector3(x + 0.07f, 1.48f, 0f), new Vector3(0.016f, 2.84f, 0.166f), gold, default, false, -1, false);
+            }
+            for (int row = 0; row < 4; row++)
+                for (int c = 0; c < 4; c++)
+                {
+                    float x = -0.66f + c * 0.44f, y = 0.56f + row * 0.62f + (c % 2) * 0.28f;
+                    if (y > 2.72f) continue;
+                    Box(t, "Diamond", new Vector3(x, y, 0f), new Vector3(0.085f, 0.085f, 0.169f), c % 2 == 0 ? gold : leaf, new Vector3(0f, 0f, 45f), false, -1, false);
+                }
+            Box(t, "Baseboard", new Vector3(0, 0.09f, 0), new Vector3(4f, 0.18f, 0.22f), AssetLibrary.WoodTrim);
+            Box(t, "Crown", new Vector3(0, 2.88f, 0), new Vector3(4f, 0.1f, 0.24f), AssetLibrary.WoodTrim);
+            for (int s = -1; s <= 1; s += 2) Box(t, "Post", new Vector3(s * 1.93f, 1.5f, 0), new Vector3(0.14f, 3f, 0.22f), AssetLibrary.WoodTrim);
+        }
+
+        // -----------------------------------------------------------------------------------------
+        // Interior designs: rugs, palm, vase, firewood, folding screen, mirrors and wall art
+        // -----------------------------------------------------------------------------------------
+        static void BuildRug(Transform t, bool runner)
+        {
+            // Woven rug lying flat; runner = long narrow runner rug with a diamond pattern.
+            Material baseMat = Paint("RugBase", new Color(0.2f, 0.32f, 0.36f), 0.08f);
+            Material cream = Paint("RugCream", new Color(0.88f, 0.82f, 0.7f), 0.08f);
+            Material rose = Paint("RugRose", new Color(0.72f, 0.32f, 0.28f), 0.08f);
+            Material gold = Paint("RugGold", new Color(0.82f, 0.63f, 0.3f), 0.1f);
+            float L = runner ? 1.82f : 1.2f, Wd = runner ? 0.72f : 1.84f;   // L along Z, Wd along X
+            Box(t, "Weave", new Vector3(0f, 0.014f, 0f), new Vector3(Wd, 0.022f, L), baseMat, default, false, -1, false);
+            if (!runner)
+            {
+                for (int i = 0; i < 7; i++)
+                    Box(t, "Stripe", new Vector3(-0.69f + i * 0.23f, 0.03f, 0f), new Vector3(0.1f, 0.008f, L - 0.08f), i % 2 == 0 ? cream : rose, default, false, -1, false);
+                for (int e = -1; e <= 1; e += 2)
+                    Box(t, "Band", new Vector3(e * 0.8f, 0.03f, 0f), new Vector3(0.1f, 0.008f, L - 0.06f), gold, default, false, -1, false);
+            }
+            else
+            {
+                for (int i = 0; i < 5; i++)
+                    for (int k = 0; k < 7; k++)
+                        Box(t, "Diamond", new Vector3(-0.24f + i * 0.12f, 0.03f, -0.66f + k * 0.22f + (i % 2) * 0.11f), new Vector3(0.085f, 0.008f, 0.085f), (i + k) % 2 == 0 ? cream : rose, new Vector3(0f, 45f, 0f), false, -1, false);
+                for (int e = -1; e <= 1; e += 2)
+                    Box(t, "Band", new Vector3(e * 0.295f, 0.03f, 0f), new Vector3(0.07f, 0.008f, L - 0.08f), gold, default, false, -1, false);
+            }
+            // Fringe along the two short ends.
+            for (int e = -1; e <= 1; e += 2)
+                for (int f = 0; f < 12; f++)
+                    Box(t, "Fringe", new Vector3(-Wd * 0.44f + f * (Wd * 0.88f / 11f), 0.012f, e * (L * 0.5f + 0.05f)), new Vector3(0.022f, 0.012f, 0.1f), cream, default, false, -1, false);
+        }
+
+        static void BuildPottedPalm(Transform t)
+        {
+            Material basket = Paint("BasketWeave", new Color(0.62f, 0.47f, 0.3f), 0.12f);
+            Material basketDark = Paint("BasketWeaveDark", new Color(0.46f, 0.34f, 0.21f), 0.12f);
+            Material frond = Paint("PalmGreen", new Color(0.24f, 0.46f, 0.22f), 0.2f);
+            Material frondDark = Paint("PalmGreenDark", new Color(0.17f, 0.35f, 0.17f), 0.2f);
+            Prim(t, PrimitiveType.Cylinder, "Basket", new Vector3(0f, 0.24f, 0f), new Vector3(0.56f, 0.24f, 0.56f), basket);
+            Prim(t, PrimitiveType.Cylinder, "BasketRim", new Vector3(0f, 0.475f, 0f), new Vector3(0.6f, 0.03f, 0.6f), basketDark);
+            for (int b = 0; b < 3; b++)
+                Prim(t, PrimitiveType.Cylinder, "BasketBand", new Vector3(0f, 0.1f + b * 0.13f, 0f), new Vector3(0.58f, 0.018f, 0.58f), basketDark, default, false, -1, false);
+            Prim(t, PrimitiveType.Cylinder, "Soil", new Vector3(0f, 0.485f, 0f), new Vector3(0.5f, 0.012f, 0.5f), AssetLibrary.Soil, default, false, -1, false);
+            MeshObject(t, "Trunk", MeshFactory.TaperedCylinder(0.055f, 0.04f, 0.95f, 8), new Vector3(0f, 0.98f, 0f), Vector3.one, basketDark);
+            for (int k = 0; k < 11; k++)
+            {
+                float ang = k * 32.7f + (k % 3) * 11f;
+                float tilt = 16f + (k % 4) * 13f;     // how far the frond arcs down
+                float reach = 0.42f + (k % 3) * 0.1f;
+                float stemH = 1.4f + (k % 3) * 0.1f;
+                Vector3 dir = new Vector3(Mathf.Cos(ang * Mathf.Deg2Rad), 0f, Mathf.Sin(ang * Mathf.Deg2Rad));
+                MeshObject(t, "Frond", MeshFactory.NoisySphere(70 + k, 0.32f, 9, 5), new Vector3(dir.x * reach, stemH + 0.12f - (k % 4) * 0.04f, dir.z * reach), new Vector3(0.2f, 0.025f, 0.92f), k % 2 == 0 ? frond : frondDark, new Vector3(tilt, ang, 0f));
+            }
+            for (int k = 0; k < 3; k++)
+                MeshObject(t, "FrondTop", MeshFactory.NoisySphere(90 + k, 0.32f, 9, 5), new Vector3(Mathf.Cos(k * 2.1f) * 0.12f, 1.74f + k * 0.015f, Mathf.Sin(k * 2.1f) * 0.12f), new Vector3(0.18f, 0.025f, 0.8f), frond, new Vector3(58f + k * 6f, k * 120f, 0f));
+        }
+
+        static void BuildVase(Transform t)
+        {
+            Material ceramic = Paint("VaseCeramic", new Color(0.47f, 0.62f, 0.66f), 0.55f);
+            Material ceramicDark = Paint("VaseCeramicDark", new Color(0.34f, 0.48f, 0.52f), 0.55f);
+            Prim(t, PrimitiveType.Sphere, "Body", new Vector3(0f, 0.2f, 0f), new Vector3(0.32f, 0.4f, 0.32f), ceramic);
+            Round(t, "Waist", new Vector3(0f, 0.11f, 0f), new Vector3(0.22f, 0.06f, 0.22f), 0.03f, ceramicDark);
+            Prim(t, PrimitiveType.Cylinder, "Neck", new Vector3(0f, 0.42f, 0f), new Vector3(0.14f, 0.07f, 0.14f), ceramicDark);
+            Prim(t, PrimitiveType.Cylinder, "Lip", new Vector3(0f, 0.49f, 0f), new Vector3(0.19f, 0.018f, 0.19f), ceramic);
+            // Dried wildflowers and grasses.
+            Material[] stemCols = { AssetLibrary.Foliage[3], AssetLibrary.GrassBladeB };
+            Material[] bloomCols = { AssetLibrary.YellowFlower, AssetLibrary.WhiteFlower, AssetLibrary.Flower };
+            for (int k = 0; k < 7; k++)
+            {
+                float ang = k * 51.4f, lean = 8f + (k % 3) * 9f;
+                float len = 0.14f + (k % 3) * 0.025f;
+                Vector3 dir = new Vector3(Mathf.Cos(ang * Mathf.Deg2Rad), 0f, Mathf.Sin(ang * Mathf.Deg2Rad));
+                var stem = Prim(t, PrimitiveType.Cylinder, "Stem", new Vector3(dir.x * 0.05f, 0.6f, dir.z * 0.05f), new Vector3(0.012f, len, 0.012f), stemCols[k % 2], new Vector3(Mathf.Sin(ang * Mathf.Deg2Rad) * lean, 0f, -Mathf.Cos(ang * Mathf.Deg2Rad) * lean), false, -1, false);
+                Vector3 tipWorld = stem.TransformPoint(new Vector3(0f, len, 0f));
+                Prim(t, PrimitiveType.Sphere, "Bloom", t.InverseTransformPoint(tipWorld), Vector3.one * (0.06f + (k % 2) * 0.02f), bloomCols[k % bloomCols.Length], default, false, -1, false);
+            }
+        }
+
+        static void BuildFirewoodRack(Transform t)
+        {
+            Material log = Paint("SplitWood", new Color(0.62f, 0.45f, 0.27f), 0.14f);
+            Material logDark = Paint("SplitWoodDark", new Color(0.5f, 0.35f, 0.2f), 0.14f);
+            Material cut = Paint("CutEnd", new Color(0.85f, 0.74f, 0.52f), 0.1f);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Box(t, "RackPost", new Vector3(s * 0.42f, 0.27f, 0f), new Vector3(0.07f, 0.54f, 0.4f), AssetLibrary.WoodDark);
+                Box(t, "RackFoot", new Vector3(s * 0.42f, 0.03f, 0f), new Vector3(0.1f, 0.06f, 0.42f), AssetLibrary.WoodDark);
+            }
+            Box(t, "RackRail", new Vector3(0f, 0.06f, 0f), new Vector3(0.9f, 0.06f, 0.36f), AssetLibrary.WoodDark);
+            int idx = 0;
+            for (int row = 0; row < 4; row++)
+            {
+                int count = 6 - row;     // stacked in a pyramid
+                float y = 0.14f + row * 0.125f;
+                for (int k = 0; k < count; k++)
+                {
+                    float x = (k - (count - 1) * 0.5f) * 0.125f;
+                    Prim(t, PrimitiveType.Cylinder, "SplitLog", new Vector3(x, y, 0f), new Vector3(0.12f, 0.19f, 0.12f), (idx + row) % 2 == 0 ? log : logDark, new Vector3(90f, 0f, idx % 3 == 0 ? 20f : 0f), false, -1, false);
+                    Round(t, "CutFace", new Vector3(x, y, 0.191f), new Vector3(0.108f, 0.108f, 0.015f), 0.045f, cut, default, false);
+                    idx++;
+                }
+            }
+        }
+
+        static void BuildScreenDivider(Transform t)
+        {
+            Material frame = AssetLibrary.WoodTrim;
+            Material fabricA = Paint("DividerFabricA", new Color(0.82f, 0.76f, 0.62f), 0.08f);
+            Material fabricB = Paint("DividerFabricB", new Color(0.3f, 0.45f, 0.5f), 0.08f);
+            for (int p = -1; p <= 1; p++)
+            {
+                var panel = new GameObject("Panel" + (p + 1)).transform; panel.SetParent(t, false);
+                panel.localPosition = new Vector3(p * 0.56f, 0f, p == 0 ? 0.07f : -0.07f);
+                panel.localRotation = Quaternion.Euler(0f, p * 22f, 0f);
+                const float h = 1.7f;
+                Box(panel, "FrameL", new Vector3(-0.25f, h * 0.5f + 0.04f, 0f), new Vector3(0.05f, h, 0.045f), frame);
+                Box(panel, "FrameR", new Vector3(0.25f, h * 0.5f + 0.04f, 0f), new Vector3(0.05f, h, 0.045f), frame);
+                Box(panel, "FrameTop", new Vector3(0f, h + 0.02f, 0f), new Vector3(0.54f, 0.055f, 0.05f), frame);
+                Box(panel, "FrameBottom", new Vector3(0f, 0.06f, 0f), new Vector3(0.54f, 0.055f, 0.05f), frame);
+                Box(panel, "Infill", new Vector3(0f, h * 0.5f + 0.04f, 0f), new Vector3(0.46f, h - 0.12f, 0.022f), (p + 1) % 2 == 0 ? fabricA : fabricB, default, false, -1, false);
+                for (int k = 0; k < 4; k++)
+                    Box(panel, "WeaveBand", new Vector3(0f, 0.4f + k * 0.36f, 0f), new Vector3(0.46f, 0.05f, 0.026f), (p + 1) % 2 == 0 ? fabricB : fabricA, default, false, -1, false);
+                Box(panel, "Foot", new Vector3(0f, 0.025f, 0.04f), new Vector3(0.56f, 0.05f, 0.22f), frame);
+            }
+        }
+
+        static void BuildStandingMirror(Transform t)
+        {
+            var lean = new GameObject("Lean").transform; lean.SetParent(t, false);
+            lean.localPosition = Vector3.zero; lean.localRotation = Quaternion.Euler(-6f, 0f, 0f);
+            Round(lean, "Frame", new Vector3(0f, 0.87f, 0f), new Vector3(0.7f, 1.66f, 0.055f), 0.03f, AssetLibrary.WoodTrim);
+            Round(lean, "FrameInset", new Vector3(0f, 0.87f, 0.022f), new Vector3(0.6f, 1.56f, 0.02f), 0.02f, AssetLibrary.WoodDark, default, false);
+            Round(lean, "Glass", new Vector3(0f, 0.87f, 0.036f), new Vector3(0.52f, 1.48f, 0.012f), 0.02f, AssetLibrary.Glass, default, false);
+            Box(lean, "Glint", new Vector3(-0.1f, 1.25f, 0.044f), new Vector3(0.035f, 0.55f, 0.006f), AssetLibrary.Chrome, new Vector3(0f, 0f, 22f), false, -1, false);
+            Box(lean, "GlintB", new Vector3(0.12f, 0.85f, 0.044f), new Vector3(0.025f, 0.35f, 0.006f), AssetLibrary.Chrome, new Vector3(0f, 0f, 22f), false, -1, false);
+            Box(t, "FootL", new Vector3(-0.34f, 0.03f, 0.04f), new Vector3(0.09f, 0.06f, 0.4f), AssetLibrary.WoodTrim);
+            Box(t, "FootR", new Vector3(0.34f, 0.03f, 0.04f), new Vector3(0.09f, 0.06f, 0.4f), AssetLibrary.WoodTrim);
+            Box(t, "BackBrace", new Vector3(0f, 0.5f, -0.16f), new Vector3(0.07f, 1.0f, 0.05f), AssetLibrary.WoodTrim, new Vector3(-22f, 0f, 0f));
+        }
+
+        static void BuildWallPainting(Transform t)
+        {
+            // Wall art: golden frame with a simple landscape (sky, sun, hills, lake, meadow). Front faces local +Z.
+            Material g = Paint("PaintingGold", new Color(0.72f, 0.55f, 0.24f), 0.5f);
+            Round(t, "Frame", new Vector3(0f, 0.34f, 0.025f), new Vector3(0.9f, 0.68f, 0.045f), 0.02f, g);
+            Round(t, "FrameInner", new Vector3(0f, 0.34f, 0.045f), new Vector3(0.8f, 0.58f, 0.02f), 0.012f, AssetLibrary.WoodDark, default, false);
+            Box(t, "SkyHigh", new Vector3(0f, 0.54f, 0.0565f), new Vector3(0.74f, 0.1f, 0.006f), Paint("PaintSkyHigh", new Color(0.62f, 0.72f, 0.82f), 0.15f), default, false, -1, false);
+            Box(t, "Sky", new Vector3(0f, 0.43f, 0.057f), new Vector3(0.74f, 0.16f, 0.006f), Paint("PaintSky", new Color(0.95f, 0.76f, 0.52f), 0.15f), default, false, -1, false);
+            Prim(t, PrimitiveType.Sphere, "Sun", new Vector3(0.2f, 0.47f, 0.06f), new Vector3(0.09f, 0.09f, 0.012f), Paint("PaintSun", new Color(0.98f, 0.9f, 0.6f), 0.2f), default, false, -1, false);
+            Box(t, "HillBack", new Vector3(-0.1f, 0.36f, 0.06f), new Vector3(0.62f, 0.14f, 0.006f), Paint("PaintHillBack", new Color(0.36f, 0.48f, 0.36f), 0.1f), new Vector3(0f, 0f, 6f), false, -1, false);
+            Box(t, "HillFront", new Vector3(0.12f, 0.32f, 0.062f), new Vector3(0.56f, 0.12f, 0.006f), Paint("PaintHillFront", new Color(0.25f, 0.39f, 0.27f), 0.1f), new Vector3(0f, 0f, -5f), false, -1, false);
+            Box(t, "Lake", new Vector3(0f, 0.22f, 0.062f), new Vector3(0.6f, 0.09f, 0.006f), Paint("PaintLake", new Color(0.3f, 0.5f, 0.6f), 0.45f), default, false, -1, false);
+            Box(t, "LakeGlint", new Vector3(-0.06f, 0.225f, 0.066f), new Vector3(0.3f, 0.012f, 0.004f), Paint("PaintLakeGlint", new Color(0.8f, 0.88f, 0.9f), 0.3f), default, false, -1, false);
+            Box(t, "Meadow", new Vector3(0f, 0.11f, 0.06f), new Vector3(0.74f, 0.1f, 0.006f), Paint("PaintMeadow", new Color(0.33f, 0.44f, 0.25f), 0.1f), default, false, -1, false);
+            Box(t, "Nail", new Vector3(0f, 0.66f, -0.005f), new Vector3(0.015f, 0.03f, 0.02f), AssetLibrary.MetalDark);
+        }
+
+        static void BuildWallMirror(Transform t)
+        {
+            // Round mirror in a timber frame with a small hanging plate. Front faces local +Z.
+            Prim(t, PrimitiveType.Cylinder, "Frame", new Vector3(0f, 0.31f, 0.02f), new Vector3(0.6f, 0.02f, 0.6f), AssetLibrary.WoodTrim, new Vector3(90f, 0f, 0f));
+            Prim(t, PrimitiveType.Cylinder, "Rim", new Vector3(0f, 0.31f, 0.035f), new Vector3(0.54f, 0.012f, 0.54f), AssetLibrary.WoodDark, new Vector3(90f, 0f, 0f), false);
+            Prim(t, PrimitiveType.Cylinder, "Glass", new Vector3(0f, 0.31f, 0.047f), new Vector3(0.47f, 0.008f, 0.47f), AssetLibrary.Glass, new Vector3(90f, 0f, 0f), false);
+            Box(t, "Glint", new Vector3(-0.08f, 0.36f, 0.054f), new Vector3(0.04f, 0.28f, 0.004f), AssetLibrary.Chrome, new Vector3(0f, 0f, 28f), false, -1, false);
+            Box(t, "Hanger", new Vector3(0f, 0.585f, 0.01f), new Vector3(0.02f, 0.09f, 0.02f), AssetLibrary.MetalDark);
         }
 
         // -----------------------------------------------------------------------------------------

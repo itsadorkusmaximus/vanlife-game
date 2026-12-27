@@ -487,8 +487,17 @@ namespace Vanlife
                             if (gone) { smashed = true; smashedName = targetName; continue; }
                         }
                     }
-                    blocked = true;
                     var bp = c.GetComponentInParent<BuildingPiece>();
+                    if (bp != null)
+                    {
+                        // A fast vehicle breaks a building piece: the ram counts as about speed x 0.4 hits.
+                        if (speedAbs >= CrashSpeed && !bp.Broken && GameManager.I != null && GameManager.I.Build != null)
+                        {
+                            GameManager.I.Build.DamagePiece(bp, speedAbs * 0.4f, transform.position);
+                            if (bp.Broken) { smashed = true; smashedName = bp.Def.Name; continue; }
+                        }
+                    }
+                    blocked = true;
                     var po = c.GetComponentInParent<PlacedObject>();
                     var vh = c.GetComponentInParent<VehicleHome>();
                     blockerName = node != null ? node.DisplayName : breakable != null ? breakable.DisplayName

@@ -24,6 +24,7 @@ namespace Vanlife
         readonly List<string> placeFailures = new List<string>();
         GameObject houseRoot = null!;
         string brokenFenceForSave = "";
+        StructureRecord brokenStaticForSave = null;
 
         public void Begin(GameManager manager, string[] args)
         {
@@ -629,6 +630,8 @@ namespace Vanlife
             Check(camperAfter != null && Mathf.Abs(camperAfter.Condition - 77f) < 0.6f, "load restores the camper crash damage: condition " + (camperAfter != null ? camperAfter.Condition.ToString("0") : "-") + "%");
             var fenceAfter = gm.World.Destructibles.Find(d => d != null && d.Id == brokenFenceForSave);
             Check(fenceAfter != null && fenceAfter.Broken && fenceAfter.Health <= 0f, "load keeps a broken fence broken: " + (fenceAfter != null && fenceAfter.Broken));
+            var spAfter = brokenStaticForSave != null ? gm.World.StaticPieces.Find(pc => pc != null && pc.Def != null && pc.Def.Id == brokenStaticForSave.def && Vector3.Distance(pc.transform.position, brokenStaticForSave.pos) < 0.2f) : null;
+            Check(spAfter != null && spAfter.Broken && !spAfter.gameObject.activeSelf, "load keeps a broken village wall broken: " + (spAfter != null && spAfter.Broken) + " hidden " + (spAfter != null && !spAfter.gameObject.activeSelf));
             Check(maraAfter != null && maraAfter.TradesDone == 1 && lenaAfter != null && lenaAfter.QuestDone && benAfter != null && benAfter.QuestDone,
                 "load restores villager trades and finished requests: trades " + (maraAfter != null ? maraAfter.TradesDone : -1) + " lena " + (lenaAfter != null && lenaAfter.QuestDone) + " ben " + (benAfter != null && benAfter.QuestDone));
             Check(gm.Started && !gm.Player.IsDead, "game is playable after load");
@@ -1877,6 +1880,19 @@ namespace Vanlife
                 Check(dedupe && capped, "notifications stay clean: a repeat refreshes its line, on/off pairs replace each other, newest 4 stay (count " + ui.NoteCount + ")");
             }, "notification checks");
 
+            // Notifications show in a small feed panel in the tablet HUD column, not as big pop-ups across the screen.
+            gm.Ui.ClearNotes();
+            gm.Ui.AddNote("Wolf attacked you! It bit your arm and you lost health. Run, fight back or climb to high ground.", 6f);
+            gm.Ui.AddNote("Crash! The camper hit a rock and took damage.", 6f);
+            gm.Ui.AddNote("Broke the Wall down.", 6f);
+            yield return null; yield return null;
+            Rect nr = gm.Ui.NotePanelRect;
+            bool panelOk = nr.width > 0f && nr.width <= 360f && nr.height > 0f && nr.height <= 300f && nr.xMax <= 420f && nr.yMin >= 300f && nr.yMax <= 900f;
+            Log("NOTEPANEL rect=" + nr + " screen=" + Screen.width + "x" + Screen.height);
+            Check(panelOk, "pop-up notes sit in a small tablet feed panel, not across the screen: " + nr);
+            gm.Ui.ClearNotes();
+            yield return null;
+
             // Gun magazines: reload fills the gun from the backpack, shots empty it, an empty gun reloads first.
             Safe(() =>
             {
@@ -2086,6 +2102,92 @@ namespace Vanlife
                 foreach (var c in rock.GetComponentsInChildren<Collider>(true)) if (c != null) c.enabled = true;
                 rover.ResetToHome(); rover.SetCondition(77f); Physics.SyncTransforms();
             }, "crash check");
+
+            // Wall styles: every painted, plaster, brick, log, stone and wallpaper wall builds, shows on the 4 x 3 m grid and breaks in three hits.
+            Safe(() =>
+            {
+                var ids = new[] { "wall_plaster", "wall_blue", "wall_sage", "wall_terracotta", "wall_log", "wall_brick", "wall_stone", "wall_wallpaper" };
+                int okStyles = 0; var fails = new List<string>();
+                for (int i = 0; i < ids.Length; i++)
+                {
+                    float x = 40f + i * 6f, z = -49f, gy = WorldBuilder.HeightAt(x, z);
+                    var fGo = gm.Build.PlaceDirect("foundation", new Vector3(x, gy + 0.05f, z), 0f, false, 0, false);
+                    var wGo = gm.Build.PlaceDirect(ids[i], new Vector3(x, gy + 0.05f, z - 2f), 0f, false, 0, true);
+                    var bp = wGo != null ? wGo.GetComponent<BuildingPiece>() : null;
+                    if (bp == null) { fails.Add(ids[i] + ": no wall placed (foundation " + (fGo != null) + ")"); }
+                    else
+                    {
+                        int rends = 0; bool any = false, colOk = false;
+                        Bounds bb = new Bounds(wGo.transform.position, Vector3.zero);
+                        foreach (var r in wGo.GetComponentsInChildren<Renderer>(true)) { if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue; rends++; if (!any) { bb = r.bounds; any = true; } else bb.Encapsulate(r.bounds); }
+                        foreach (var c in wGo.GetComponentsInChildren<Collider>(true)) if (c != null && c.enabled && c.gameObject.layer == Layers.Structure) colOk = true;
+                        float top = any ? bb.max.y - wGo.transform.position.y : 0f, bottom = any ? bb.min.y - wGo.transform.position.y : 0f;
+                        if (rends >= 4 && colOk && top > 2.6f && top < 3.3f && bottom > -0.35f && bottom < 0.35f) okStyles++;
+                        else fails.Add(ids[i] + ": rends=" + rends + " col=" + colOk + " top=" + top.ToString("0.00") + " bottom=" + bottom.ToString("0.00"));
+                        if (i == 5)
+                        {
+                            // Break test: three hits break a building piece apart and leave debris.
+                            int debris0 = DebrisFx.Spawned;
+                            bool h1 = gm.Build.DamagePiece(bp, 1f, bp.transform.position + Vector3.right);
+                            bool h2 = gm.Build.DamagePiece(bp, 1f, bp.transform.position + Vector3.right);
+                            int left = Mathf.RoundToInt(bp.Health);
+                            bool h3 = gm.Build.DamagePiece(bp, 1f, bp.transform.position + Vector3.right);
+                            bool listed = false;
+                            for (int k = 0; k < gm.Build.DynamicPieces.Count; k++) if (gm.Build.DynamicPieces[k] == bp) listed = true;
+                            Check(left == 1 && !h1 && !h2 && h3 && bp.Broken && !listed && DebrisFx.Spawned > debris0,
+                                "a building piece breaks in 3 hits: health after 2 hits " + left + ", breaks on hit 3=" + h3 + ", broken=" + bp.Broken + ", debris " + (DebrisFx.Spawned - debris0));
+                        }
+                    }
+                    if (fGo != null) gm.Build.RemovePiece(fGo.GetComponent<BuildingPiece>(), 1f);
+                }
+                Check(okStyles == ids.Length && fails.Count == 0, "wall styles build and show on the 4 x 3 m wall grid (" + okStyles + "/" + ids.Length + ")" + (fails.Count > 0 ? ": " + string.Join("; ", fails) : ""));
+            }, "wall style checks");
+            yield return new WaitForSecondsRealtime(0.4f);
+            Stand(new Vector3(55f, WorldBuilder.HeightAt(55f, -57.5f) + 0.15f, -57.5f), new Vector3(55f, WorldBuilder.HeightAt(55f, -49f) + 1.9f, -51f));
+            yield return new WaitForSecondsRealtime(0.7f);
+            yield return Shot("29_wall_styles.png");
+
+            // Interior designs in a small room setting, for screenshot 29b_interior_designs.png.
+            Safe(() =>
+            {
+                float ix = 47.4f, iz = -64f;
+                float G(float x, float z) => WorldBuilder.HeightAt(x, z) + 0.02f;
+                bool all = gm.Build.PlaceDirect("rug", new Vector3(ix, G(ix, iz), iz), 0f, false, 0, true) != null
+                    && gm.Build.PlaceDirect("runner_rug", new Vector3(ix + 2.0f, G(ix + 2f, iz), iz), 0f, false, 0, true) != null
+                    && gm.Build.PlaceDirect("vase", new Vector3(ix + 2.85f, G(ix + 2.85f, iz - 0.2f), iz - 0.2f), 0f, false, 0, true) != null
+                    && gm.Build.PlaceDirect("potted_palm", new Vector3(ix + 3.7f, G(ix + 3.7f, iz - 0.5f), iz - 0.5f), 0f, false, 0, true) != null
+                    && gm.Build.PlaceDirect("firewood_rack", new Vector3(ix + 4.9f, G(ix + 4.9f, iz - 0.6f), iz - 0.6f), 0f, false, 0, true) != null
+                    && gm.Build.PlaceDirect("screen_divider", new Vector3(ix + 6.3f, G(ix + 6.3f, iz - 0.6f), iz - 0.6f), 0f, false, 0, true) != null
+                    && gm.Build.PlaceDirect("standing_mirror", new Vector3(ix + 7.6f, G(ix + 7.6f, iz - 0.6f), iz - 0.6f), 0f, false, 0, true) != null;
+                Check(all, "interior designs place on the ground: rug, runner rug, vase, potted palm, firewood stack, folding screen and standing mirror");
+            }, "interior design check");
+            yield return new WaitForSecondsRealtime(0.4f);
+            Stand(new Vector3(51.5f, WorldBuilder.HeightAt(51.5f, -59.5f) + 0.15f, -59.5f), new Vector3(51.5f, WorldBuilder.HeightAt(51.5f, -64f) + 1.0f, -64.5f));
+            yield return new WaitForSecondsRealtime(0.7f);
+            yield return Shot("29b_interior_designs.png");
+
+            // Village and camp buildings break too: hit a hamlet wall three times and it goes down, leaves debris and stays broken in the save.
+            Safe(() =>
+            {
+                BuildingPiece pick = null;
+                foreach (var pc in gm.World.StaticPieces)
+                {
+                    if (pc == null || pc.Broken || pc.PieceType != BuildPieceType.Wall) continue;
+                    Vector3 q = pc.transform.position;
+                    if (q.x < 24f || q.z < 18f) continue;                            // the hamlet only
+                    if (q.y - WorldBuilder.HeightAt(q.x, q.z) > 3.4f) continue;      // ground story only
+                    if (pick == null || q.y < pick.transform.position.y) pick = pc;
+                }
+                if (pick == null) { Check(false, "a village wall found for the break test"); return; }
+                brokenStaticForSave = new StructureRecord { def = pick.Def.Id, pos = pick.transform.position };
+                int debris0 = DebrisFx.Spawned;
+                bool h1 = gm.Build.DamagePiece(pick, 1f, pick.transform.position + Vector3.right);
+                bool h2 = gm.Build.DamagePiece(pick, 1f, pick.transform.position + Vector3.right);
+                float left = pick.Health;
+                bool h3 = gm.Build.DamagePiece(pick, 1f, pick.transform.position + Vector3.right);
+                Check(!h1 && !h2 && h3 && Mathf.Abs(left - 1f) < 0.01f && pick.Broken && !pick.gameObject.activeSelf && DebrisFx.Spawned > debris0,
+                    "a village wall breaks in 3 hits and goes down: " + pick.Def.Name + ", health after 2 hits " + left.ToString("0") + ", breaks on hit 3=" + h3 + ", hidden=" + !pick.gameObject.activeSelf + ", debris " + (DebrisFx.Spawned - debris0));
+            }, "village wall break check");
         }
 
         static void attackCooldownReset(PlayerController p)
@@ -2145,7 +2247,8 @@ namespace Vanlife
             var wfails = new List<string>();
             float wy = WorldBuilder.HeightAt(-10f, -32f);
             float wallBaseY = wy + 0.45f;   // base of the ground-story walls of the camp lookout cabin
-            int wtried = 0, wok = 0, wi = 0;
+            int wtried = 0, wok = 0, wi = 0, wallTotal = 0;
+            foreach (var def0 in PlaceableCatalog.All) if (def0.WallMount) wallTotal++;
             foreach (var def in PlaceableCatalog.All)
             {
                 if (!def.WallMount) continue;
@@ -2160,7 +2263,9 @@ namespace Vanlife
                 }
                 else
                 {
-                    float x = -13.4f + (wi - 5) * 0.85f;
+                    // Spread the rest along the north wall of the cabin, inside its two corner posts.
+                    int n = Mathf.Max(1, wallTotal - 5);
+                    float x = n > 1 ? -16.8f + (wi - 5) * (5.6f / (n - 1)) : -13.5f;
                     aimPoint = new Vector3(x, wy + 1.45f, -30f);
                     standAt = new Vector3(x, WorldBuilder.HeightAt(x, -28.9f) + 0.12f, -28.9f);
                 }

@@ -52,6 +52,7 @@ namespace Vanlife
         public List<StructureRecord> structures = new List<StructureRecord>();
         public List<PlacedRecord> placed = new List<PlacedRecord>();
         public List<VehicleRecord> vehicles = new List<VehicleRecord>();
+        public List<StructureRecord> brokenStatic = new List<StructureRecord>();   // broken village and camp building pieces
         public List<NodeRecord> nodes = new List<NodeRecord>();
         public List<NpcRecord> npcs = new List<NpcRecord>();
         public int nextVehicleId = 1;
@@ -361,6 +362,7 @@ namespace Vanlife
             if (Ui != null) Ui.CloseAllModals();
             ClearDynamicWorld();
             ResetWorldNodes();
+            if (Build != null) Build.RestoreStaticPieces();
             InventorySystem.GiveStarterItems(Inventory);
             Day = 1; TimeOfDay = 9f; WeatherTimer = 165f; SetWeather(WeatherKind.Clear);
             Player.ResetStats();
@@ -412,6 +414,13 @@ namespace Vanlife
                     if (d == null || !d.Saveable) continue;
                     data.nodes.Add(new NodeRecord { id = d.Id, remaining = d.Broken ? 0f : 1f });
                 }
+                // Broken village and camp building pieces: the piece objects stay in the world list, marked broken.
+                if (World != null)
+                    foreach (var p in World.StaticPieces)
+                    {
+                        if (p == null || !p.Broken) continue;
+                        data.brokenStatic.Add(new StructureRecord { def = p.Def.Id, pos = p.transform.position });
+                    }
                 foreach (var n in World.Npcs)
                 {
                     if (n == null) continue;
@@ -447,6 +456,17 @@ namespace Vanlife
             Started = false;
             if (Ui != null) Ui.CloseAllModals();
             ClearDynamicWorld();
+            if (Build != null) Build.RestoreStaticPieces();
+            // Put back the village and camp building pieces that were broken when the game was saved.
+            if (data.brokenStatic != null && World != null)
+                foreach (var br in data.brokenStatic)
+                    foreach (var p in World.StaticPieces)
+                    {
+                        if (p == null || p.Def == null || p.Def.Id != br.def) continue;
+                        if (Vector3.Distance(p.transform.position, br.pos) > 0.1f) continue;
+                        Build.SetStaticBroken(p, true);
+                        break;
+                    }
 
             // Villagers: trades done, finished requests and what is left of their stock. Missing records mean a fresh start.
             foreach (var n in World.Npcs) if (n != null) n.ResetState();

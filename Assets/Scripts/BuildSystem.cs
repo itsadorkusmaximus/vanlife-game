@@ -11,6 +11,9 @@ namespace Vanlife
         public bool StaticWorld;
         public float Stability = 100f;
         public string OccKey = "";
+        // Destruction: melee hits take 1 point, bullets 0.5, a vehicle ram about speed x 0.4. At zero the piece breaks apart.
+        public float Health = 3f, MaxHealth = 3f;
+        public bool Broken;
         public float BaseY => transform.position.y;
         public float TopY => transform.position.y + Def.Height;
 
@@ -783,7 +786,7 @@ namespace Vanlife
                 var bp = hit.collider.GetComponentInParent<BuildingPiece>();
                 if (bp != null)
                 {
-                    if (bp.StaticWorld) { game.Notify("Abandoned settlement parts are fixed. Renovate around them, or build your own walls."); return; }
+                    if (bp.StaticWorld) { game.Notify("Abandoned settlement parts cannot be removed with [X]. Hit them with a weapon to break them apart."); return; }
                     RemovePiece(bp, 0.5f);
                     return;
                 }
@@ -810,6 +813,93 @@ namespace Vanlife
             RecomputeAllStability();
             game.Notify(collapsed > 0 ? $"Removed {name}. {collapsed} unsupported piece(s) collapsed." : $"Removed {name}. Refunded 50%.");
             return true;
+        }
+
+        /// <summary>Material of the debris when a building piece breaks.</summary>
+        static Material PieceDebris(BuildingPiece piece)
+        {
+            switch (piece.PieceType)
+            {
+                case BuildPieceType.Foundation: return AssetLibrary.Concrete;
+                case BuildPieceType.Floor: return AssetLibrary.WoodFloor;
+                case BuildPieceType.Roof: return AssetLibrary.Roof;
+                case BuildPieceType.Window: return AssetLibrary.Glass;
+                default: return AssetLibrary.WoodTrim;
+            }
+        }
+
+        /// <summary>
+        /// Hurts any building piece (yours or one in the abandoned hamlet and camp). Three melee hits,
+        /// six bullets or one fast vehicle ram break it apart. Returns true when this hit breaks it.
+        /// </summary>
+        public bool DamagePiece(BuildingPiece piece, float hits, Vector3 from)
+        {
+            if (piece == null || piece.Broken) return false;
+            piece.Health = Mathf.Max(0f, piece.Health - Mathf.Max(0.1f, hits));
+            AssetLibrary.EnsureReady();
+            DebrisFx.Burst(piece.transform.position + Vector3.up * Mathf.Min(1.2f, piece.Def.Height * 0.45f), PieceDebris(piece), 6, 0.1f, 1.8f);
+            if (piece.Health > 0.001f)
+            {
+                int left = Mathf.CeilToInt(piece.Health - 0.001f);
+                if (game != null) game.Notify(piece.Def.Name + " cracked. " + left + " more hit" + (left == 1 ? "" : "s") + " to break it.", 2.6f);
+                return false;
+            }
+            BreakPiece(piece);
+            return true;
+        }
+
+        void BreakPiece(BuildingPiece piece)
+        {
+            if (piece == null) return;
+            piece.Broken = true; piece.Health = 0f;
+            string name = piece.Def.Name;
+            Vector3 at = piece.transform.position + Vector3.up * Mathf.Min(1.2f, piece.Def.Height * 0.45f);
+            AssetLibrary.EnsureReady();
+            DebrisFx.Burst(at, PieceDebris(piece), 18, 0.16f, 3f);
+            if (piece.StaticWorld)
+            {
+                // Village and camp pieces stay in the world list (marked broken) so the save can record them.
+                if (staticPieces.Contains(piece)) staticPieces.Remove(piece);
+                if (occ.TryGetValue(piece.OccKey, out var curS) && curS == piece) occ.Remove(piece.OccKey);
+                piece.gameObject.SetActive(false);
+                int fell = CollapseUnsupported();
+                RecomputeAllStability();
+                if (game != null) game.Notify(fell > 0 ? $"Broke the {name} down. {fell} unsupported piece(s) collapsed." : $"Broke the {name} down.");
+                return;
+            }
+            dynamicPieces.Remove(piece);
+            if (occ.TryGetValue(piece.OccKey, out var cur) && cur == piece) occ.Remove(piece.OccKey);
+            Destroy(piece.gameObject);
+            int collapsed = CollapseUnsupported();
+            RecomputeAllStability();
+            if (game != null) game.Notify(collapsed > 0 ? $"Broke the {name} down. {collapsed} unsupported piece(s) collapsed." : $"Broke the {name} down.");
+        }
+
+        /// <summary>Marks a static world piece broken or whole again (save load, new game).</summary>
+        public void SetStaticBroken(BuildingPiece piece, bool broken)
+        {
+            if (piece == null || !piece.StaticWorld) return;
+            piece.Broken = broken;
+            piece.Health = broken ? 0f : piece.MaxHealth;
+            piece.gameObject.SetActive(!broken);
+            if (broken)
+            {
+                if (staticPieces.Contains(piece)) staticPieces.Remove(piece);
+                if (occ.TryGetValue(piece.OccKey, out var cur) && cur == piece) occ.Remove(piece.OccKey);
+            }
+            else
+            {
+                if (!staticPieces.Contains(piece)) staticPieces.Add(piece);
+                occ[piece.OccKey] = piece;
+            }
+        }
+
+        /// <summary>Puts every broken village or camp piece back (new game).</summary>
+        public void RestoreStaticPieces()
+        {
+            if (game == null || game.World == null) return;
+            foreach (var p in game.World.StaticPieces) if (p != null && p.Broken) SetStaticBroken(p, false);
+            RecomputeAllStability();
         }
 
         int CollapseUnsupported()

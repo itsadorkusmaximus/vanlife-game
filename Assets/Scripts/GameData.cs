@@ -15,7 +15,7 @@ namespace Vanlife
 
     public enum PlaceCategory
     {
-        Structure, Survival, Furniture, Workstation, Camper, Vehicles, Wall
+        Structure, Survival, Furniture, Workstation, Camper, Vehicles, Wall, WallStyle, Interior
     }
 
     public enum BuildPieceType
@@ -213,7 +213,7 @@ namespace Vanlife
         public static readonly List<PlaceableDef> All = new List<PlaceableDef>();
         static readonly Dictionary<string, PlaceableDef> byId = new Dictionary<string, PlaceableDef>();
 
-        public static readonly string[] CategoryNames = { "Structure", "Survival", "Furniture", "Workstation", "Camper Fit", "Vehicles", "Wall Items" };
+        public static readonly string[] CategoryNames = { "Structure", "Survival", "Furniture", "Workstation", "Camper Fit", "Vehicles", "Wall Items", "Wall Styles", "Interior" };
 
         static PlaceableCatalog()
         {
@@ -236,6 +236,32 @@ namespace Vanlife
             Add("roof", "Roof", "A 4 x 4 m roof panel. Snaps to the top of walls.",
                 PlaceCategory.Structure, BuildPieceType.Roof, new Vector2(4.1f, 4.1f), 0.22f, null, 0f,
                 DeviceType.None, C(ItemId.Wood, 5), C(ItemId.Scrap, 1));
+
+            // --- Wall styles: painted, plastered, brick, log, stone and wallpaper walls on the same 4 x 3 m wall grid ---
+            Add("wall_plaster", "White Plaster Wall", "A smooth cream plaster wall with a timber baseboard, chair rail and picture rail.",
+                PlaceCategory.WallStyle, BuildPieceType.Wall, new Vector2(4f, 0.22f), 3.0f, null, 0f,
+                DeviceType.None, C(ItemId.Wood, 3), C(ItemId.Stone, 2));
+            Add("wall_blue", "Blue Painted Wall", "A pale blue painted timber wall with white trim and battens.",
+                PlaceCategory.WallStyle, BuildPieceType.Wall, new Vector2(4f, 0.22f), 3.0f, null, 0f,
+                DeviceType.None, C(ItemId.Wood, 3), C(ItemId.Scrap, 1));
+            Add("wall_sage", "Sage Painted Wall", "A soft green painted timber wall with cream trim and battens.",
+                PlaceCategory.WallStyle, BuildPieceType.Wall, new Vector2(4f, 0.22f), 3.0f, null, 0f,
+                DeviceType.None, C(ItemId.Wood, 3), C(ItemId.Scrap, 1));
+            Add("wall_terracotta", "Terracotta Painted Wall", "A warm red-orange painted wall with dark timber trim.",
+                PlaceCategory.WallStyle, BuildPieceType.Wall, new Vector2(4f, 0.22f), 3.0f, null, 0f,
+                DeviceType.None, C(ItemId.Wood, 3), C(ItemId.Scrap, 1));
+            Add("wall_log", "Log Cabin Wall", "Stacked round logs with pale chinking between them and timber corner posts.",
+                PlaceCategory.WallStyle, BuildPieceType.Wall, new Vector2(4f, 0.32f), 3.0f, null, 0f,
+                DeviceType.None, C(ItemId.Wood, 5));
+            Add("wall_brick", "Red Brick Wall", "A red brick wall with pale mortar joints, a timber base and a top beam.",
+                PlaceCategory.WallStyle, BuildPieceType.Wall, new Vector2(4f, 0.24f), 3.0f, null, 0f,
+                DeviceType.None, C(ItemId.Stone, 4), C(ItemId.Wood, 2));
+            Add("wall_stone", "Stone Cottage Wall", "Rough grey stone blocks with dark mortar and timber corner posts.",
+                PlaceCategory.WallStyle, BuildPieceType.Wall, new Vector2(4f, 0.28f), 3.0f, null, 0f,
+                DeviceType.None, C(ItemId.Stone, 5), C(ItemId.Wood, 2));
+            Add("wall_wallpaper", "Floral Wallpaper Wall", "Cream wallpaper with rose stripes and a gold diamond pattern, with timber baseboard and crown.",
+                PlaceCategory.WallStyle, BuildPieceType.Wall, new Vector2(4f, 0.22f), 3.0f, null, 0f,
+                DeviceType.None, C(ItemId.Wood, 3), C(ItemId.Cloth, 2));
 
             // --- Survival and home furniture ---
             Add("campfire", "Campfire", "Warmth, light and a place to cook a meal.",
@@ -291,6 +317,22 @@ namespace Vanlife
                 new Vector2(0.46f, 0.46f), 1.68f, null, 0f, DeviceType.DeskLamp, C(ItemId.Scrap, 2), C(ItemId.Electronics, 1), C(ItemId.Cloth, 1));
             Add("table_lamp", "Table Lamp", "A small shaded lamp for a nightstand, a desk or a sideboard. Press E to switch it on or off.", PlaceCategory.Furniture, BuildPieceType.None,
                 new Vector2(0.32f, 0.32f), 0.52f, null, 0f, DeviceType.DeskLamp, C(ItemId.Scrap, 1), C(ItemId.Electronics, 1), C(ItemId.Cloth, 1));
+
+            // --- Interior designs: rugs, plants, dividers, mirrors and little accents ---
+            Add("rug", "Woven Rug", "A striped woven rug with fringed ends for a living room or a camper floor.", PlaceCategory.Interior, BuildPieceType.None,
+                new Vector2(1.9f, 1.25f), 0.05f, null, 0f, DeviceType.None, C(ItemId.Cloth, 3), C(ItemId.Fiber, 2));
+            Add("runner_rug", "Runner Rug", "A long narrow runner rug with a diamond pattern, for a hallway or beside a bed.", PlaceCategory.Interior, BuildPieceType.None,
+                new Vector2(0.8f, 1.9f), 0.05f, null, 0f, DeviceType.None, C(ItemId.Cloth, 2), C(ItemId.Fiber, 1));
+            Add("potted_palm", "Potted Palm", "A tall indoor palm with arching fronds in a woven basket planter.", PlaceCategory.Interior, BuildPieceType.None,
+                new Vector2(0.62f, 0.62f), 1.85f, null, 0f, DeviceType.None, C(ItemId.Fiber, 4), C(ItemId.Stone, 1), C(ItemId.Wood, 1));
+            Add("vase", "Ceramic Vase", "A hand-thrown vase with dried wildflowers for a table, a sideboard or a hearth.", PlaceCategory.Interior, BuildPieceType.None,
+                new Vector2(0.36f, 0.36f), 0.64f, null, 0f, DeviceType.None, C(ItemId.Stone, 2), C(ItemId.Fiber, 2));
+            Add("firewood_rack", "Firewood Stack", "Split logs stacked on a timber rack, ready for the fireplace.", PlaceCategory.Interior, BuildPieceType.None,
+                new Vector2(0.95f, 0.42f), 0.64f, null, 0f, DeviceType.None, C(ItemId.Wood, 4));
+            Add("screen_divider", "Folding Screen", "A three-panel folding room divider with fabric panels and timber frames.", PlaceCategory.Interior, BuildPieceType.None,
+                new Vector2(1.7f, 0.42f), 1.78f, null, 0f, DeviceType.None, C(ItemId.Wood, 5), C(ItemId.Cloth, 4));
+            Add("standing_mirror", "Standing Mirror", "A tall leaning mirror in a timber frame.", PlaceCategory.Interior, BuildPieceType.None,
+                new Vector2(0.72f, 0.38f), 1.72f, null, 0f, DeviceType.None, C(ItemId.Wood, 3), C(ItemId.Scrap, 2));
 
             // --- Modern computer workstation ---
             Add("pc_desk", "Computer Desk", "A metal office desk. Put the PC and monitors on top.", PlaceCategory.Workstation, BuildPieceType.None,
@@ -369,6 +411,10 @@ namespace Vanlife
                 new Vector2(0.24f, 0.24f), 0.46f, 1.35f, DeviceType.DeskLamp, C(ItemId.Scrap, 2), C(ItemId.Electronics, 1));
             AddWall("string_lights", "String Lights", "A sagging string of warm bulbs on a wall or over a porch. Press E to switch it on or off.",
                 new Vector2(1.1f, 0.16f), 0.34f, 1.9f, DeviceType.DeskLamp, C(ItemId.Scrap, 1), C(ItemId.Electronics, 1), C(ItemId.Cloth, 1));
+            AddWall("wall_painting", "Framed Painting", "A framed landscape painting: green hills, a lake and a warm evening sky.",
+                new Vector2(0.9f, 0.08f), 0.68f, 1.3f, DeviceType.None, C(ItemId.Wood, 2), C(ItemId.Cloth, 2));
+            AddWall("wall_mirror", "Wall Mirror", "A round wall mirror in a timber frame.",
+                new Vector2(0.62f, 0.08f), 0.62f, 1.3f, DeviceType.None, C(ItemId.Wood, 1), C(ItemId.Scrap, 2));
 
             // --- Vehicles ---
             Add("camper_van", "Camper Van", "A driveable-size camper shell with a walk-in living space. Enter from the rear, then place compact furniture inside.",
