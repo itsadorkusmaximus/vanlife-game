@@ -630,6 +630,16 @@ namespace Vanlife
             Check(camperAfter != null && Mathf.Abs(camperAfter.Condition - 77f) < 0.6f, "load restores the camper crash damage: condition " + (camperAfter != null ? camperAfter.Condition.ToString("0") : "-") + "%");
             var fenceAfter = gm.World.Destructibles.Find(d => d != null && d.Id == brokenFenceForSave);
             Check(fenceAfter != null && fenceAfter.Broken && fenceAfter.Health <= 0f, "load keeps a broken fence broken: " + (fenceAfter != null && fenceAfter.Broken));
+            int cellarsAfter = 0;
+            bool pitsBack = gm.World.ExcavationCount == 2;
+            foreach (var pc in gm.Build.DynamicPieces)
+            {
+                if (pc == null || pc.Def.Excavation <= 0f) continue;
+                cellarsAfter++;
+                if (Physics.Raycast(new Vector3(pc.transform.position.x, pc.transform.position.y + 3f, pc.transform.position.z), Vector3.down, out _, 30f, Layers.GroundBit, QueryTriggerInteraction.Ignore)) pitsBack = false;
+            }
+            if (cellarsAfter != 2) pitsBack = false;
+            Check(pitsBack, "load restores the basement and bunker and re-digs their pits: rooms " + cellarsAfter + " pits " + gm.World.ExcavationCount);
             var spAfter = brokenStaticForSave != null ? gm.World.StaticPieces.Find(pc => pc != null && pc.Def != null && pc.Def.Id == brokenStaticForSave.def && Vector3.Distance(pc.transform.position, brokenStaticForSave.pos) < 0.2f) : null;
             Check(spAfter != null && spAfter.Broken && !spAfter.gameObject.activeSelf, "load keeps a broken village wall broken: " + (spAfter != null && spAfter.Broken) + " hidden " + (spAfter != null && !spAfter.gameObject.activeSelf));
             Check(maraAfter != null && maraAfter.TradesDone == 1 && lenaAfter != null && lenaAfter.QuestDone && benAfter != null && benAfter.QuestDone,
@@ -1375,6 +1385,113 @@ namespace Vanlife
                 }
             }
 
+            // 3c) Indoor stairs: the interior staircase and the spiral staircase snap to a cell centre, reach 3.24 m,
+            //     carry the floor of the next cell and the player walks up both with the real controller.
+            {
+                var isDef = PlaceableCatalog.Get("interior_stairs"); var spDef = PlaceableCatalog.Get("spiral_stairs");
+                Check(isDef != null && isDef.CellSnap && spDef != null && spDef.CellSnap, "indoor stairs catalog: interior stairs and spiral stairs exist and snap to a cell centre");
+                if (FindFlatCell(out Vector3 ic, out float ig))
+                {
+                    var isObj = gm.Build.PlaceDirect("interior_stairs", ic, 0f, false, 0, false);
+                    int iCols = 0; float iTop = 0f;
+                    if (isObj != null) foreach (var col in isObj.GetComponentsInChildren<BoxCollider>()) { if (col.gameObject.layer != Layers.Placed) continue; iCols++; float rel = col.transform.position.y + Mathf.Abs(col.transform.lossyScale.y) * 0.5f * col.size.y - isObj.transform.position.y; iTop = Mathf.Max(iTop, rel); }
+                    Log("INTERIOR placed=" + (isObj != null) + " colliders=" + iCols + " top=" + iTop.ToString("0.00") + " cell=" + ic.ToString("0.0"));
+                    Check(isObj != null && iCols >= 13 && Mathf.Abs(iTop - 3.24f) < 0.03f, "interior stairs place on a cell centre with 12 steps and a landing at 3.24 m: colliders " + iCols + " top " + iTop.ToString("0.00"));
+                    if (isObj != null)
+                    {
+                        p.Teleport(new Vector3(ic.x, ic.y + 0.12f, ic.z - 1.85f), 0f, 0f);
+                        yield return null;
+                        for (int i = 0; i < 55; i++) p.CC.Move(new Vector3(0f, -0.03f, 0.06f));
+                        float endY = p.transform.position.y;
+                        Log("INTERIORWALK startY=" + (ic.y + 0.12f).ToString("0.00") + " end=" + p.transform.position.ToString("0.00"));
+                        Check(endY > ic.y + 3.05f, "player walks up the interior stairs to the top landing: feet y " + endY.ToString("0.00") + " expected " + (ic.y + 3.24f).ToString("0.00"));
+                        var fdef = PlaceableCatalog.Get("floor");
+                        b.CancelPlacement(true); b.BeginPlacement(fdef);
+                        Stand(new Vector3(ic.x, ic.y + 0.12f, ic.z - 3.0f), new Vector3(ic.x, ic.y + 3.0f, ic.z + 1.0f));
+                        yield return null;
+                        CallPrivate(b, "UpdateGhostPose");
+                        Vector3 expect = new Vector3(ic.x, ic.y + WorldBuilder.StairsTop - fdef.Height + 0.002f, ic.z + 4f);
+                        Log("INTERIORFLOOR surf=" + b.GhostHasSurface + " valid=" + b.GhostValid + " pos=" + b.GhostPosition.ToString("0.000") + " expect=" + expect.ToString("0.000") + " reason=\"" + b.GhostReason + "\"");
+                        Check(b.GhostHasSurface && b.GhostValid && Vector3.Distance(b.GhostPosition, expect) < 0.03f,
+                            "floor ghost on the interior stairs snaps to the next cell, level with the landing: pos " + b.GhostPosition.ToString("0.00") + " expected " + expect.ToString("0.00") + " (" + b.GhostReason + ")");
+                        int before = gm.Build.DynamicPieces.Count;
+                        if (b.GhostValid) CallPrivate(b, "TryPlaceGhost");
+                        yield return null;
+                        var ifloor = gm.Build.DynamicPieces.Count > before ? gm.Build.DynamicPieces[gm.Build.DynamicPieces.Count - 1] : null;
+                        Log("INTERIORFLOORPLACE piece=" + (ifloor != null ? ifloor.Def.Id : "-") + " top=" + (ifloor != null ? ifloor.TopY.ToString("0.000") : "-") + " stab=" + (ifloor != null ? ifloor.Stability.ToString("0") : "-"));
+                        Check(ifloor != null && ifloor.Def.Id == "floor" && Mathf.Abs(ifloor.TopY - (ic.y + WorldBuilder.StairsTop)) < 0.03f && ifloor.Stability > 50f,
+                            "the interior stairs hold up the upper floor placed on them: top " + (ifloor != null ? ifloor.TopY.ToString("0.00") : "-") + " stability " + (ifloor != null ? ifloor.Stability.ToString("0") : "-"));
+                        b.CancelPlacement(true);
+                        // Look at the stairs from the foot, with the upper floor they carry on top.
+                        float ix0 = ic.x + 1.2f, iz0 = ic.z - 4.6f;
+                        Stand(new Vector3(ix0, WorldBuilder.HeightAt(ix0, iz0) + 0.15f, iz0), new Vector3(ic.x - 0.3f, ic.y + 1.7f, ic.z + 0.4f));
+                        yield return new WaitForSecondsRealtime(2.2f);
+                        yield return Shot("31_interior_stairs.png");
+                        if (ifloor != null) gm.Build.RemovePiece(ifloor, 0.5f);
+                        var ispo = gm.PlacedObjects.Find(o => o != null && o.Def.Id == "interior_stairs" && Vector3.Distance(o.transform.position, ic) < 0.5f);
+                        if (ispo != null) gm.RemovePlacedObject(ispo, 0.5f);
+                        yield return null;
+                    }
+                }
+                else Check(false, "flat cell found for the interior stairs check");
+
+                // Spiral stairs on a second free cell.
+                if (FindFlatCell(out Vector3 sc, out float sg))
+                {
+                    var spObj = gm.Build.PlaceDirect("spiral_stairs", sc, 0f, false, 0, false);
+                    int sCols = 0; float sTop = 0f;
+                    if (spObj != null) foreach (var col in spObj.GetComponentsInChildren<BoxCollider>()) { if (col.gameObject.layer != Layers.Placed) continue; sCols++; float rel = col.transform.position.y + Mathf.Abs(col.transform.lossyScale.y) * 0.5f * col.size.y - spObj.transform.position.y; sTop = Mathf.Max(sTop, rel); }
+                    Log("SPIRAL placed=" + (spObj != null) + " colliders=" + sCols + " top=" + sTop.ToString("0.00") + " cell=" + sc.ToString("0.0"));
+                    Check(spObj != null && sCols >= 13 && Mathf.Abs(sTop - 3.24f) < 0.03f, "spiral stairs place on a cell centre with 12 wedge steps and a top bridge at 3.24 m: colliders " + sCols + " top " + sTop.ToString("0.00"));
+                    if (spObj != null)
+                    {
+                        Vector3 axis = spObj.transform.position;
+                        Vector3 start = axis + Quaternion.Euler(0f, 52f, 0f) * new Vector3(0f, 0.12f, 0.64f);
+                        p.Teleport(start, 60f, 0f);
+                        yield return null;
+                        float reached = 0f;
+                        for (int i = 0; i < 190; i++)
+                        {
+                            Vector3 rel = p.transform.position - axis; rel.y = 0f;
+                            float r = rel.magnitude; if (r < 0.05f) break;
+                            float yaw = Mathf.Atan2(rel.x, rel.z) * Mathf.Rad2Deg;
+                            Vector3 tangent = Quaternion.Euler(0f, yaw + 90f, 0f) * Vector3.forward;
+                            Vector3 dir = (tangent + rel.normalized * (0.47f - r) * 1.5f).normalized;
+                            p.CC.Move(dir * 0.055f + Vector3.down * 0.03f);
+                            reached = Mathf.Max(reached, p.transform.position.y - axis.y);
+                        }
+                        Log("SPIRALWALK reached=" + reached.ToString("0.00") + " end=" + p.transform.position.ToString("0.00"));
+                        Check(reached > 3.05f, "player walks up the spiral stairs to the top bridge: feet y +" + reached.ToString("0.00") + " expected +3.24");
+                        // The floor above the bridge snaps to the next cell and rests on the spiral.
+                        var fdef = PlaceableCatalog.Get("floor");
+                        b.CancelPlacement(true); b.BeginPlacement(fdef);
+                        Stand(new Vector3(sc.x, sc.y + 0.12f, sc.z - 3.0f), new Vector3(sc.x, sc.y + 2.6f, sc.z));
+                        yield return null;
+                        CallPrivate(b, "UpdateGhostPose");
+                        Vector3 expect = new Vector3(sc.x, sc.y + WorldBuilder.StairsTop - fdef.Height + 0.002f, sc.z + 4f);
+                        Log("SPIRALFLOOR surf=" + b.GhostHasSurface + " valid=" + b.GhostValid + " pos=" + b.GhostPosition.ToString("0.000") + " expect=" + expect.ToString("0.000") + " reason=\"" + b.GhostReason + "\"");
+                        Check(b.GhostHasSurface && b.GhostValid && Vector3.Distance(b.GhostPosition, expect) < 0.03f,
+                            "floor ghost on the spiral stairs snaps to the next cell, level with the bridge: pos " + b.GhostPosition.ToString("0.00") + " expected " + expect.ToString("0.00") + " (" + b.GhostReason + ")");
+                        int before = gm.Build.DynamicPieces.Count;
+                        if (b.GhostValid) CallPrivate(b, "TryPlaceGhost");
+                        yield return null;
+                        var sfloor = gm.Build.DynamicPieces.Count > before ? gm.Build.DynamicPieces[gm.Build.DynamicPieces.Count - 1] : null;
+                        Check(sfloor != null && sfloor.Def.Id == "floor" && Mathf.Abs(sfloor.TopY - (sc.y + WorldBuilder.StairsTop)) < 0.03f && sfloor.Stability > 50f,
+                            "the spiral stairs hold up the upper floor placed on them: top " + (sfloor != null ? sfloor.TopY.ToString("0.00") : "-") + " stability " + (sfloor != null ? sfloor.Stability.ToString("0") : "-"));
+                        b.CancelPlacement(true);
+                        float sx0 = sc.x + 1.6f, sz0 = sc.z - 4.8f;
+                        Stand(new Vector3(sx0, WorldBuilder.HeightAt(sx0, sz0) + 0.15f, sz0), new Vector3(sc.x, sc.y + 1.6f, sc.z + 0.2f));
+                        yield return new WaitForSecondsRealtime(2.2f);
+                        yield return Shot("31b_spiral_stairs.png");
+                        if (sfloor != null) gm.Build.RemovePiece(sfloor, 0.5f);
+                        var sspo = gm.PlacedObjects.Find(o => o != null && o.Def.Id == "spiral_stairs" && Vector3.Distance(o.transform.position, sc) < 0.5f);
+                        if (sspo != null) gm.RemovePlacedObject(sspo, 0.5f);
+                        yield return null;
+                    }
+                }
+                else Check(false, "flat cell found for the spiral stairs check");
+            }
+
             // 4) Villagers: aiming prompt, talk window, a trade and the two requests.
             var mara = gm.World.Npcs.Find(n => n != null && n.NpcId == "mara");
             var ben = gm.World.Npcs.Find(n => n != null && n.NpcId == "ben");
@@ -1836,7 +1953,7 @@ namespace Vanlife
 
         IEnumerator FeatureChecks()
         {
-            var inv = gm.Inventory; var p = gm.Player;
+            var inv = gm.Inventory; var p = gm.Player; var bld = gm.Build;
 
             // Cash: Mara pays cash for hides, and sells a bandage for cash.
             Safe(() =>
@@ -2103,6 +2220,206 @@ namespace Vanlife
                 rover.ResetToHome(); rover.SetCondition(77f); Physics.SyncTransforms();
             }, "crash check");
 
+            // Vehicle realism: throttle lifts the nose, braking dips it and lights the brake lamps, turns lean the body, and
+            // tyre dust and exhaust smoke trail behind while driving.
+            Safe(() =>
+            {
+                var rover = gm.FindVehicle(1000);
+                if (rover == null) { Check(false, "camper found for the drive realism check"); return; }
+                if (!FindOpenLane(26f, out Vector3 lane, out float lyaw)) { Check(false, "open lane found for the drive realism check"); return; }
+                rover.ResetToHome(); rover.SetCondition(100f); rover.Crashes = 0; rover.BlockedFrames = 0;
+                rover.SetPose(lane, lyaw);
+                int puffs0 = PuffFx.Emitted;
+                float maxPitch = 0f, maxRoll = 0f;
+                for (int i = 0; i < 70; i++)
+                {
+                    rover.DriveStep(1f / 60f, 1f, i < 30 ? 0f : 1f, false);
+                    maxPitch = Mathf.Min(maxPitch, rover.BodyLeanPitch); maxRoll = Mathf.Max(maxRoll, rover.BodyLeanRoll);
+                }
+                int puffsDrive = PuffFx.Emitted - puffs0;
+                bool lampsOff = !rover.BrakeLightsOn && rover.BrakeLightMaterial == AssetLibrary.TailLightOn;
+                for (int i = 0; i < 8; i++) rover.DriveStep(1f / 60f, 0f, 0f, true);
+                bool lampsOn = rover.BrakeLightsOn && rover.BrakeLightMaterial == AssetLibrary.BrakeLightOn;
+                for (int i = 0; i < 8; i++) rover.DriveStep(1f / 60f, 0f, 0f, false);
+                bool lampsBack = !rover.BrakeLightsOn && rover.BrakeLightMaterial == AssetLibrary.TailLightOn;
+                Log("VEHREAL puffs=" + puffsDrive + " pitch=" + maxPitch.ToString("0.00") + " roll=" + maxRoll.ToString("0.00") + " lamps=" + lampsOff + "/" + lampsOn + "/" + lampsBack);
+                Check(puffsDrive >= 4 && maxPitch < -0.1f && maxRoll > 0.1f,
+                    "driving camper kicks up tyre dust and exhaust smoke and its body leans: puffs +" + puffsDrive + " nose-up pitch " + maxPitch.ToString("0.00") + " turn roll " + maxRoll.ToString("0.00"));
+                Check(lampsOff && lampsOn && lampsBack, "brake lamps: tail light while driving, bright brake light on [Space], tail light again after: " + lampsOff + "/" + lampsOn + "/" + lampsBack);
+                rover.ResetToHome(); rover.SetCondition(77f); Physics.SyncTransforms();
+            }, "vehicle realism check");
+
+            // Animal realism: a scared deer bolts, kicks up dust and leaves hoof prints on the ground.
+            {
+                var deer = gm.World.Animals.Find(a => a != null && a.Species == "Deer" && a.gameObject.activeInHierarchy);
+                int laid0 = FootprintFx.Laid, apuffs0 = PuffFx.Emitted;
+                if (deer != null) AnimalAI.ScareFromTraffic(deer.transform.position, 12f, 7f);
+                float until = Time.time + 1.7f;
+                while (deer != null && Time.time < until) yield return null;
+                int prints = FootprintFx.Laid - laid0, apuffs = PuffFx.Emitted - apuffs0;
+                Log("ANIMALREAL prints=" + prints + " puffs=" + apuffs + " live=" + FootprintFx.Live + " deer=" + (deer != null ? deer.transform.position.ToString("0.0") : "-"));
+                Check(deer != null && prints >= 2 && apuffs >= 2, "a running deer leaves hoof prints (" + prints + ") and kicks up dust puffs (" + apuffs + ")");
+            }
+
+            // Basements and bunkers: both dig a 4 x 4 m room 3 m under the ground, with a real hole in the terrain mesh.
+            Vector3 spotA = Vector3.zero, spotB = Vector3.zero, spotC = Vector3.zero;
+            bool haveA = false, haveB = false, haveC = false;
+            for (int gx = -32; gx <= 32; gx += 4) for (int gz = -64; gz <= -44; gz += 4)
+            {
+                if (gx >= -12 && gx <= 0) continue;               // keep the base camp area clear (cell centres are multiples of 4)
+                float g = WorldBuilder.HeightAt(gx, gz); if (g < WorldBuilder.WaterLevel + 1f) continue;
+                var c = new Vector3(gx, g + 0.02f, gz);
+                if (!gm.Build.CanExcavate(c, out _)) continue;
+                if (!haveA) { spotA = c; haveA = true; }
+                else if (!haveB && Mathf.Abs(gx - spotA.x) + Mathf.Abs(gz - spotA.z) >= 12f) { spotB = c; haveB = true; }
+                else if (!haveC && haveB && Mathf.Abs(gx - spotA.x) + Mathf.Abs(gz - spotA.z) >= 8f && Mathf.Abs(gx - spotB.x) + Mathf.Abs(gz - spotB.z) >= 8f) { spotC = c; haveC = true; }
+            }
+            Log("CELLARS spots=" + haveA + "/" + haveB + "/" + haveC + " A=" + spotA.ToString("0.0") + " B=" + spotB.ToString("0.0") + " C=" + spotC.ToString("0.0"));
+            BuildingPiece? cellar = null, bunker = null;
+            if (haveA)
+            {
+                var floorDef0 = PlaceableCatalog.Get("basement");
+                bld.CancelPlacement(true);
+                bld.BeginPlacement(floorDef0);
+                bool aimed = false;
+                for (int a = 0; a < 4 && !aimed; a++)
+                {
+                    Vector3 off = Quaternion.Euler(0f, 45f + a * 90f, 0f) * new Vector3(0f, 0f, 4.6f);
+                    Vector3 st = spotA + off; st.y = WorldBuilder.HeightAt(st.x, st.z) + 0.2f;
+                    Stand(st, new Vector3(spotA.x, WorldBuilder.HeightAt(spotA.x, spotA.z), spotA.z));
+                    yield return null;
+                    CallPrivate(bld, "UpdateGhostPose");
+                    aimed = bld.GhostHasSurface && Mathf.Abs(bld.GhostPosition.x - spotA.x) < 0.01f && Mathf.Abs(bld.GhostPosition.z - spotA.z) < 0.01f;
+                }
+                Vector3 gp = bld.GhostPosition;
+                Log("CELLARGHOST surf=" + bld.GhostHasSurface + " valid=" + bld.GhostValid + " pos=" + gp.ToString("0.000") + " reason=\"" + bld.GhostReason + "\"");
+                Check(bld.GhostHasSurface && bld.GhostValid && Mathf.Abs(gp.x - spotA.x) < 0.01f && Mathf.Abs(gp.z - spotA.z) < 0.01f,
+                    "basement ghost snaps to the 4 m cell centre on open flat ground: pos " + gp.ToString("0.00") + " expected " + spotA.ToString("0.00") + " (" + bld.GhostReason + ")");
+                int dyn0 = gm.Build.DynamicPieces.Count;
+                if (bld.GhostValid) CallPrivate(bld, "TryPlaceGhost");
+                yield return null;
+                cellar = gm.Build.DynamicPieces.Count > dyn0 ? gm.Build.DynamicPieces[gm.Build.DynamicPieces.Count - 1] : null;
+                bld.CancelPlacement(true);
+                bool fellIn = cellar != null && Physics.Raycast(new Vector3(spotA.x, spotA.y + 3f, spotA.z), Vector3.down, out _, 30f, Layers.GroundBit, QueryTriggerInteraction.Ignore);
+                bool groundNear = Physics.Raycast(new Vector3(spotA.x + 4f, spotA.y + 6f, spotA.z), Vector3.down, out RaycastHit nearHit, 20f, Layers.GroundBit, QueryTriggerInteraction.Ignore);
+                Log("CELLAR placed=" + (cellar != null) + " pits=" + gm.World.ExcavationCount + " floorTop=" + (cellar != null ? cellar.FloorTopY.ToString("0.00") : "-") + " groundFell=" + fellIn + " near=" + (groundNear ? nearHit.collider.name : "-"));
+                Check(cellar != null && cellar.Def.Id == "basement" && gm.World.ExcavationCount == 1 && Mathf.Abs(cellar.FloorTopY - (cellar.transform.position.y - 2.95f)) < 0.02f,
+                    "basement is placed with a floor 2.95 m under the rim: pits " + gm.World.ExcavationCount + " floor " + (cellar != null ? cellar.FloorTopY.ToString("0.00") : "-"));
+                Check(cellar != null && !fellIn && groundNear && nearHit.collider.gameObject.name == "GroundMesh", "the terrain has a real 4 x 4 m hole under the basement, and ground remains beside it");
+                if (cellar != null)
+                {
+                    Vector3 cp = cellar.transform.position;
+                    // The room floor is solid, and the player climbs the inside stairs from the floor back up to ground level.
+                    p.Teleport(new Vector3(cp.x + 0.45f, cellar.FloorTopY + 0.08f, cp.z + 0.3f), 0f, 0f);
+                    yield return null;
+                    for (int i = 0; i < 6; i++) p.CC.Move(new Vector3(0f, -0.05f, 0f));
+                    float standY = p.transform.position.y;
+                    Check(Mathf.Abs(standY - cellar.FloorTopY) < 0.06f, "player stands on the basement floor 2.95 m under the rim: feet y " + standY.ToString("0.00") + " expected " + cellar.FloorTopY.ToString("0.00"));
+                    p.Teleport(new Vector3(cp.x - 1.17f, cellar.FloorTopY + 0.05f, cp.z - 1.36f), 0f, 0f);
+                    yield return null;
+                    for (int i = 0; i < 46; i++) p.CC.Move(new Vector3(0f, -0.03f, 0.06f));
+                    float feetY = p.transform.position.y;
+                    Log("CELLARWALK feet=" + p.transform.position.ToString("0.00") + " landing=" + (cp.y - 0.06f).ToString("0.00"));
+                    Check(Mathf.Abs(feetY - (cp.y - 0.06f)) < 0.2f, "player climbs the inside stairs from the basement floor back up to the ground-level landing: feet y " + feetY.ToString("0.00") + " expected " + (cp.y - 0.06f).ToString("0.00"));
+                    // Furniture ghost works on the basement floor.
+                    var stoolDef = PlaceableCatalog.Get("stool");
+                    bld.CancelPlacement(true);
+                    bld.BeginPlacement(stoolDef);
+                    Stand(new Vector3(cp.x - 1.0f, cp.y - 0.06f + 0.12f, cp.z + 1.25f), new Vector3(cp.x + 0.5f, cellar.FloorTopY, cp.z + 0.2f));
+                    yield return null;
+                    CallPrivate(bld, "UpdateGhostPose");
+                    Log("CELLARFURN surf=" + bld.GhostHasSurface + " valid=" + bld.GhostValid + " pos=" + bld.GhostPosition.ToString("0.00") + " reason=\"" + bld.GhostReason + "\"");
+                    Check(bld.GhostHasSurface && bld.GhostValid && Mathf.Abs(bld.GhostPosition.y - (cellar.FloorTopY + 0.004f)) < 0.05f,
+                        "furniture can be placed on the basement floor: ghost y " + bld.GhostPosition.y.ToString("0.00") + " expected " + (cellar.FloorTopY + 0.004f).ToString("0.00") + " (" + bld.GhostReason + ")");
+                    bld.CancelPlacement(true);
+                }
+            }
+            // Views of the open basement and its inside.
+            if (cellar != null)
+            {
+                Vector3 cp = cellar.transform.position;
+                Stand(new Vector3(cp.x + 2.7f, WorldBuilder.HeightAt(cp.x + 2.7f, cp.z + 2.7f) + 0.25f, cp.z + 2.7f), new Vector3(cp.x - 0.7f, cp.y - 1.5f, cp.z - 0.4f));
+                yield return new WaitForSecondsRealtime(0.7f);
+                yield return Shot("30_basement.png");
+                p.Teleport(new Vector3(cp.x + 0.45f, cellar.FloorTopY + 0.06f, cp.z + 1.15f), 200f, 4f);
+                yield return new WaitForSecondsRealtime(0.7f);
+                yield return Shot("30b_basement_interior.png");
+            }
+            // Bunker at spot B: concrete roof flush with the ground, opening over the stairs, sandbags, vents and periscope.
+            if (haveB)
+            {
+                float g = -999f;
+                for (int sx = -1; sx <= 1; sx++) for (int sz = -1; sz <= 1; sz++) g = Mathf.Max(g, WorldBuilder.HeightAt(spotB.x + sx * 2f, spotB.z + sz * 2f));
+                var bGo = gm.Build.PlaceDirect("bunker", new Vector3(spotB.x, g + 0.02f, spotB.z), 0f, false, 0, false);
+                yield return null;
+                bunker = bGo != null ? bGo.GetComponent<BuildingPiece>() : null;
+                bool roofOk = false; float roofY = 0f, ceilY = 0f, roofX0 = 0f, roofX1 = 0f;
+                if (bunker != null)
+                {
+                    Vector3 bp = bunker.transform.position;
+                    Physics.SyncTransforms();
+                    BoxCollider? roofCol = null; string colNames = "";
+                    foreach (var bc in bunker.GetComponentsInChildren<BoxCollider>())
+                    {
+                        colNames += bc.name + ":" + bc.gameObject.layer + " ";
+                        if (bc.name == "RoofMain") roofCol = bc;
+                    }
+                    if (roofCol != null)
+                    {
+                        Bounds rb = roofCol.bounds;
+                        roofY = rb.max.y - bp.y; ceilY = rb.min.y - bp.y; roofX0 = rb.min.x - bp.x; roofX1 = rb.max.x - bp.x;
+                        roofOk = Mathf.Abs(roofY - 0.02f) < 0.05f && Mathf.Abs(ceilY + 0.26f) < 0.05f && roofX0 <= 0.1f && roofX1 >= 1.9f && rb.min.z <= bp.z + 0.1f && rb.max.z >= bp.z - 0.6f;
+                    }
+                    bool holeB = !Physics.Raycast(new Vector3(spotB.x, bp.y + 3f, spotB.z), Vector3.down, out _, 30f, Layers.GroundBit, QueryTriggerInteraction.Ignore);
+                    Log("BUNKER placed=True pits=" + gm.World.ExcavationCount + " roofY=" + roofY.ToString("0.00") + " ceilY=" + ceilY.ToString("0.00") + " roofX=" + roofX0.ToString("0.0") + ".." + roofX1.ToString("0.0") + " hole=" + holeB + " cols=" + colNames);
+                    Check(gm.World.ExcavationCount == 2 && roofOk && holeB,
+                        "bunker has a concrete roof flush with the ground and a ceiling inside over the floor, dug into a real hole: pits " + gm.World.ExcavationCount + " roof +" + roofY.ToString("0.00") + " ceiling " + ceilY.ToString("0.00") + " hole=" + holeB);
+                    // The bunker floor is solid, and its inside stairs run from the floor up to the landing at ground level.
+                    p.Teleport(new Vector3(bp.x + 0.45f, bunker.FloorTopY + 0.08f, bp.z + 0.3f), 0f, 0f);
+                    yield return null;
+                    for (int i = 0; i < 6; i++) p.CC.Move(new Vector3(0f, -0.05f, 0f));
+                    float bFeet = p.transform.position.y;
+                    Check(Mathf.Abs(bFeet - bunker.FloorTopY) < 0.06f, "player stands on the bunker floor 2.95 m under the roof: feet y " + bFeet.ToString("0.00") + " expected " + bunker.FloorTopY.ToString("0.00"));
+                    int nSteps = 0; float lowTop = 999f, highTop = -999f, landTop = -999f;
+                    foreach (var bc in bunker.GetComponentsInChildren<BoxCollider>())
+                    {
+                        if (bc.name == "Landing") { landTop = bc.bounds.max.y - bp.y; continue; }
+                        if (bc.gameObject.layer != Layers.Placed || bc.name != "Step") continue;
+                        nSteps++; float tp = bc.bounds.max.y - bp.y; lowTop = Mathf.Min(lowTop, tp); highTop = Mathf.Max(highTop, tp);
+                    }
+                    Log("BUNKERSTEPS n=" + nSteps + " low=" + lowTop.ToString("0.00") + " high=" + highTop.ToString("0.00") + " land=" + landTop.ToString("0.00") + " floor=" + (bunker.FloorTopY - bp.y).ToString("0.00"));
+                    Check(nSteps == 10 && Mathf.Abs(lowTop - (bunker.FloorTopY - bp.y)) < 0.05f && Mathf.Abs(highTop - (landTop - 0.29f)) < 0.05f && Mathf.Abs(landTop + 0.06f) < 0.05f,
+                        "bunker stairs: 10 step colliders from its floor (top " + lowTop.ToString("0.00") + ") up to the landing at ground level (" + landTop.ToString("0.00") + ")");
+                }
+                else Check(false, "bunker placed at the second cell");
+            }
+            if (bunker != null)
+            {
+                Vector3 bp = bunker.transform.position;
+                Stand(new Vector3(bp.x + 3.4f, WorldBuilder.HeightAt(bp.x + 3.4f, bp.z + 3.4f) + 0.25f, bp.z + 3.4f), new Vector3(bp.x, bp.y + 0.25f, bp.z));
+                yield return new WaitForSecondsRealtime(0.7f);
+                yield return Shot("30c_bunker.png");
+                p.Teleport(new Vector3(bp.x + 0.55f, bunker.FloorTopY + 0.06f, bp.z + 0.95f), 205f, 6f);
+                yield return new WaitForSecondsRealtime(0.7f);
+                yield return Shot("30d_bunker_interior.png");
+            }
+            // Removing a dug-out room fills the hole again: a throwaway basement on cell C is dug, then removed with [X]'s code path.
+            if (haveC)
+            {
+                float g = -999f;
+                for (int sx = -1; sx <= 1; sx++) for (int sz = -1; sz <= 1; sz++) g = Mathf.Max(g, WorldBuilder.HeightAt(spotC.x + sx * 2f, spotC.z + sz * 2f));
+                int pits0 = gm.World.ExcavationCount;
+                var cGo = gm.Build.PlaceDirect("basement", new Vector3(spotC.x, g + 0.02f, spotC.z), 0f, false, 0, false);
+                yield return null;
+                bool dugC = cGo != null && gm.World.ExcavationCount == pits0 + 1 && !Physics.Raycast(new Vector3(spotC.x, g + 6f, spotC.z), Vector3.down, out _, 30f, Layers.GroundBit, QueryTriggerInteraction.Ignore);
+                int pitsDug = gm.World.ExcavationCount;
+                if (cGo != null) gm.Build.RemovePiece(cGo.GetComponent<BuildingPiece>(), 1f);
+                yield return null;
+                bool refilled = gm.World.ExcavationCount == pits0 && Physics.Raycast(new Vector3(spotC.x, g + 6f, spotC.z), Vector3.down, out RaycastHit fh, 30f, Layers.GroundBit, QueryTriggerInteraction.Ignore) && fh.collider.gameObject.name == "GroundMesh";
+                Log("CELLARFILL pitsDug=" + pitsDug + " now=" + gm.World.ExcavationCount + " refilled=" + refilled);
+                Check(dugC && refilled, "removing a basement fills its pit back in with ground: dug " + pitsDug + " pits, now " + gm.World.ExcavationCount + ", ground back=" + refilled);
+            }
+
             // Wall styles: every painted, plaster, brick, log, stone and wallpaper wall builds, shows on the 4 x 3 m grid and breaks in three hits.
             Safe(() =>
             {
@@ -2300,6 +2617,26 @@ namespace Vanlife
             }
             Log("WALLS tried=" + wtried + " hung=" + wok + " failures=" + wfails.Count + (wfails.Count > 0 ? " -> " + string.Join(" | ", wfails) : ""));
             Check(wtried >= 6 && wok == wtried, "every wall item hangs on a wall with the real ghost code (" + wok + "/" + wtried + ")" + (wfails.Count > 0 ? ": " + string.Join("; ", wfails) : ""));
+        }
+
+        /// <summary>Finds an open, flat, empty 4 m cell away from the dug-out rooms and the base camp (for the indoor stairs checks).</summary>
+        bool FindFlatCell(out Vector3 centre, out float groundY)
+        {
+            for (int gx = -32; gx <= 46; gx += 4) for (int gz = -64; gz <= -44; gz += 4)
+            {
+                if (gx >= -16 && gx <= 8) continue;                        // base camp
+                float h0 = WorldBuilder.HeightAt(gx, gz);
+                if (h0 < WorldBuilder.WaterLevel + 1f) continue;
+                if (GameManager.I != null && GameManager.I.World != null && (GameManager.I.World.HasExcavationNear(new Vector3(gx, 0f, gz), 6f) || GameManager.I.World.HasExcavationNear(new Vector3(gx, 0f, gz + 4f), 3f))) continue;
+                bool flat = true;
+                for (int sx = -1; sx <= 1 && flat; sx++) for (int sz = -1; sz <= 1 && flat; sz++)
+                    if (Mathf.Abs(WorldBuilder.HeightAt(gx + sx * 2f, gz + sz * 2f) - h0) > 0.3f) flat = false;
+                if (!flat) continue;
+                var cols = Physics.OverlapBox(new Vector3(gx, h0 + 1.5f, gz), new Vector3(2.2f, 1.6f, 2.2f), Quaternion.identity, Layers.StructureBit | Layers.PlacedBit | Layers.InteractBit, QueryTriggerInteraction.Collide);
+                if (cols.Length > 0) continue;
+                centre = new Vector3(gx, h0, gz); groundY = h0; return true;
+            }
+            centre = Vector3.zero; groundY = 0f; return false;
         }
 
         /// <summary>Checks a player-sized capsule (r 0.28, standing at floor height) in the rear doorway of a camper or RV.</summary>

@@ -23,6 +23,8 @@ namespace Vanlife
         float bobSeed;
         float verticalVel;
         float cycle, moveBlend, grazeBlend;
+        float dustTimer, trackDist;
+        float trackSide = 1f;
 
         static readonly List<AnimalAI> all = new List<AnimalAI>();
         void OnEnable() { if (!all.Contains(this)) all.Add(this); }
@@ -240,6 +242,26 @@ namespace Vanlife
                 slopePitch + (rabbit ? Mathf.Sin(cycle) * 5f : Mathf.Sin(cycle * 2f + 0.4f) * 1.8f) * moveBlend,
                 0f,
                 (rabbit ? 0f : Mathf.Sin(cycle) * 2.2f) * moveBlend + (limp > 0.5f && moveBlend > 0.05f ? Mathf.Sin(cycle) * 2.6f * moveBlend : 0f));
+            // Hoof dust and tracks: a running animal kicks up small puffs and leaves prints on the ground as it moves.
+            if (moveBlend > 0.2f && speedNow > 0.3f)
+            {
+                dustTimer -= dt; trackDist += speedNow * dt;
+                if (dustTimer <= 0f && run > 0.2f)
+                {
+                    dustTimer = 0.14f + Random.value * 0.08f;
+                    Vector3 back = wp - fwd * 0.35f;
+                    PuffFx.Dust(new Vector3(back.x, wp.y + 0.06f, back.z), Species == "Rabbit" ? 0.18f : 0.34f, new Color(0.78f, 0.7f, 0.55f, 0.5f), 0.9f, -fwd * 0.3f + Vector3.up * 0.25f);
+                }
+                float strideLen = Species == "Rabbit" ? 0.42f : 0.62f;
+                if (trackDist >= strideLen)
+                {
+                    trackDist = 0f; trackSide = -trackSide;
+                    Vector3 tp = wp + transform.right * (trackSide * (Species == "Rabbit" ? 0.07f : 0.11f)) - fwd * 0.1f;
+                    tp.y = WorldBuilder.HeightAt(tp.x, tp.z) + 0.012f;
+                    float psize = Species == "Rabbit" ? 0.1f : (Species == "Deer" || Species == "Boar" || Species == "Bear") ? 0.15f : 0.1f;
+                    FootprintFx.Lay(tp, transform.eulerAngles.y, psize, new Color(0.13f, 0.09f, 0.06f, 0.62f));
+                }
+            }
             // Grazing when calm and idle: a slow cycle lowers the head to the grass.
             float wave = Mathf.Sin(t * 0.42f) * 0.5f + 0.5f;
             float graze = moveBlend < 0.05f && !Hostile && alertBlend < 0.2f ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.62f, 0.92f, wave)) : 0f;

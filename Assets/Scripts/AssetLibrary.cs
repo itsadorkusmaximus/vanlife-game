@@ -26,7 +26,9 @@ namespace Vanlife
         // Lifelike details: faces, fur, vehicle paint and lamps
         public static Material EyeWhite, IrisAmber, Pupil, Lips, BodyCream, HeadlightOn, TailLightOn, IndicatorAmber, BrakeDisc, Curtain;
         public static Material MuzzleFlash, GrassBladeA, GrassBladeB, GrassBladeC, ReedBlade, YellowFlower, WhiteFlower, Moss;
-        public static Texture2D GrassTex, DirtTex, SandTex, RockTex, WoodSidingTex, WoodFloorTex, RoofTex, BarkTex, FabricTex, ConcreteTex, PlasterTex, FurTex;
+        // Lifelike effects: bright brake lamps, soft dust/smoke puffs and animal tracks
+        public static Material BrakeLightOn, Puff, Footprint;
+        public static Texture2D GrassTex, DirtTex, SandTex, RockTex, WoodSidingTex, WoodFloorTex, RoofTex, BarkTex, FabricTex, ConcreteTex, PlasterTex, FurTex, PuffTex;
 
         static readonly string LitShader = "Universal Render Pipeline/Lit";
 
@@ -334,6 +336,19 @@ namespace Vanlife
             YellowFlower = Emissive("YellowFlower", new Color(0.95f, 0.8f, 0.22f), new Color(0.7f, 0.55f, 0.12f), 0.25f, null, 0.4f);
             WhiteFlower = Emissive("WhiteFlower", new Color(0.93f, 0.92f, 0.86f), new Color(0.45f, 0.45f, 0.4f), 0.2f, null, 0.4f);
             Moss = Make("Moss", new Color(0.25f, 0.36f, 0.15f), 0f, 0.06f, GrassTex);
+
+            // Effects: brake lamps glow brighter than the tail lamps; one soft round puff texture is used for
+            // dust, tyre dust, exhaust smoke and animal prints (tinted when it is emitted).
+            BrakeLightOn = Emissive("BrakeLightOn", new Color(1f, 0.14f, 0.1f), new Color(1f, 0.12f, 0.06f), 3.4f, null, 0.8f);
+            PuffTex = MakeTex(64, 64, (x, y) =>
+            {
+                float dx = (x - 31.5f) / 31.5f, dy = (y - 31.5f) / 31.5f;
+                float r = Mathf.Sqrt(dx * dx + dy * dy);
+                float a = Mathf.Clamp01(1f - r); a = a * a * (3f - 2f * a);
+                return new Color(1f, 1f, 1f, a);
+            }, false);
+            Puff = Make("Puff", Color.white, 0f, 0f, PuffTex, true);
+            Footprint = Make("Footprint", new Color(1f, 1f, 1f, 1f), 0f, 0f, PuffTex, true);
         }
 
         public static Material Get(string name) => cache.TryGetValue(name, out var m) ? m : null;

@@ -15,7 +15,7 @@ namespace Vanlife
 
     public enum PlaceCategory
     {
-        Structure, Survival, Furniture, Workstation, Camper, Vehicles, Wall, WallStyle, Interior
+        Structure, Survival, Furniture, Workstation, Camper, Vehicles, Wall, WallStyle, Interior, Basement
     }
 
     public enum BuildPieceType
@@ -80,6 +80,8 @@ namespace Vanlife
         public bool WallMount;      // hangs on a vertical wall instead of standing on a floor
         public float MountY;        // height of the bottom edge above the floor when hanging on a wall
         public bool StepCollider;   // the visual builds its own colliders (stairs) instead of one box
+        public bool CellSnap;       // indoor stairs: snaps to the centre of a 4 m cell and turns in 90 degree steps
+        public float Excavation;    // basements and bunkers: depth of the pit dug under the cell (0 = none)
 
         public bool IsVehicle => PieceType == BuildPieceType.VehicleCamper || PieceType == BuildPieceType.VehicleRV;
         public bool IsStructural => PieceType != BuildPieceType.None && !IsVehicle;
@@ -213,7 +215,7 @@ namespace Vanlife
         public static readonly List<PlaceableDef> All = new List<PlaceableDef>();
         static readonly Dictionary<string, PlaceableDef> byId = new Dictionary<string, PlaceableDef>();
 
-        public static readonly string[] CategoryNames = { "Structure", "Survival", "Furniture", "Workstation", "Camper Fit", "Vehicles", "Wall Items", "Wall Styles", "Interior" };
+        public static readonly string[] CategoryNames = { "Structure", "Survival", "Furniture", "Workstation", "Camper Fit", "Vehicles", "Wall Items", "Wall Styles", "Interior", "Basements" };
 
         static PlaceableCatalog()
         {
@@ -388,6 +390,22 @@ namespace Vanlife
             Add("stairs", "Timber Stairs", "A 1 m wide flight of timber steps with a landing and handrails. It is 3.24 m high and 2.9 m deep: put it on a floor or the ground, then walk up to a roof or a second floor. Fits the camp and hamlet floors.",
                 PlaceCategory.Structure, BuildPieceType.None, new Vector2(1.0f, 2.9f), 3.24f, null, 0f, DeviceType.None, C(ItemId.Wood, 8), C(ItemId.Scrap, 2));
             byId["stairs"].StepCollider = true;
+
+            // --- Indoor stairs: a steep staircase that fits inside one 4 m room and a spiral staircase with a top bridge ---
+            Add("interior_stairs", "Interior Stairs", "A steep 0.95 m wide timber staircase that fits inside one room. It fills a 4 x 4 m cell, is 3.24 m high and runs from the back of the cell up to a top landing at the front edge, so a floor snaps onto the next cell as the upper floor. Put it in a corner or along a wall on a floor or the ground.",
+                PlaceCategory.Structure, BuildPieceType.None, new Vector2(0.95f, 4.0f), 3.24f, null, 0f, DeviceType.None, C(ItemId.Wood, 8), C(ItemId.Scrap, 2));
+            byId["interior_stairs"].StepCollider = true; byId["interior_stairs"].CellSnap = true;
+            Add("spiral_stairs", "Spiral Stairs", "A spiral staircase around a central post with 12 wedge steps and a railed top bridge that reaches the edge of the cell. It is 3.24 m high and takes a 1.7 m column, so it fits a corner of a room. Put a floor on the next cell as the upper floor.",
+                PlaceCategory.Structure, BuildPieceType.None, new Vector2(1.7f, 4.0f), 3.24f, null, 0f, DeviceType.None, C(ItemId.Wood, 10), C(ItemId.Scrap, 4));
+            byId["spiral_stairs"].StepCollider = true; byId["spiral_stairs"].CellSnap = true;
+
+            // --- Basements and bunkers: a 4 x 4 m room dug 3 m under the ground, with its own stairs down ---
+            Add("basement", "Basement", "Digs a 4 x 4 m room 3 m under the ground, with concrete retaining walls, a concrete floor, a timber staircase down along one side and a stone rim at ground level. Aim at flat, open ground. Put furniture and wall items inside. 15 hits break it and fill the pit again.",
+                PlaceCategory.Basement, BuildPieceType.Foundation, new Vector2(4f, 4f), 3.0f, null, 0f, DeviceType.None, C(ItemId.Stone, 10), C(ItemId.Wood, 8), C(ItemId.Scrap, 4));
+            byId["basement"].Excavation = 3f;
+            Add("bunker", "Bunker", "Digs a 4 x 4 m reinforced concrete room 3 m under the ground. The concrete roof is flush with the ground, with an open steel hatch over the stairs, sandbags, two vents and a periscope. Aim at flat, open ground. 15 hits break it and fill the pit again.",
+                PlaceCategory.Basement, BuildPieceType.Foundation, new Vector2(4f, 4f), 3.0f, null, 0f, DeviceType.None, C(ItemId.Stone, 16), C(ItemId.Scrap, 10), C(ItemId.Wood, 6));
+            byId["bunker"].Excavation = 3f;
 
             Add("jerrycan", "Jerrycan", "A metal fuel jerrycan to carry or store by the camper. Free Poly Haven model.", PlaceCategory.Camper, BuildPieceType.None,
                 new Vector2(0.2f, 0.38f), 0.48f, "metal_jerrycan", 0.52f, DeviceType.None, C(ItemId.Scrap, 2));

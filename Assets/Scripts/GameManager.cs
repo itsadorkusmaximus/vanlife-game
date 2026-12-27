@@ -213,6 +213,7 @@ namespace Vanlife
             if (WeatherTimer <= 0f) { WeatherTimer = UnityEngine.Random.Range(115f, 215f); ChooseWeather(); }
             if (Input.GetKeyDown(KeyCode.F5)) SaveGame();
             if (Input.GetKeyDown(KeyCode.F9)) LoadGame();
+            FootprintFx.Tick();          // fade the animal tracks out with age
         }
 
         public void AdvanceTime(float hours)
@@ -335,6 +336,8 @@ namespace Vanlife
         void ClearDynamicWorld()
         {
             if (Build != null) Build.CancelPlacement(true);
+            if (World != null) World.ClearExcavations();      // fill in basement and bunker pits
+            FootprintFx.Clear();
             ClearRoot(DynamicStructureRoot); ClearRoot(DynamicPlacedRoot); ClearRoot(DynamicVehicleRoot);
             for (int i = PlacedObjects.Count - 1; i >= 0; i--) if (PlacedObjects[i] == null || !PlacedObjects[i].IsStaticWorld) PlacedObjects.RemoveAt(i);
             PlacedObjects.RemoveAll(o => o == null);

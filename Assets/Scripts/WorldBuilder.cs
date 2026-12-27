@@ -79,11 +79,73 @@ namespace Vanlife
         }
 
         // --------------------------------------------------------------------------------------
+        // Excavations: 4 x 4 m holes cut in the terrain for basements and bunkers
+        // --------------------------------------------------------------------------------------
+        readonly List<Vector4> excavations = new List<Vector4>();   // x, z, half size, floor height
+        public int ExcavationCount => excavations.Count;
+        GameObject? groundGo; Mesh? terrainMesh; MeshCollider? terrainCollider;
+
+        public bool HasExcavationNear(Vector3 centre, float within = 4.2f)
+        {
+            for (int i = 0; i < excavations.Count; i++)
+            {
+                var ex = excavations[i];
+                if (Mathf.Abs(ex.x - centre.x) < within && Mathf.Abs(ex.y - centre.z) < within) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Cuts a square hole (edge = 2 x half) in the terrain mesh for a basement or bunker.</summary>
+        public bool AddExcavation(Vector3 centre, float half, float floorY)
+        {
+            // Pits need one free cell between them, so their retaining walls never overlap.
+            for (int i = 0; i < excavations.Count; i++)
+            {
+                var ex = excavations[i];
+                if (Mathf.Abs(ex.x - centre.x) < half * 2f + 0.1f && Mathf.Abs(ex.y - centre.z) < half * 2f + 0.1f) return false;
+            }
+            excavations.Add(new Vector4(centre.x, centre.z, half, floorY));
+            RebuildTerrain();
+            return true;
+        }
+
+        public bool RemoveExcavation(Vector3 centre)
+        {
+            bool removed = false;
+            for (int i = excavations.Count - 1; i >= 0; i--)
+                if (Mathf.Abs(excavations[i].x - centre.x) < 0.2f && Mathf.Abs(excavations[i].y - centre.z) < 0.2f) { excavations.RemoveAt(i); removed = true; }
+            if (removed) RebuildTerrain();
+            return removed;
+        }
+
+        public void ClearExcavations()
+        {
+            if (excavations.Count == 0) return;
+            excavations.Clear(); RebuildTerrain();
+        }
+
+        // --------------------------------------------------------------------------------------
         // Terrain and water
         // --------------------------------------------------------------------------------------
         void BuildTerrain()
         {
-            const int N = 160; float cell = WorldSize / N; float half = WorldSize * 0.5f;
+            groundGo = new GameObject("GroundMesh"); groundGo.transform.SetParent(terrainRoot, false);
+            groundGo.layer = Layers.Ground;
+            groundGo.AddComponent<MeshFilter>();
+            var mr = groundGo.AddComponent<MeshRenderer>();
+            mr.sharedMaterials = new[] { AssetLibrary.Grass, AssetLibrary.Rock, AssetLibrary.Sand };
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            terrainCollider = groundGo.AddComponent<MeshCollider>();
+            RebuildTerrain();
+        }
+
+        /// <summary>
+        /// Builds the terrain mesh (2 m grid, aligned to the 4 m build grid) from the height function and leaves
+        /// out the quads that sit inside a basement or bunker, so the room below is a real hole in the ground.
+        /// </summary>
+        void RebuildTerrain()
+        {
+            const int N = 120; float cell = WorldSize / N; float half = WorldSize * 0.5f;
             var verts = new Vector3[(N + 1) * (N + 1)]; var uvs = new Vector2[verts.Length];
             for (int z = 0; z <= N; z++)
             for (int x = 0; x <= N; x++)
@@ -97,6 +159,14 @@ namespace Vanlife
             for (int z = 0; z < N; z++)
             for (int x = 0; x < N; x++)
             {
+                float qcx = -half + (x + 0.5f) * cell, qcz = -half + (z + 0.5f) * cell;
+                bool dug = false;
+                for (int e = 0; e < excavations.Count; e++)
+                {
+                    var ex = excavations[e];
+                    if (Mathf.Abs(qcx - ex.x) < ex.z && Mathf.Abs(qcz - ex.y) < ex.z) { dug = true; break; }
+                }
+                if (dug) continue;      // hole for a basement or bunker: the room below fills this spot
                 int v00 = z * (N + 1) + x, v10 = v00 + 1, v01 = v00 + N + 1, v11 = v01 + 1;
                 Vector3 a = verts[v00], b = verts[v10], c = verts[v01];
                 Vector3 n = Vector3.Cross(c - a, b - a).normalized;
@@ -116,14 +186,10 @@ namespace Vanlife
             mesh.subMeshCount = 3;
             mesh.SetTriangles(triGrass, 0); mesh.SetTriangles(triRock, 1); mesh.SetTriangles(triSand, 2);
             mesh.RecalculateNormals(); mesh.RecalculateBounds();
-
-            var go = new GameObject("GroundMesh"); go.transform.SetParent(terrainRoot, false);
-            go.layer = Layers.Ground;
-            go.AddComponent<MeshFilter>().sharedMesh = mesh;
-            var mr = go.AddComponent<MeshRenderer>();
-            mr.sharedMaterials = new[] { AssetLibrary.Grass, AssetLibrary.Rock, AssetLibrary.Sand };
-            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
-            var mc = go.AddComponent<MeshCollider>(); mc.sharedMesh = mesh;
+            if (groundGo != null) groundGo.GetComponent<MeshFilter>().sharedMesh = mesh;
+            if (terrainCollider != null) terrainCollider.sharedMesh = mesh;
+            if (terrainMesh != null) Destroy(terrainMesh);
+            terrainMesh = mesh;
         }
 
         void BuildWater()

@@ -144,6 +144,13 @@ namespace Vanlife
         public const int RescueKitMax = 3;
         public int RunOverHits;                // animals and villagers hit by the vehicle so far
         public Light[] Headlights = System.Array.Empty<Light>();
+        // Realism details: brake lamps that glow when stopping, body lean on the throttle and in turns, tyre dust and exhaust smoke.
+        public bool BrakeLightsOn { get; private set; }
+        Renderer[] brakeRenderers = System.Array.Empty<Renderer>();
+        float leanRoll, leanPitch, prevSpeed, dustTimer, exhaustTimer;
+        public float BodyLeanRoll => leanRoll;
+        public float BodyLeanPitch => leanPitch;
+        public Material? BrakeLightMaterial => brakeRenderers.Length > 0 && brakeRenderers[0] != null ? brakeRenderers[0].sharedMaterial : null;
         float runOverCooldown;
         const float MaxForwardSpeed = 11f, MaxReverseSpeed = 4.5f;
 
@@ -233,12 +240,31 @@ namespace Vanlife
         public void BeginDriving()
         {
             IsDriving = true; DriveYaw = transform.eulerAngles.y; Speed = 0f; steerAngle = 0f;
+            prevSpeed = 0f; leanRoll = 0f; leanPitch = 0f; SetBrakeLights(false);
         }
 
         public void EndDriving()
         {
             IsDriving = false; Speed = 0f; steerAngle = 0f; TestDriveInput = false;
+            SetBrakeLights(false);
             ApplyWheelPose();
+        }
+
+        /// <summary>Switches the rear lamps between tail light and bright brake light.</summary>
+        public void SetBrakeLights(bool on)
+        {
+            if (BrakeLightsOn == on && brakeRenderers.Length > 0) return;
+            if (brakeRenderers.Length == 0)
+            {
+                AssetLibrary.EnsureReady();
+                var list = new List<Renderer>();
+                foreach (var r in GetComponentsInChildren<Renderer>(true))
+                    if (r != null && (r.gameObject.name == "TailLight" || r.gameObject.name == "ThirdBrakeLight")) list.Add(r);
+                brakeRenderers = list.ToArray();
+            }
+            BrakeLightsOn = on;
+            var mat = on ? AssetLibrary.BrakeLightOn : AssetLibrary.TailLightOn;
+            for (int i = 0; i < brakeRenderers.Length; i++) if (brakeRenderers[i] != null) brakeRenderers[i].sharedMaterial = mat;
         }
 
         /// <summary>Ground point beside the driver's side where the player gets out.</summary>
@@ -429,6 +455,11 @@ namespace Vanlife
             }
             else { targetSpeed = 0f; rate = 3.2f; }
             Speed = Mathf.MoveTowards(Speed, targetSpeed, rate * dt);
+            // Body lean: the nose lifts on the throttle and dips under braking; the body rolls out of a turn.
+            float accel = (Speed - prevSpeed) / dt; prevSpeed = Speed;
+            leanPitch = Mathf.Lerp(leanPitch, Mathf.Clamp(-accel * 0.45f, -3.5f, 4.5f), 1f - Mathf.Exp(-6f * dt));
+            leanRoll = Mathf.Lerp(leanRoll, Mathf.Clamp(steerAngle * Speed * 0.075f, -5f, 5f), 1f - Mathf.Exp(-6f * dt));
+            SetBrakeLights(brake || Speed < -0.05f || (fwd < -0.1f && Speed < 0.4f));
 
             // Steering: less lock at high speed
             float maxSteer = Mathf.Lerp(27f, 11f, Mathf.InverseLerp(2f, MaxSpeed, Mathf.Abs(Speed)));
@@ -528,7 +559,7 @@ namespace Vanlife
             float targetY = (hFL + hFR + hRL + hRR) * 0.25f;
             float pitch = Mathf.Clamp(Mathf.Atan2((hRL + hRR - hFL - hFR) * 0.5f, Mathf.Max(1f, WheelBase)) * Mathf.Rad2Deg, -22f, 22f);
             float roll = Mathf.Clamp(Mathf.Atan2((hFR + hRR - hFL - hRL) * 0.5f, hw * 2f) * Mathf.Rad2Deg, -14f, 14f);
-            Quaternion targetRot = Quaternion.Euler(pitch, DriveYaw, roll);
+            Quaternion targetRot = Quaternion.Euler(pitch + leanPitch, DriveYaw, roll + leanRoll);
             // Horizontal position is applied directly (a smoothed lerp would slow the vehicle down).
             // Height and tilt are smoothed so the body settles on bumps and slopes.
             float k = 1f - Mathf.Exp(-12f * dt);
@@ -537,6 +568,31 @@ namespace Vanlife
 
             wheelSpin = Mathf.Repeat(wheelSpin + Speed / Mathf.Max(0.1f, WheelRadius) * Mathf.Rad2Deg * dt, 360f);
             HasBeenDriven = true;
+            // Tyre dust behind the rear wheels at speed, and exhaust smoke while the throttle is open.
+            if (Mathf.Abs(Speed) > 1.4f)
+            {
+                dustTimer -= dt;
+                if (dustTimer <= 0f)
+                {
+                    dustTimer = Mathf.Clamp(0.22f - Mathf.Abs(Speed) * 0.012f, 0.06f, 0.22f);
+                    for (int s = -1; s <= 1; s += 2)
+                    {
+                        Vector3 w = next - forward * (HalfLength - 0.25f) + yawRot * new Vector3(s * HalfWidth * 0.8f, 0f, 0f);
+                        float wy = WorldBuilder.HeightAt(w.x, w.z);
+                        PuffFx.Dust(new Vector3(w.x, wy + 0.12f, w.z), 0.4f + Mathf.Abs(Speed) * 0.035f, new Color(0.74f, 0.66f, 0.52f, 0.42f), 1.2f, -forward * Mathf.Sign(Speed) * 0.6f + Vector3.up * 0.35f);
+                    }
+                }
+            }
+            if (fwd > 0.1f && Mathf.Abs(Speed) > 0.4f)
+            {
+                exhaustTimer -= dt;
+                if (exhaustTimer <= 0f)
+                {
+                    exhaustTimer = 0.07f;
+                    Vector3 e = transform.TransformPoint(new Vector3(0.58f, FloorTop - 0.36f, -HalfLength - 0.26f));
+                    PuffFx.Dust(e, 0.2f + Random.value * 0.08f, new Color(0.32f, 0.32f, 0.34f, 0.5f), 0.8f, -forward * 0.8f + Vector3.up * 0.5f);
+                }
+            }
             // A moving vehicle scares nearby wildlife into running clear of its path.
             AnimalAI.ScareFromTraffic(new Vector3(next.x, pos.y, next.z), 13f, Mathf.Abs(Speed));
             ApplyWheelPose();
@@ -1042,6 +1098,139 @@ namespace Vanlife
             float t = Time.time * Freq + phase;
             float wind = 0.65f + 0.35f * Mathf.Sin(Time.time * 0.23f + phase * 0.1f);
             transform.localRotation = rest * Quaternion.Euler(Mathf.Sin(t) * Amp * wind, 0f, Mathf.Sin(t * 0.83f + 1.3f) * Amp * 0.7f * wind);
+        }
+    }
+
+    /// <summary>Soft puffs for hoof dust, tyre dust and exhaust smoke. All of them share one particle system.</summary>
+    public static class PuffFx
+    {
+        /// <summary>Total number of puffs emitted so far (used by the self test).</summary>
+        public static int Emitted;
+        static ParticleSystem? ps;
+
+        public static void Ensure()
+        {
+            if (ps != null) return;
+            AssetLibrary.EnsureReady();
+            var go = new GameObject("PuffFx");
+            var p = go.AddComponent<ParticleSystem>();
+            var main = p.main;
+            main.loop = true; main.duration = 5f; main.playOnAwake = false; main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.startSpeed = 0f; main.startLifetime = 1.1f; main.maxParticles = 500; main.startSize = 0.4f;
+            main.startColor = Color.white; main.gravityModifier = -0.02f;
+            var em = p.emission; em.enabled = false;
+            var sh = p.shape; sh.enabled = false;
+            var col = p.colorOverLifetime; col.enabled = true;
+            var grad = new Gradient();
+            grad.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[] { new GradientAlphaKey(0.85f, 0f), new GradientAlphaKey(0.5f, 0.4f), new GradientAlphaKey(0f, 1f) });
+            col.color = new ParticleSystem.MinMaxGradient(grad);
+            var sol = p.sizeOverLifetime; sol.enabled = true;
+            sol.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(new Keyframe(0f, 0.55f), new Keyframe(1f, 1.75f)));
+            var r = go.GetComponent<ParticleSystemRenderer>();
+            r.sharedMaterial = AssetLibrary.Puff; r.renderMode = ParticleSystemRenderMode.Billboard;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false;
+            p.Play();
+            ps = p;
+        }
+
+        /// <summary>Emits one puff. The color alpha sets how thick it is.</summary>
+        public static void Dust(Vector3 pos, float size, Color tint, float life = 1.0f, Vector3 drift = default)
+        {
+            Ensure();
+            var ep = new ParticleSystem.EmitParams
+            {
+                position = pos, velocity = drift + UnityEngine.Random.insideUnitSphere * 0.22f,
+                startSize = size, startLifetime = life, startColor = tint
+            };
+            ps!.Emit(ep, 1);
+            Emitted++;
+        }
+    }
+
+    /// <summary>Fading hoof and paw prints that animals leave on soft ground. A pool of 96 flat decals.</summary>
+    public static class FootprintFx
+    {
+        /// <summary>Total number of prints laid so far (used by the self test).</summary>
+        public static int Laid;
+        public static int Live { get; private set; }
+        const int Max = 96;
+        const float Life = 35f;
+        static Transform[] pool = System.Array.Empty<Transform>();
+        static Renderer[] rends = System.Array.Empty<Renderer>();
+        static float[] born = System.Array.Empty<float>();
+        static int next;
+        static MaterialPropertyBlock? block;
+
+        public static void Lay(Vector3 pos, float yaw, float size, Color tint)
+        {
+            if (pool.Length == 0) Build();
+            int i = next; next = (next + 1) % Max;
+            var t = pool[i];
+            t.position = pos; t.rotation = Quaternion.Euler(0f, yaw, 0f);
+            t.localScale = new Vector3(size * 0.8f, 1f, size * 1.25f);
+            born[i] = Time.time;
+            Laid++;
+        }
+
+        static void Build()
+        {
+            AssetLibrary.EnsureReady();
+            var root = new GameObject("Footprints").transform;
+            pool = new Transform[Max]; rends = new Renderer[Max]; born = new float[Max];
+            block = new MaterialPropertyBlock();
+            for (int i = 0; i < Max; i++)
+            {
+                var go = new GameObject("Print");
+                go.transform.SetParent(root, false);
+                go.AddComponent<MeshFilter>().sharedMesh = QuadMesh;
+                var r = go.AddComponent<MeshRenderer>();
+                r.sharedMaterial = AssetLibrary.Footprint;
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false;
+                go.SetActive(false);
+                pool[i] = go.transform; rends[i] = r; born[i] = -Life;
+            }
+        }
+
+        static Mesh? quad;
+        static Mesh QuadMesh
+        {
+            get
+            {
+                if (quad != null) return quad;
+                quad = new Mesh { name = "PrintQuad" };
+                quad.vertices = new[] { new Vector3(-0.5f, 0f, -0.5f), new Vector3(0.5f, 0f, -0.5f), new Vector3(0.5f, 0f, 0.5f), new Vector3(-0.5f, 0f, 0.5f) };
+                quad.uv = new[] { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(0f, 1f) };
+                quad.triangles = new[] { 0, 2, 1, 0, 3, 2 };
+                quad.RecalculateNormals(); quad.RecalculateBounds();
+                return quad;
+            }
+        }
+
+        /// <summary>Fades prints out with age. Called once per frame by the game.</summary>
+        public static void Tick()
+        {
+            if (pool.Length == 0) return;
+            int live = 0; float now = Time.time;
+            for (int i = 0; i < pool.Length; i++)
+            {
+                float age = now - born[i];
+                if (age < 0f || age > Life) { if (pool[i].gameObject.activeSelf) pool[i].gameObject.SetActive(false); continue; }
+                live++;
+                if (!pool[i].gameObject.activeSelf) pool[i].gameObject.SetActive(true);
+                float k = Mathf.Clamp01(1f - age / Life);
+                block!.SetColor("_BaseColor", new Color(0.13f, 0.09f, 0.06f, 0.62f * k));
+                rends[i].SetPropertyBlock(block);
+            }
+            Live = live;
+        }
+
+        public static void Clear()
+        {
+            if (pool.Length == 0) return;
+            float now = Time.time;
+            for (int i = 0; i < pool.Length; i++) { born[i] = -Life; if (pool[i].gameObject.activeSelf) pool[i].gameObject.SetActive(false); }
+            Live = 0;
         }
     }
 }

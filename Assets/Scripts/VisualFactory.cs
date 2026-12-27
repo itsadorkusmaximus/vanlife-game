@@ -170,6 +170,8 @@ namespace Vanlife
             switch (def.PieceType)
             {
                 case BuildPieceType.Foundation:
+                    // Basements and bunkers are whole dug-out rooms with their own floor, walls, stairs and rim.
+                    if (def.Excavation > 0f) { BuildUndergroundModule(root.transform, def.Id == "bunker"); break; }
                     // The collider box top matches the visible finish top and Def.Height (0.25), so furniture
                     // placed on a foundation sits on the surface instead of sinking into it.
                     Box(root.transform, "Slab", new Vector3(0, 0.105f, 0), new Vector3(4f, 0.21f, 4f), AssetLibrary.Concrete);
@@ -407,6 +409,8 @@ namespace Vanlife
                 case "water_system": BuildWaterSystem(t); break;
                 case "lantern": BuildLantern(t); break;
                 case "stairs": BuildStairs(t); break;
+                case "interior_stairs": BuildInteriorStairs(t); break;
+                case "spiral_stairs": BuildSpiralStairs(t); break;
                 case "camper_dinette": BuildCamperDinette(t); break;
                 case "camper_sofa": BuildCamperSofa(t); break;
                 case "camper_fridge": BuildCamperFridge(t); break;
@@ -785,6 +789,200 @@ namespace Vanlife
                 for (int i = 0; i < pz.Length; i++) Box(t, "Post", new Vector3(hx, py[i] + ph[i] * 0.5f, pz[i]), new Vector3(0.05f, ph[i], 0.05f), rail);
                 Box(t, "Handrail", new Vector3(hx, railY, runMidZ), new Vector3(0.055f, 0.06f, stairLen * 0.98f), wood, new Vector3(-slope, 0f, 0f));
                 Box(t, "LandingRail", new Vector3(hx, topY + 0.90f, (landingZ0 + 1.40f) * 0.5f), new Vector3(0.055f, 0.06f, 1.40f - landingZ0 + 0.04f), wood);
+            }
+        }
+
+        // -----------------------------------------------------------------------------------------
+        // Indoor stairs: a steep staircase that fills one 4 m cell. Origin at the cell centre,
+        // the stairs climb toward +z from the back edge to a landing at the front edge (y 3.24).
+        // -----------------------------------------------------------------------------------------
+        static void BuildInteriorStairs(Transform t)
+        {
+            Material wood = AssetLibrary.WoodFurniture, trim = AssetLibrary.WoodTrim, rail = AssetLibrary.WoodDark;
+            const int steps = 12; const float rise = 0.27f, run = 0.21f, w = 0.94f, topY = 3.24f;
+            const float z0 = -1.95f, landingZ = 0.57f;          // steps run from -1.95 to 0.57, landing to 1.95
+            for (int i = 0; i < steps; i++)
+            {
+                float top = rise * (i + 1);
+                float zc = z0 + run * (i + 0.5f);
+                Box(t, "Step", new Vector3(0f, top - rise * 0.5f, zc), new Vector3(w, rise, run), wood, default, true, Layers.Placed);
+                Box(t, "Nose", new Vector3(0f, top - 0.02f, zc + run * 0.5f - 0.022f), new Vector3(w + 0.02f, 0.04f, 0.045f), trim, default, false, -1, true);
+            }
+            float landingLen = 1.95f - landingZ;
+            Box(t, "Landing", new Vector3(0f, topY - 0.06f, landingZ + landingLen * 0.5f), new Vector3(w, 0.12f, landingLen), wood, default, true, Layers.Placed);
+            Box(t, "LandingNose", new Vector3(0f, topY - 0.02f, landingZ + 0.025f), new Vector3(w + 0.02f, 0.04f, 0.05f), trim, default, false, -1, true);
+            float slope = Mathf.Atan2(rise, run) * Mathf.Rad2Deg;
+            float runLen = Mathf.Sqrt(run * run + rise * rise) * steps;
+            float runMidZ = z0 + run * steps * 0.5f;
+            // The sloped boards are cut short so their low ends stay on top of the ground (bottom edge at y >= 0).
+            Box(t, "UnderBoard", new Vector3(0f, topY * 0.5f, runMidZ + 0.13f), new Vector3(w - 0.12f, 0.06f, runLen - 0.5f), trim, new Vector3(-slope, 0f, 0f), false);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                float sx = s * (w * 0.5f - 0.02f);
+                Box(t, "Stringer", new Vector3(sx, topY * 0.5f + 0.06f, runMidZ + 0.10f), new Vector3(0.05f, 0.26f, runLen - 0.35f), trim, new Vector3(-slope, 0f, 0f), false);
+                float[] pz = { -1.93f, -1.05f, -0.21f, 0.55f, 1.92f };
+                float[] py = { 0f, rise * 4f, rise * 8f, topY, 0f };
+                float[] ph = { 0.95f, 1.03f, 1.03f, 0.95f, topY + 0.95f };
+                for (int i = 0; i < pz.Length; i++) Box(t, "Post", new Vector3(sx, py[i] + ph[i] * 0.5f, pz[i]), new Vector3(0.055f, ph[i], 0.055f), rail);
+                Box(t, "Handrail", new Vector3(sx, topY * 0.5f + 0.93f, runMidZ), new Vector3(0.06f, 0.065f, runLen + 0.05f), wood, new Vector3(-slope, 0f, 0f));
+                Box(t, "LandingRail", new Vector3(sx, topY + 0.95f, (landingZ + 1.94f) * 0.5f), new Vector3(0.06f, 0.065f, 1.94f - landingZ + 0.03f), wood);
+            }
+        }
+
+        // -----------------------------------------------------------------------------------------
+        // Spiral stairs: 12 wedge steps around a central steel post, plus a railed bridge to the
+        // cell edge in front (+z) at top height 3.24. Origin at the cell centre = the post.
+        // -----------------------------------------------------------------------------------------
+        static void BuildSpiralStairs(Transform t)
+        {
+            Material wood = AssetLibrary.WoodFurniture, trim = AssetLibrary.WoodTrim, rail = AssetLibrary.WoodDark, steel = AssetLibrary.MetalDark;
+            const int steps = 12; const float rise = 0.27f, topY = 3.24f, rOut = 0.86f, rIn = 0.07f, rMid = 0.45f;
+            Prim(t, PrimitiveType.Cylinder, "Post", new Vector3(0f, 1.72f, 0f), new Vector3(0.17f, 1.72f, 0.17f), steel);
+            Prim(t, PrimitiveType.Cylinder, "PostFlange", new Vector3(0f, 0.03f, 0f), new Vector3(0.44f, 0.03f, 0.44f), steel);
+            Prim(t, PrimitiveType.Sphere, "PostCap", new Vector3(0f, 3.58f, 0f), Vector3.one * 0.22f, steel);
+            for (int i = 0; i < steps; i++)
+            {
+                float ang = 45f + (i + 0.5f) * 30f;                  // yaw of the step centre; the top step ends at the bridge (+z)
+                float top = rise * (i + 1);
+                float rad = ang * Mathf.Deg2Rad;
+                Vector3 c = new Vector3(Mathf.Sin(rad) * rMid, top - rise * 0.5f, Mathf.Cos(rad) * rMid);
+                float tang = 2f * rOut * Mathf.Sin(15f * Mathf.Deg2Rad) * 0.95f;
+                Box(t, "Wedge", c, new Vector3(rOut - rIn, rise, tang * 0.86f), wood, new Vector3(0f, ang, 0f), true, Layers.Placed);
+                Quaternion q = Quaternion.Euler(0f, ang, 0f);
+                Box(t, "WedgeNose", c + q * new Vector3(0f, rise * 0.5f - 0.02f, tang * 0.43f - 0.02f), new Vector3(rOut - rIn + 0.02f, 0.04f, 0.05f), trim, new Vector3(0f, ang, 0f), false, -1, true);
+            }
+            const float bz0 = 0.42f, bz1 = 1.98f; float bl = bz1 - bz0, bcz = (bz0 + bz1) * 0.5f;
+            Box(t, "Bridge", new Vector3(0f, topY - 0.06f, bcz), new Vector3(0.96f, 0.12f, bl), wood, default, true, Layers.Placed);
+            Box(t, "BridgeNose", new Vector3(0f, topY - 0.02f, bz0 + 0.02f), new Vector3(0.98f, 0.04f, 0.05f), trim, default, false, -1, true);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                float sx = s * 0.46f;
+                Box(t, "BridgeRail", new Vector3(sx, topY + 0.95f, bcz), new Vector3(0.06f, 0.065f, bl), wood);
+                Box(t, "BridgeRailLow", new Vector3(sx, topY + 0.5f, bcz), new Vector3(0.04f, 0.04f, bl), wood, default, false);
+                for (int k = 0; k < 5; k++)
+                    Box(t, "BridgePost", new Vector3(sx, topY + 0.46f, bz0 + 0.05f + k * (bl - 0.1f) / 4f), new Vector3(0.06f, 0.92f, 0.06f), rail);
+            }
+            // Outer rim posts beside the bridge entrance and support legs under the bridge.
+            for (int s = 1; s <= 2; s++)
+            {
+                float r = (45f + 150f + s * 22f) * Mathf.Deg2Rad;
+                Box(t, "RimPost", new Vector3(Mathf.Sin(r) * 0.84f, topY + 0.42f, Mathf.Cos(r) * 0.84f), new Vector3(0.055f, 0.9f, 0.055f), rail);
+            }
+            Box(t, "BridgeLegL", new Vector3(-0.42f, topY * 0.5f - 0.02f, 1.86f), new Vector3(0.07f, topY - 0.1f, 0.07f), rail);
+            Box(t, "BridgeLegR", new Vector3(0.42f, topY * 0.5f - 0.02f, 1.86f), new Vector3(0.07f, topY - 0.1f, 0.07f), rail);
+        }
+
+        // -----------------------------------------------------------------------------------------
+        // Basements and bunkers: a 4 x 4 m room dug 3 m under the ground. Local y = 0 is ground level.
+        // WorldBuilder cuts a matching hole in the terrain, so the room below is real to walk in.
+        // -----------------------------------------------------------------------------------------
+        static void BuildUndergroundModule(Transform t, bool bunker)
+        {
+            Material conc = AssetLibrary.Concrete, concDark = Paint("CellarConcreteDark", new Color(0.42f, 0.42f, 0.4f), 0.12f);
+            Material wood = AssetLibrary.WoodFurniture, trim = AssetLibrary.WoodTrim, rail = AssetLibrary.WoodDark, steel = AssetLibrary.MetalDark;
+            Material sandbag = Paint("Sandbag", new Color(0.72f, 0.62f, 0.43f), 0.08f);
+            float inner = bunker ? 1.56f : 1.70f;          // inner face of the retaining walls
+            float wallT = 2f - inner;                        // wall thickness (outer face at 2.0 = hole edge)
+            float wc = inner + wallT * 0.5f;                 // wall centre
+            // Floor slab: top at -2.95 (the piece's FloorTopY).
+            Box(t, "Floor", new Vector3(0f, -3.03f, 0f), new Vector3(3.9f, 0.16f, 3.9f), conc, default, true, Layers.Structure);
+            Box(t, "FloorTop", new Vector3(0f, -2.952f, 0f), new Vector3(3.5f, 0.012f, 3.5f), concDark, default, false, -1, false);
+            // Retaining walls from the floor up to the rim, with stone rim caps around the hole edge.
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Box(t, "WallZ", new Vector3(0f, -1.49f, s * wc), new Vector3(4f, 3.02f, wallT), conc, default, true, Layers.Structure);
+                Box(t, "WallX", new Vector3(s * wc, -1.49f, 0f), new Vector3(wallT, 3.02f, 4f - wallT * 2f), conc, default, true, Layers.Structure);
+                Box(t, "RimZ", new Vector3(0f, 0.055f, s * (wc + 0.05f)), new Vector3(4.12f, 0.07f, wallT + 0.2f), concDark);
+                Box(t, "RimX", new Vector3(s * (wc + 0.05f), 0.055f, 0f), new Vector3(wallT + 0.2f, 0.07f, 4.12f - wallT * 2f), concDark);
+            }
+            // Form-work seams on the walls (visual only).
+            for (int k = 0; k < 5; k++)
+            {
+                float y = -2.55f + k * 0.55f;
+                for (int s = -1; s <= 1; s += 2)
+                {
+                    Box(t, "SeamZ", new Vector3(0f, y, s * (inner - 0.004f)), new Vector3(3.7f, 0.03f, 0.012f), concDark, default, false, -1, false);
+                    Box(t, "SeamX", new Vector3(s * (inner - 0.004f), y, 0f), new Vector3(0.012f, 0.03f, 3.7f), concDark, default, false, -1, false);
+                }
+            }
+            // Interior timber stairs along the west side: top landing at the north end, down to the south.
+            const float topLand = -0.06f, landZ0 = 0.92f;
+            const int steps = 10; const float rise = 0.29f;
+            float stripL = -inner + 0.02f, stripR = -0.66f, scx = (stripL + stripR) * 0.5f, sw = stripR - stripL;
+            float landZ1 = inner - 0.02f;
+            float bottomZ = -(inner - 0.02f);
+            float run = (landZ0 - bottomZ) / steps;
+            Box(t, "Landing", new Vector3(scx, topLand - 0.07f, (landZ0 + landZ1) * 0.5f), new Vector3(sw, 0.14f, landZ1 - landZ0), wood, default, true, Layers.Placed);
+            Box(t, "LandingNose", new Vector3(scx, topLand - 0.02f, landZ0 + 0.025f), new Vector3(sw + 0.02f, 0.04f, 0.05f), trim, default, false, -1, true);
+            for (int i = 0; i < steps; i++)
+            {
+                float top = topLand - rise * (i + 1);
+                float zc = landZ0 - run * (i + 0.5f);
+                Box(t, "Step", new Vector3(scx, top - rise * 0.5f, zc), new Vector3(sw, rise, run + 0.03f), wood, default, true, Layers.Placed);
+                Box(t, "StepNose", new Vector3(scx, top - 0.02f, zc + run * 0.5f - 0.012f), new Vector3(sw + 0.02f, 0.04f, 0.045f), trim, default, false, -1, true);
+            }
+            float runMidZ = (landZ0 + bottomZ) * 0.5f;
+            float midY = (topLand + (topLand - rise * steps)) * 0.5f;
+            Box(t, "UnderBoard", new Vector3(scx, midY - 0.14f, runMidZ), new Vector3(sw - 0.08f, 0.05f, landZ0 - bottomZ + 0.05f), trim, new Vector3(-Mathf.Atan2(rise * steps, landZ0 - bottomZ) * Mathf.Rad2Deg, 0f, 0f), false);
+            // Handrails: the wall side runs the whole way; the room side stops 1.15 m above the floor so you can step out at the bottom.
+            void SlopeRail(float hx, float zHi, float zLo, bool collide)
+            {
+                float yHi = topLand + 0.93f;
+                float stepLo = topLand - rise * (landZ0 - zLo) / run;
+                float yLo = stepLo + 0.93f;
+                float dz = zHi - zLo, dy = yHi - yLo;
+                float len = Mathf.Sqrt(dz * dz + dy * dy);
+                float ang = -Mathf.Atan2(dy, dz) * Mathf.Rad2Deg;
+                Box(t, "Handrail", new Vector3(hx, (yHi + yLo) * 0.5f, (zHi + zLo) * 0.5f), new Vector3(0.065f, 0.07f, len + 0.04f), rail, new Vector3(ang, 0f, 0f), collide, collide ? Layers.Placed : 0);
+                Box(t, "RailPost", new Vector3(hx, stepLo + 0.465f, zLo), new Vector3(0.055f, 0.93f, 0.055f), rail);
+                Box(t, "RailPostTop", new Vector3(hx, topLand + 0.465f, zHi), new Vector3(0.055f, 0.93f, 0.055f), rail);
+            }
+            SlopeRail(stripL + 0.03f, landZ0, bottomZ + 0.04f, false);
+            SlopeRail(stripR - 0.03f, landZ0, bottomZ + 1.15f, true);
+            // Landing guard rails on both sides and the open corner post.
+            for (int s = -1; s <= 1; s += 2)
+            {
+                float hx = s < 0 ? stripL + 0.03f : stripR - 0.03f;
+                Box(t, "LandingRail", new Vector3(hx, topLand + 0.95f, (landZ0 + landZ1) * 0.5f), new Vector3(0.06f, 0.07f, landZ1 - landZ0), rail);
+                Box(t, "LandingPost", new Vector3(hx, topLand + 0.465f, landZ1 - 0.04f), new Vector3(0.055f, 0.93f, 0.055f), rail);
+            }
+            // A caged bulb over the stairs and a bulb for the room.
+            Prim(t, PrimitiveType.Cylinder, "BulbCap", new Vector3(scx, -0.33f, landZ1 - 0.08f), new Vector3(0.07f, 0.03f, 0.07f), steel, default, false, -1, false);
+            Prim(t, PrimitiveType.Sphere, "Bulb", new Vector3(scx, -0.40f, landZ1 - 0.08f), Vector3.one * 0.09f, AssetLibrary.LampOn, default, false, -1, false);
+            var l1 = AddPointLight(t, "CellarLight", new Vector3(scx + 0.1f, -0.5f, landZ1 - 0.2f), new Color(1f, 0.84f, 0.6f), 7.5f, 1.7f); l1.enabled = true;
+
+            if (bunker)
+            {
+                // Reinforced concrete roof flush with the ground. It leaves an opening over the upper stairs for the hatch.
+                float roofZ = -1.10f;                        // south of this line the stair strip is roofed (headroom is fine there)
+                Box(t, "RoofMain", new Vector3((stripR + 2.0f) * 0.5f, -0.12f, 0f), new Vector3(2.0f - stripR, 0.28f, 4.0f), conc, default, true, Layers.Structure);
+                Box(t, "RoofSouth", new Vector3((stripL + stripR) * 0.5f, -0.12f, (-2.0f + roofZ) * 0.5f), new Vector3(stripR - stripL, 0.28f, roofZ + 2.0f), conc, default, true, Layers.Structure);
+                // Hatch frame around the roof opening (dark steel strips).
+                Box(t, "HatchFrameX", new Vector3(stripR + 0.03f, 0.04f, 1.46f), new Vector3(0.07f, 0.07f, 1.08f), steel);
+                Box(t, "HatchFrameN", new Vector3((stripL + stripR) * 0.5f, 0.04f, 1.99f), new Vector3(1.4f, 0.07f, 0.07f), steel);
+                Box(t, "HatchFrameS", new Vector3((stripL + stripR) * 0.5f, 0.04f, roofZ - 0.03f), new Vector3(1.4f, 0.07f, 0.07f), steel);
+                // The steel hatch lid stands open at the south end of the opening.
+                Box(t, "HatchLid", new Vector3(-1.12f, 0.47f, roofZ + 0.16f), new Vector3(1.06f, 0.055f, 0.95f), steel, new Vector3(-70f, 0f, 0f));
+                Box(t, "HatchLidInset", new Vector3(-1.12f, 0.475f, roofZ + 0.17f), new Vector3(0.84f, 0.065f, 0.72f), AssetLibrary.MetalDark, new Vector3(-70f, 0f, 0f), false);
+                Box(t, "HatchHandle", new Vector3(-1.12f, 0.75f, roofZ + 0.06f), new Vector3(0.3f, 0.045f, 0.05f), AssetLibrary.Chrome, new Vector3(-70f, 0f, 0f), false);
+                // Sandbags along the east edge and around the vent pipes.
+                for (int k = 0; k < 6; k++) Round(t, "Sandbag", new Vector3(1.62f, 0.085f, -1.5f + k * 0.6f), new Vector3(0.5f, 0.17f, 0.34f), 0.08f, sandbag, new Vector3(0f, (k % 2) * 6f - 3f, 0f));
+                for (int k = 0; k < 4; k++) Round(t, "SandbagTop", new Vector3(1.64f, 0.23f, -1.2f + k * 1.2f), new Vector3(0.46f, 0.16f, 0.32f), 0.08f, sandbag, new Vector3(0f, (k % 2 == 0) ? 4f : -4f, 0f));
+                Round(t, "SandbagCorner", new Vector3(0.9f, 0.085f, -1.62f), new Vector3(0.5f, 0.17f, 0.34f), 0.08f, sandbag, new Vector3(0f, 80f, 0f));
+                Round(t, "SandbagCorner2", new Vector3(0.1f, 0.085f, 1.62f), new Vector3(0.5f, 0.17f, 0.34f), 0.08f, sandbag, new Vector3(0f, -12f, 0f));
+                // Two air vents with mushroom caps.
+                Prim(t, PrimitiveType.Cylinder, "Vent", new Vector3(1.15f, 0.28f, -1.5f), new Vector3(0.11f, 0.28f, 0.11f), steel);
+                Prim(t, PrimitiveType.Cylinder, "VentCap", new Vector3(1.15f, 0.58f, -1.5f), new Vector3(0.3f, 0.03f, 0.3f), AssetLibrary.MetalLight);
+                Prim(t, PrimitiveType.Cylinder, "VentB", new Vector3(0.45f, 0.22f, -1.5f), new Vector3(0.09f, 0.22f, 0.09f), steel);
+                Prim(t, PrimitiveType.Sphere, "VentBElbow", new Vector3(0.38f, 0.44f, -1.5f), Vector3.one * 0.13f, steel);
+                // Periscope with a small glass head.
+                Box(t, "PeriscopeStem", new Vector3(1.0f, 0.24f, 1.2f), new Vector3(0.09f, 0.48f, 0.09f), steel);
+                Box(t, "PeriscopeHead", new Vector3(1.0f, 0.5f, 1.2f), new Vector3(0.26f, 0.12f, 0.13f), steel);
+                Box(t, "PeriscopeGlass", new Vector3(1.0f, 0.5f, 1.272f), new Vector3(0.2f, 0.07f, 0.02f), AssetLibrary.Glass, default, false, -1, false);
+                // Room bulb under the roof.
+                Prim(t, PrimitiveType.Cylinder, "RoomBulbCap", new Vector3(0.7f, -0.29f, 0.3f), new Vector3(0.07f, 0.03f, 0.07f), steel, default, false, -1, false);
+                Prim(t, PrimitiveType.Sphere, "RoomBulb", new Vector3(0.7f, -0.36f, 0.3f), Vector3.one * 0.09f, AssetLibrary.LampOn, default, false, -1, false);
+                var l2 = AddPointLight(t, "BunkerLight", new Vector3(0.6f, -0.55f, 0.3f), new Color(1f, 0.86f, 0.62f), 6.5f, 1.6f); l2.enabled = true;
             }
         }
 

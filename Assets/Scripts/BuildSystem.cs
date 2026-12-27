@@ -16,11 +16,15 @@ namespace Vanlife
         public bool Broken;
         public float BaseY => transform.position.y;
         public float TopY => transform.position.y + Def.Height;
+        /// <summary>Height of the walkable floor top. The same as TopY, except for basements and bunkers: their floor is 2.95 m below the rim.</summary>
+        public float FloorTopY => Def.Excavation > 0f ? BaseY - 2.95f : TopY;
 
         public void Initialize(PlaceableDef def, bool staticWorld, BuildPieceType type)
         {
             Def = def; StaticWorld = staticWorld; PieceType = type;
             OccKey = BuildSystem.MakeKey(type, transform.position);
+            // Basement and bunker shells are thick concrete: they take 15 hits instead of 3.
+            if (def.Excavation > 0f) { Health = MaxHealth = 15f; }
         }
 
         public void RefreshKey() => OccKey = BuildSystem.MakeKey(PieceType, transform.position);
@@ -150,7 +154,7 @@ namespace Vanlife
 
             // Rotate the ghost: R / Right arrow = clockwise, Q / Left arrow = counter-clockwise, mouse wheel = either.
             // Hold Shift for 15 degree steps on furniture; structures always turn in 90 degree steps.
-            float rotStep = CurrentDef.IsStructural ? 90f : (Input.GetKey(KeyCode.LeftShift) ? 15f : 45f);
+            float rotStep = CurrentDef.IsStructural || CurrentDef.CellSnap ? 90f : (Input.GetKey(KeyCode.LeftShift) ? 15f : 45f);
             float rotDir = 0f;
             if (Input.GetKeyDown(KeyCode.R) || Input.GetKeyDown(KeyCode.RightArrow)) rotDir += 1f;
             if (Input.GetKeyDown(KeyCode.Q) || Input.GetKeyDown(KeyCode.LeftArrow)) rotDir -= 1f;
@@ -313,7 +317,11 @@ namespace Vanlife
                     if (occ.ContainsKey(key)) { GhostValid = false; GhostReason = "That space is already occupied. Press R to rotate."; }
                     else if (IsMoving) { GhostValid = true; }
                     else if (!game.Inventory.CanAfford(def.Costs)) { GhostValid = false; GhostReason = "Not enough materials: " + def.CostText(); }
-                    else if (def.PieceType == BuildPieceType.Foundation) { GhostValid = true; GhostStability = 100f; }
+                    else if (def.PieceType == BuildPieceType.Foundation)
+                    {
+                        if (def.Excavation > 0f && !CanExcavate(ghostPos, out string digReason)) { GhostValid = false; GhostReason = digReason; }
+                        else { GhostValid = true; GhostStability = 100f; }
+                    }
                     else if (CanAddStructural(def, ghostPos, yaw, out float stability, out string supportReason)) { GhostValid = true; GhostStability = stability; }
                     else { GhostValid = false; GhostReason = supportReason; }
                 }
@@ -372,6 +380,33 @@ namespace Vanlife
                 }
                 GhostHasSurface = false; GhostValid = false; ghostSurfaceVehicle = null;
                 GhostReason = "Aim at a wall to hang the " + def.Name + ". It mounts on walls, not on the floor.";
+                return;
+            }
+
+            // Indoor stairs (interior and spiral): sit on the centre of a 4 m cell and turn in 90 degree steps.
+            if (def.CellSnap)
+            {
+                ghostYaw = Mathf.Round(ghostYaw / 90f) * 90f;
+                var chits = SortedHits(ray, 13f, Layers.SurfaceMask | Layers.PlacedBit);
+                bool onFlat = false; Vector3 flatPos = Vector3.zero; string why = "Aim at the ground or a floor";
+                foreach (var hit in chits)
+                {
+                    if (hit.normal.y < 0.5f) continue;
+                    if (hit.collider.GetComponentInParent<VehicleHome>() != null) { why = "Stairs cannot go inside a vehicle"; continue; }
+                    var cbp = hit.collider.GetComponentInParent<BuildingPiece>();
+                    if (cbp != null && !cbp.Def.IsHorizontal) continue;
+                    if (cbp == null && hit.collider.gameObject.layer != Layers.Ground && hit.collider.gameObject.layer != Layers.Surface) continue;
+                    flatPos = new Vector3(Mathf.Round(hit.point.x / 4f) * 4f, hit.point.y + 0.004f, Mathf.Round(hit.point.z / 4f) * 4f);
+                    onFlat = true; break;
+                }
+                if (onFlat)
+                {
+                    ghostPos = flatPos; ghostRot = Quaternion.Euler(0f, ghostYaw, 0f); GhostHasSurface = true;
+                    if (!IsMoving && !game.Inventory.CanAfford(def.Costs)) { GhostValid = false; GhostReason = "Not enough materials: " + def.CostText(); }
+                    else if (IsMoving || PlacedFootprintFree(def, ghostPos, ghostRot)) { GhostValid = true; GhostReason = ""; }
+                    else { GhostValid = false; GhostReason = "Space is blocked. Press R to rotate."; }
+                }
+                else GhostReason = why;
                 return;
             }
 
@@ -474,6 +509,17 @@ namespace Vanlife
                 {
                     if (bp != null) continue;
                     if (hit.collider.gameObject.layer != Layers.Ground || hit.normal.y < 0.62f) continue;
+                    if (def.Excavation > 0f)
+                    {
+                        // Basements and bunkers: only natural ground (the terrain mesh), centred on the 4 m cell.
+                        if (hit.collider.gameObject.name != "GroundMesh") continue;
+                        float gx = Mathf.Round(hit.point.x / 4f) * 4f, gz = Mathf.Round(hit.point.z / 4f) * 4f;
+                        float g = -999f;
+                        for (int sx = -1; sx <= 1; sx++) for (int sz = -1; sz <= 1; sz++) g = Mathf.Max(g, WorldBuilder.HeightAt(gx + sx * 2f, gz + sz * 2f));
+                        baseY = g + 0.02f;
+                        pos = new Vector3(gx, baseY, gz);
+                        yaw = 0f; return true;
+                    }
                     baseY = hit.point.y - 0.01f;
                     pos = new Vector3(Mathf.Round(hit.point.x / 4f) * 4f, baseY, Mathf.Round(hit.point.z / 4f) * 4f);
                     yaw = 0f; return true;
@@ -485,7 +531,7 @@ namespace Vanlife
                     {
                         if (hit.normal.y > 0.55f || horizontalGhost)
                         {
-                            baseY = bp.TopY;
+                            baseY = bp.FloorTopY;
                             if (horizontalGhost)
                             {
                                 // Floors and roofs go on top of a cell or on top of a wall cell, always over the cell centre.
@@ -499,20 +545,20 @@ namespace Vanlife
                     }
                     else if (bp.Def.IsWallLike && horizontalGhost)
                     {
-                        baseY = bp.TopY;
+                        baseY = bp.FloorTopY;
                         pos = SnapHorizontalNearPlayer(hit.point, true);
                         pos.y = baseY + 0.002f; yaw = 0f; return true;
                     }
                     continue;
                 }
-                // Timber stairs carry a floor or foundation: the slab sits on the next 4 m cell, flat with the landing.
+                // Stairs carry a floor or foundation: the slab sits on the next 4 m cell, flat with the landing.
+                // Indoor stairs sit on the cell centre, so their upper floor goes on the cell straight ahead.
                 var po = hit.collider.GetComponentInParent<PlacedObject>();
-                if (po != null && po.Def != null && po.Def.Id == "stairs" && def.IsHorizontal && def.PieceType != BuildPieceType.Roof)
+                if (po != null && po.Def != null && IsStairs(po.Def.Id) && def.IsHorizontal && def.PieceType != BuildPieceType.Roof)
                 {
                     float landingTop = po.transform.position.y + WorldBuilder.StairsTop;
-                    Vector3 lc = po.transform.TransformPoint(new Vector3(0f, 0f, 1.08f));
                     Vector3 fwd = po.transform.forward; fwd.y = 0f; fwd.Normalize();
-                    Vector3 t = lc + fwd * 2f;
+                    Vector3 t = po.Def.Id == "stairs" ? po.transform.TransformPoint(new Vector3(0f, 0f, 1.08f)) + fwd * 2f : po.transform.position + fwd * 2.15f;
                     baseY = landingTop - def.Height;
                     pos = new Vector3(Mathf.Round(t.x / 4f) * 4f, baseY + 0.002f, Mathf.Round(t.z / 4f) * 4f);
                     yaw = 0f; return true;
@@ -583,7 +629,7 @@ namespace Vanlife
                 {
                     if (bp.Def.IsHorizontal && (horizontal || hit.normal.y > 0.5f))
                     {
-                        float baseY = (def.PieceType == BuildPieceType.Foundation) ? hit.point.y : bp.TopY;
+                        float baseY = (def.PieceType == BuildPieceType.Foundation) ? hit.point.y : bp.FloorTopY;
                         if (horizontal) { pos = SnapHorizontal(hit.point); pos.y = baseY; yaw = 0; }
                         else SnapWall(hit.point, baseY, out pos, out yaw);
                         return true;
@@ -619,10 +665,14 @@ namespace Vanlife
                 for (int i = 0; i < game.PlacedObjects.Count; i++)
                 {
                     var o = game.PlacedObjects[i];
-                    if (o == null || o.Def == null || o.Def.Id != "stairs") continue;
+                    if (o == null || o.Def == null || !IsStairs(o.Def.Id)) continue;
+                    // The node sits near the top landing so the floor above connects to it.
+                    Vector3 snodePos = o.transform.position;
+                    if (o.Def.Id == "interior_stairs") snodePos = o.transform.TransformPoint(new Vector3(0f, 0f, 1.35f));
+                    else if (o.Def.Id == "spiral_stairs") snodePos = o.transform.TransformPoint(new Vector3(0f, 0f, 1.9f));
                     nodes.Add(new SNode
                     {
-                        pos = o.transform.position, baseY = o.transform.position.y, topY = o.transform.position.y + WorldBuilder.StairsTop,
+                        pos = snodePos, baseY = o.transform.position.y, topY = o.transform.position.y + WorldBuilder.StairsTop,
                         isStatic = false, horizontal = true, foundation = false, wallLike = false
                     });
                 }
@@ -641,11 +691,43 @@ namespace Vanlife
 
         static SNode ToNode(BuildingPiece p, bool isStatic)
         {
+            // A basement or bunker supports what is built on its floor, 2.95 m under the rim.
+            if (p.Def.Excavation > 0f)
+            {
+                Vector3 fp = p.transform.position; fp.y = p.FloorTopY;
+                return new SNode { pos = fp, baseY = fp.y, topY = fp.y, isStatic = isStatic || p.StaticWorld, horizontal = true, foundation = true, wallLike = false };
+            }
             return new SNode
             {
                 pos = p.transform.position, baseY = p.BaseY, topY = p.TopY, isStatic = isStatic || p.StaticWorld,
                 horizontal = p.Def.IsHorizontal, foundation = p.PieceType == BuildPieceType.Foundation, wallLike = p.Def.IsWallLike
             };
+        }
+
+        /// <summary>True for the timber stairs and the two indoor stairs (interior stairs and spiral stairs).</summary>
+        public static bool IsStairs(string id) => id == "stairs" || id == "interior_stairs" || id == "spiral_stairs";
+
+        /// <summary>Checks that a basement or bunker can be dug at this ground-level cell centre.</summary>
+        public bool CanExcavate(Vector3 pos, out string reason)
+        {
+            reason = "";
+            if (game == null || game.World == null) return false;
+            float cx = Mathf.Round(pos.x / 4f) * 4f, cz = Mathf.Round(pos.z / 4f) * 4f, g = pos.y - 0.02f;
+            if (Mathf.Abs(cx) > 98f || Mathf.Abs(cz) > 98f) { reason = "Too close to the mountain boundary"; return false; }
+            if (game.World.HasExcavationNear(new Vector3(cx, 0f, cz), 4f)) { reason = "Another basement is too close. Leave one 4 m cell between them."; return false; }
+            float hMin = float.MaxValue, hMax = float.MinValue;
+            int mask = Layers.GroundBit | Layers.StructureBit | Layers.PlacedBit | Layers.InteractBit;
+            for (int sx = -1; sx <= 1; sx++) for (int sz = -1; sz <= 1; sz++)
+            {
+                float x = cx + sx * 1.9f, z = cz + sz * 1.9f;
+                float h = WorldBuilder.HeightAt(x, z);
+                if (h < WorldBuilder.WaterLevel + 0.8f) { reason = "A basement cannot be dug this close to the water"; return false; }
+                hMin = Mathf.Min(hMin, h); hMax = Mathf.Max(hMax, h);
+                if (!Physics.Raycast(new Vector3(x, g + 6f, z), Vector3.down, out RaycastHit hit, 14f, mask, QueryTriggerInteraction.Ignore) || hit.collider.gameObject.name != "GroundMesh")
+                { reason = "A basement needs open, flat ground with no road, floor, furniture or tree on the cell"; return false; }
+            }
+            if (hMax - hMin > 0.6f) { reason = "A basement needs a flat spot"; return false; }
+            return true;
         }
 
         static int[] ComputeDepths(List<SNode> nodes)
@@ -747,8 +829,13 @@ namespace Vanlife
                 var piece = VisualFactory.CreateStructureVisual(def, ghostPos, ghostYaw, game.DynamicStructureRoot, false);
                 piece.Stability = stability;
                 occ[piece.OccKey] = piece; dynamicPieces.Add(piece);
+                if (def.Excavation > 0f && !game.World.AddExcavation(ghostPos, 2f, ghostPos.y - def.Excavation))
+                {
+                    dynamicPieces.Remove(piece); occ.Remove(piece.OccKey); Destroy(piece.gameObject);
+                    game.Inventory.Refund(def.Costs, 1f); game.Notify("That pit could not be dug here."); return;
+                }
                 RecomputeAllStability();
-                game.Notify($"Placed {def.Name}. Stability {Mathf.RoundToInt(stability)}%.");
+                game.Notify(def.Excavation > 0f ? $"Placed {def.Name}. Walk down the stairs inside. Stability {Mathf.RoundToInt(stability)}%." : $"Placed {def.Name}. Stability {Mathf.RoundToInt(stability)}%.");
             }
             else if (def.IsVehicle)
             {
@@ -806,6 +893,7 @@ namespace Vanlife
             if (piece == null || piece.StaticWorld) return false;
             dynamicPieces.Remove(piece);
             if (occ.TryGetValue(piece.OccKey, out var cur) && cur == piece) occ.Remove(piece.OccKey);
+            if (piece.Def.Excavation > 0f && game.World != null) game.World.RemoveExcavation(piece.transform.position);
             game.Inventory.Refund(piece.Def.Costs, refundFactor);
             string name = piece.Def.Name;
             Destroy(piece.gameObject);
@@ -869,6 +957,7 @@ namespace Vanlife
             }
             dynamicPieces.Remove(piece);
             if (occ.TryGetValue(piece.OccKey, out var cur) && cur == piece) occ.Remove(piece.OccKey);
+            if (piece.Def.Excavation > 0f && game != null && game.World != null) game.World.RemoveExcavation(piece.transform.position);
             Destroy(piece.gameObject);
             int collapsed = CollapseUnsupported();
             RecomputeAllStability();
@@ -929,6 +1018,7 @@ namespace Vanlife
             if (occ.ContainsKey(key)) return null;
             var piece = VisualFactory.CreateStructureVisual(def, pos, yaw, game.DynamicStructureRoot, false);
             occ[piece.OccKey] = piece; dynamicPieces.Add(piece);
+            if (def.Excavation > 0f && game.World != null) game.World.AddExcavation(pos, 2f, pos.y - def.Excavation);
             return piece;
         }
 
@@ -944,7 +1034,9 @@ namespace Vanlife
                 if (requireSupport && def.PieceType != BuildPieceType.Foundation && !CanAddStructural(def, pos, yaw, out _, out _)) return null;
                 if (consumeCosts && !game.Inventory.Spend(def.Costs)) return null;
                 var piece = VisualFactory.CreateStructureVisual(def, pos, yaw, game.DynamicStructureRoot, false);
-                occ[piece.OccKey] = piece; dynamicPieces.Add(piece); RecomputeAllStability();
+                occ[piece.OccKey] = piece; dynamicPieces.Add(piece);
+                if (def.Excavation > 0f && game.World != null) game.World.AddExcavation(pos, 2f, pos.y - def.Excavation);
+                RecomputeAllStability();
                 return piece.gameObject;
             }
             if (def.IsVehicle)
