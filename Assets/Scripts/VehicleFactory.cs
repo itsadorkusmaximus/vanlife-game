@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Vanlife
@@ -5,7 +6,8 @@ namespace Vanlife
     /// <summary>Builds the camper van and RV with a hollow, walk-in living space and a real exterior.</summary>
     public static class VehicleFactory
     {
-        public static VehicleHome Create(PlaceableDef def, Vector3 pos, float yaw, Transform parent, int id, bool staticWorld)
+        /// <summary>Creates a vehicle. A derelict vehicle is an abandoned wreck that the player can restore and upgrade.</summary>
+        public static VehicleHome Create(PlaceableDef def, Vector3 pos, float yaw, Transform parent, int id, bool staticWorld, bool derelict = false)
         {
             AssetLibrary.EnsureReady();
             bool rv = def.PieceType == BuildPieceType.VehicleRV;
@@ -196,7 +198,7 @@ namespace Vanlife
                 var rearDoor = hinge.AddComponent<DoorInteractable>();
                 rearDoor.Label = "rear door";
                 rearDoor.Initialize(hinge.transform, -90f);   // open: straight back along the rear, clear of the doorway
-                rearDoor.IsOpen = true;
+                rearDoor.IsOpen = !derelict;                  // a wreck waits with its rear door shut behind the boards
                 // tail lights
                 for (int s = -1; s <= 1; s += 2)
                     VisualFactory.Round(t, "TailLight", new Vector3(s * (outerHalf - 0.16f), floorTop + 0.36f, rearZ - 0.008f), new Vector3(0.18f, 0.3f, 0.035f), 0.03f, AssetLibrary.AccentRed);
@@ -257,6 +259,123 @@ namespace Vanlife
             {
                 // A small roof spoiler over the cab
                 VisualFactory.Round(t, "CabSpoiler", new Vector3(0, cabRoofY + 0.09f, livingFrontZ + 0.02f), new Vector3(W - 0.1f, 0.09f, 0.3f), 0.04f, bodyMat);
+            }
+
+            // ---- Free-asset helpers for the wreck and the upgrade parts ---------------------------------
+            // Poly Haven models (toolbox, cardboard boxes) are placed on a small holder so their base sits on it.
+            Transform PhHolder(Transform parent, string name, string key, float fit, Vector3 localPos, float yawDeg)
+            {
+                var holder = new GameObject(name); holder.transform.SetParent(parent, false);
+                holder.transform.localPosition = localPos; holder.transform.localRotation = Quaternion.Euler(0f, yawDeg, 0f);
+                VisualFactory.PH(holder.transform, key, fit);
+                return holder.transform;
+            }
+
+            if (derelict)
+            {
+                var wv = root.AddComponent<VehicleWreckVisuals>();
+
+                // Derelict shell: swap paint, glass and trim for rusted versions; the clean ones are kept for step 2.
+                var swap = new Dictionary<Material, Material>
+                {
+                    { AssetLibrary.BodyTeal, AssetLibrary.RustBody }, { AssetLibrary.BodyWhite, AssetLibrary.RustBody },
+                    { AssetLibrary.BodyStripe, AssetLibrary.RustStripe }, { AssetLibrary.Glass, AssetLibrary.BrokenGlass },
+                    { AssetLibrary.ScreenOff, AssetLibrary.BrokenGlass }, { AssetLibrary.Chrome, AssetLibrary.RustMetal },
+                    { AssetLibrary.MetalLight, AssetLibrary.RustMetal }, { AssetLibrary.TrimWhite, AssetLibrary.FadedPaint },
+                    { AssetLibrary.Cream, AssetLibrary.GrimePaint }, { AssetLibrary.InteriorWood, AssetLibrary.DirtWood },
+                    { AssetLibrary.WoodFloor, AssetLibrary.DirtFloor }, { AssetLibrary.WoodTrim, AssetLibrary.DirtWood },
+                    { AssetLibrary.WhitePlastic, AssetLibrary.FadedPaint },
+                };
+                foreach (var rend in root.GetComponentsInChildren<MeshRenderer>(true))
+                {
+                    var mats = rend.sharedMaterials; bool changed = false;
+                    for (int i = 0; i < mats.Length; i++)
+                    {
+                        if (mats[i] == null || !swap.TryGetValue(mats[i], out var dm) || dm == null) continue;
+                        wv.RegisterSwap(rend, i, mats[i], dm); mats[i] = dm; changed = true;
+                    }
+                    if (changed) rend.sharedMaterials = mats;
+                }
+
+                float doorMidX = (doorX0 + doorX1) * 0.5f, boardY = floorTop + doorH * 0.5f;
+
+                // ---- Step 1 removes this group: tarp, junk and the boarded rear doorway --------------------
+                var debris = new GameObject("WreckDebris"); debris.transform.SetParent(t, false);
+                VisualFactory.Round(debris.transform, "TarpTop", new Vector3(0f, roofTop + 0.07f, -0.4f), new Vector3(W + 0.34f, 0.09f, L * 0.62f), 0.04f, AssetLibrary.TarpCloth);
+                for (int s = -1; s <= 1; s += 2)
+                    VisualFactory.Round(debris.transform, "TarpSide", new Vector3(s * (outerHalf + 0.06f), floorTop + 1.0f, -0.4f), new Vector3(0.05f, 1.4f, L * 0.62f), 0.02f, AssetLibrary.TarpCloth, new Vector3(0f, 0f, s * -2f));
+                // Boards nailed across the rear door (with a collider, so nobody can walk in yet).
+                VisualFactory.Box(debris.transform, "DoorBoardA", new Vector3(doorMidX, boardY + 0.34f, rearZ - 0.115f), new Vector3(doorW + 0.36f, 0.2f, 0.05f), AssetLibrary.WoodSiding, new Vector3(0f, 0f, 4f), true, Layers.Structure);
+                VisualFactory.Box(debris.transform, "DoorBoardB", new Vector3(doorMidX, boardY - 0.3f, rearZ - 0.115f), new Vector3(doorW + 0.36f, 0.2f, 0.05f), AssetLibrary.WoodSiding, new Vector3(0f, 0f, -5f), true, Layers.Structure);
+                VisualFactory.Box(debris.transform, "DoorBoardC", new Vector3(doorMidX, boardY, rearZ - 0.165f), new Vector3(0.2f, doorH * 0.95f, 0.05f), AssetLibrary.WoodSiding, new Vector3(0f, 0f, 0f));
+                // Junk left inside the living space: Poly Haven boxes and a toolbox, plus a loose plank.
+                PhHolder(debris.transform, "JunkBoxA", "cardboard_box_01", 0.6f, new Vector3(-0.35f, floorTop + 0.02f, livingCenter - 0.55f), 22f);
+                PhHolder(debris.transform, "JunkBoxB", "cardboard_box_01", 0.5f, new Vector3(0.32f, floorTop + 0.02f, livingCenter + 0.35f), -35f);
+                PhHolder(debris.transform, "JunkBoxC", "cardboard_box_01", 0.44f, new Vector3(0.28f, floorTop + 0.02f, livingCenter - 0.95f), 64f);
+                PhHolder(debris.transform, "JunkToolbox", "metal_toolbox", 0.52f, new Vector3(-0.2f, floorTop + 0.02f, livingCenter + 0.95f), 12f);
+                VisualFactory.Box(debris.transform, "JunkPlank", new Vector3(0f, floorTop + 0.22f, livingCenter), new Vector3(0.22f, 0.05f, 1.7f), AssetLibrary.WoodSiding, new Vector3(0f, 25f, 8f));
+                wv.Debris = debris;
+
+                // ---- Step 2 removes this group and restores the clean shell materials ----------------------
+                var damage = new GameObject("WreckDamage"); damage.transform.SetParent(t, false);
+                for (int s = -1; s <= 1; s += 2)
+                {
+                    VisualFactory.Round(damage.transform, "RustPatch", new Vector3(s * (outerHalf + 0.007f), floorTop + 0.9f, livingCenter - 0.9f), new Vector3(0.02f, 0.62f, 0.9f), 0.02f, AssetLibrary.RustMetal);
+                    VisualFactory.Round(damage.transform, "RustPatch", new Vector3(s * (outerHalf + 0.007f), floorTop + 0.42f, livingCenter + 1.1f), new Vector3(0.02f, 0.5f, 1.1f), 0.02f, AssetLibrary.RustStripe);
+                    VisualFactory.Round(damage.transform, "RustPatch", new Vector3(s * (outerHalf + 0.007f), floorTop + 0.2f, rearZ + 0.9f), new Vector3(0.02f, 0.3f, 0.7f), 0.02f, AssetLibrary.RustMetal);
+                }
+                VisualFactory.Round(damage.transform, "HoodRust", new Vector3(0.35f, floorTop + 0.57f, frontZ - hoodLen * 0.5f), new Vector3(0.8f, 0.035f, 0.5f), 0.02f, AssetLibrary.RustMetal, new Vector3(0f, 12f, 0f));
+                VisualFactory.Round(damage.transform, "RoofRust", new Vector3(-0.4f, roofTop + 0.014f, livingCenter + 0.4f), new Vector3(1.2f, 0.03f, 1.5f), 0.02f, AssetLibrary.RustBody);
+                VisualFactory.Box(damage.transform, "BoardCabWindow", new Vector3(outerHalf + 0.004f, floorTop + 1.26f, (livingFrontZ + doorEndZ) * 0.5f), new Vector3(0.025f, 0.16f, 0.7f), AssetLibrary.WoodSiding, new Vector3(0f, 0f, 18f));
+                wv.Damage = damage;
+
+                // ---- Upgrade 1: roof rack with a Poly Haven toolbox and a cargo case -------------------------
+                var rack = new GameObject("UpgradeRack"); rack.transform.SetParent(t, false);
+                float rackZ = rearZ + 1.15f;
+                for (int s = -1; s <= 1; s += 2)
+                    VisualFactory.Box(rack.transform, "RackRail", new Vector3(s * (outerHalf - 0.16f), roofTop + 0.1f, rackZ), new Vector3(0.045f, 0.045f, 2.0f), AssetLibrary.MetalDark);
+                for (int i = 0; i < 4; i++)
+                {
+                    VisualFactory.Box(rack.transform, "RackBar", new Vector3(0f, roofTop + 0.105f, rackZ - 0.8f + i * 0.533f), new Vector3(W - 0.3f, 0.04f, 0.045f), AssetLibrary.MetalDark);
+                    VisualFactory.Box(rack.transform, "RackFoot", new Vector3((i % 2 == 0 ? -1f : 1f) * (outerHalf - 0.16f), roofTop + 0.02f, rackZ + (i < 2 ? -0.85f : 0.85f)), new Vector3(0.07f, 0.1f, 0.07f), AssetLibrary.MetalDark);
+                }
+                PhHolder(rack.transform, "CargoToolbox", "metal_toolbox", 0.56f, new Vector3(-0.35f, roofTop + 0.13f, rackZ - 0.35f), 90f);
+                VisualFactory.Round(rack.transform, "CargoCase", new Vector3(0.4f, roofTop + 0.26f, rackZ + 0.3f), new Vector3(0.62f, 0.28f, 0.92f), 0.04f, AssetLibrary.WhitePlastic);
+                VisualFactory.Box(rack.transform, "CargoStrap", new Vector3(0.4f, roofTop + 0.26f, rackZ + 0.3f), new Vector3(0.66f, 0.3f, 0.06f), AssetLibrary.FabricDark);
+                wv.Rack = rack;
+
+                // ---- Upgrade 2: solar panel on the roof and a warm cabin light -------------------------------
+                var solar = new GameObject("UpgradeSolar"); solar.transform.SetParent(t, false);
+                float solarZ = livingFrontZ - 1.05f;
+                VisualFactory.Box(solar.transform, "SolarFrame", new Vector3(0f, roofTop + 0.11f, solarZ), new Vector3(W - 0.5f, 0.05f, 1.4f), AssetLibrary.MetalLight, new Vector3(-5f, 0f, 0f));
+                VisualFactory.Box(solar.transform, "SolarCells", new Vector3(0f, roofTop + 0.145f, solarZ), new Vector3(W - 0.66f, 0.03f, 1.28f), AssetLibrary.SolarPanel, new Vector3(-5f, 0f, 0f));
+                for (int s = -1; s <= 1; s += 2)
+                    VisualFactory.Box(solar.transform, "SolarGrid", new Vector3(s * 0.3f, roofTop + 0.163f, solarZ), new Vector3(0.02f, 0.02f, 1.28f), AssetLibrary.MetalLight, new Vector3(-5f, 0f, 0f));
+                VisualFactory.Box(solar.transform, "SolarLeg", new Vector3(0f, roofTop + 0.055f, solarZ), new Vector3(W - 0.7f, 0.08f, 0.1f), AssetLibrary.MetalDark);
+                VisualFactory.Round(solar.transform, "CabinLamp", new Vector3(0f, ceiling - 0.05f, livingCenter), new Vector3(0.5f, 0.045f, 0.22f), 0.02f, AssetLibrary.LampOn);
+                var cabinLight = VisualFactory.AddPointLight(solar.transform, "CabinLight", new Vector3(0f, ceiling - 0.35f, livingCenter), new Color(1f, 0.82f, 0.58f), 5.5f, 1.5f);
+                cabinLight.enabled = true;
+                wv.Solar = solar;
+
+                // ---- Upgrade 3: off-road kit (bull bar, snorkel, spare wheel on the rear door) --------------
+                var offroad = new GameObject("UpgradeOffroad"); offroad.transform.SetParent(t, false);
+                VisualFactory.Round(offroad.transform, "BullBarTop", new Vector3(0f, floorTop + 0.3f, frontZ + 0.2f), new Vector3(W - 0.36f, 0.075f, 0.075f), 0.03f, AssetLibrary.MetalDark);
+                VisualFactory.Round(offroad.transform, "BullBarLow", new Vector3(0f, floorTop - 0.1f, frontZ + 0.2f), new Vector3(W - 0.36f, 0.075f, 0.075f), 0.03f, AssetLibrary.MetalDark);
+                for (int s = -1; s <= 1; s += 2)
+                {
+                    VisualFactory.Round(offroad.transform, "BullBarPost", new Vector3(s * 0.42f, floorTop + 0.1f, frontZ + 0.2f), new Vector3(0.075f, 0.52f, 0.075f), 0.03f, AssetLibrary.MetalDark);
+                    VisualFactory.Box(offroad.transform, "BullBarMount", new Vector3(s * 0.42f, floorTop + 0.05f, frontZ + 0.1f), new Vector3(0.06f, 0.06f, 0.18f), AssetLibrary.MetalDark);
+                }
+                VisualFactory.Box(offroad.transform, "SkidPlate", new Vector3(0f, floorTop - 0.3f, frontZ + 0.12f), new Vector3(W - 0.5f, 0.04f, 0.3f), AssetLibrary.MetalLight, new Vector3(14f, 0f, 0f));
+                VisualFactory.Round(offroad.transform, "Snorkel", new Vector3(-(outerHalf - 0.05f), floorTop + 1.05f, windshieldZ - 0.02f), new Vector3(0.085f, 1.42f, 0.085f), 0.03f, AssetLibrary.BlackPlastic, new Vector3(-20f, 0f, 0f));
+                VisualFactory.Round(offroad.transform, "SnorkelHead", new Vector3(-(outerHalf - 0.05f), cabRoofY + 0.02f, livingFrontZ + cabLen * 0.62f), new Vector3(0.11f, 0.14f, 0.2f), 0.035f, AssetLibrary.BlackPlastic);
+                var spare = BuildWheel(offroad.transform, "SpareWheel", new Vector3(doorMidX, floorTop + 0.95f, rearZ - 0.22f), axleR, wheelW, -1f);
+                spare.localRotation = Quaternion.Euler(0f, 90f, 0f);
+                wv.Offroad = offroad;
+
+                // Abandoned: the wreck shows debris, hides damage, has no wheels and no upgrades.
+                vh.Restorable = true;
+                vh.ApplyRestoreVisuals();
             }
 
             return vh;

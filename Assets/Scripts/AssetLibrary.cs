@@ -21,6 +21,8 @@ namespace Vanlife
         public static Material ScreenOff, LampOff, LampOn, RgbOn, RgbDim, StoveOn, StoveOff, FanOn, FanOff;
         public static Material[] ScreenOn;
         public static Material GhostGreen, GhostRed, GridLine;
+        // Abandoned vehicle wrecks and their upgrades
+        public static Material RustBody, RustStripe, RustMetal, BrokenGlass, FadedPaint, GrimePaint, DirtWood, DirtFloor, TarpCloth, SolarPanel;
         public static Texture2D GrassTex, DirtTex, SandTex, RockTex, WoodSidingTex, WoodFloorTex, RoofTex, BarkTex, FabricTex, ConcreteTex, PlasterTex;
 
         static readonly string LitShader = "Universal Render Pipeline/Lit";
@@ -276,6 +278,18 @@ namespace Vanlife
             // Placement grid lines: warm amber, self-lit so they stay readable on grass, wood floors, in shade and at night.
             GridLine = Make("GridLine", new Color(1f, 0.8f, 0.45f, 0.62f), 0f, 0f, null, true);
             GridLine.SetColor("_EmissionColor", new Color(0.5f, 0.33f, 0.12f)); GridLine.EnableKeyword("_EMISSION");
+
+            // Wreck look: sun-bleached rust, dirt, a faded tarp and a dark solar panel.
+            RustBody = Make("RustBody", new Color(0.72f, 0.46f, 0.28f), 0.15f, 0.22f, ConcreteTex);
+            RustStripe = Make("RustStripe", new Color(0.66f, 0.38f, 0.24f), 0.1f, 0.2f, PlasterTex);
+            RustMetal = Make("RustMetal", new Color(0.48f, 0.3f, 0.2f), 0.45f, 0.3f, ConcreteTex);
+            BrokenGlass = Make("BrokenGlass", new Color(0.3f, 0.32f, 0.29f), 0.25f, 0.4f, FabricTex);
+            FadedPaint = Make("FadedPaint", new Color(0.76f, 0.72f, 0.6f), 0.05f, 0.3f, ConcreteTex);
+            GrimePaint = Make("GrimePaint", new Color(0.68f, 0.64f, 0.54f), 0f, 0.22f, PlasterTex);
+            DirtWood = Make("DirtWood", new Color(0.46f, 0.34f, 0.24f), 0f, 0.18f, WoodFloorTex);
+            DirtFloor = Make("DirtFloor", new Color(0.56f, 0.47f, 0.36f), 0f, 0.18f, WoodFloorTex);
+            TarpCloth = Make("TarpCloth", new Color(0.24f, 0.38f, 0.35f), 0f, 0.12f, FabricTex);
+            SolarPanel = Make("SolarPanel", new Color(0.03f, 0.07f, 0.2f), 0.6f, 0.86f, null);
         }
 
         public static Material Get(string name) => cache.TryGetValue(name, out var m) ? m : null;

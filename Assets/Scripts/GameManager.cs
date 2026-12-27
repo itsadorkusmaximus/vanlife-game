@@ -24,6 +24,7 @@ namespace Vanlife
     public class VehicleRecord
     {
         public int id; public string def; public Vector3 pos; public float yaw;
+        public int restoreStage; public int upgrades;   // abandoned vehicles: repair progress and installed upgrades
     }
 
     [Serializable]
@@ -251,6 +252,12 @@ namespace Vanlife
             if (Ui != null) Ui.OpenStorage(storage);
         }
 
+        /// <summary>Opens the restore-and-upgrade list of an abandoned camper or RV.</summary>
+        public void OpenRestore(VehicleHome vehicle)
+        {
+            if (Ui != null && vehicle != null) Ui.OpenRestore(vehicle);
+        }
+
         public void SleepAtBed(PlayerController p, Vector3 bedPos)
         {
             const float wake = 6.5f;
@@ -321,11 +328,11 @@ namespace Vanlife
             Day = 1; TimeOfDay = 9f; WeatherTimer = 165f; SetWeather(WeatherKind.Clear);
             Player.ResetStats();
             Player.Teleport(SpawnPos(), 18f, 2f);
-            foreach (var v in Vehicles) if (v != null && v.StaticWorld) v.ResetToHome();
+            foreach (var v in Vehicles) if (v != null && v.StaticWorld) { v.ResetToHome(); v.ResetRestore(); }
             NextVehicleId = 1;
             Started = true;
             if (Ui != null) Ui.OnGameStarted();
-            Notify("Welcome to the valley. Scavenge, build, and survive. Press [B] to build, [Tab] for backpack and crafting.", 9f);
+            Notify("Welcome to the valley. Scavenge, build, and survive. Press [B] to build, [Tab] for backpack and crafting. An abandoned camper stands near the camp: aim at it and press [E] to restore it.", 9f);
         }
 
         public bool SaveGame()
@@ -353,7 +360,7 @@ namespace Vanlife
                 foreach (var v in Vehicles)
                 {
                     if (v == null) continue;
-                    data.vehicles.Add(new VehicleRecord { id = v.Id, def = v.Def.Id, pos = v.transform.position, yaw = v.transform.eulerAngles.y });
+                    data.vehicles.Add(new VehicleRecord { id = v.Id, def = v.Def.Id, pos = v.transform.position, yaw = v.transform.eulerAngles.y, restoreStage = v.RestoreStage, upgrades = v.Upgrades });
                 }
                 foreach (var n in World.Nodes)
                 {
@@ -394,7 +401,7 @@ namespace Vanlife
             {
                 var def = PlaceableCatalog.Get(vr.def); if (def == null || !def.IsVehicle) continue;
                 // World vehicles (id 1000 and up) already exist: move the starter ones to their saved pose.
-                if (vr.id >= 1000) { var existing = FindVehicle(vr.id); if (existing != null) existing.SetPose(vr.pos, vr.yaw); continue; }
+                if (vr.id >= 1000) { var existing = FindVehicle(vr.id); if (existing != null) { existing.SetPose(vr.pos, vr.yaw); existing.SetRestoreState(vr.restoreStage, vr.upgrades); } continue; }
                 int id = vr.id > 0 ? vr.id : NextVehicleId;
                 var vh = VehicleFactory.Create(def, vr.pos, vr.yaw, DynamicVehicleRoot, id, false);
                 RegisterVehicle(vh, true);

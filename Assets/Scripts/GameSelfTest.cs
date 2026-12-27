@@ -144,7 +144,8 @@ namespace Vanlife
             Check(gm.World.Nodes.FindAll(n => n != null && n.Kind == ResourceKind.Wood).Count >= 50, "world has 50+ trees");
             Check(gm.World.Nodes.FindAll(n => n != null && n.Kind == ResourceKind.Stone).Count >= 8, "world has rock resource nodes");
             Check(gm.World.Nodes.FindAll(n => n != null && n.Kind == ResourceKind.Loot).Count >= 5, "world has loot containers");
-            Check(gm.World.Vehicles.Count == 1, "starter camper exists");
+            Check(gm.World.Vehicles.Count == 3, "starter camper and two abandoned wrecks exist: " + gm.World.Vehicles.Count);
+            Check(gm.World.Vehicles.FindAll(v => v != null && v.Restorable && !v.Restored).Count == 2, "both wrecks start abandoned");
             Check(gm.World.Animals.Count >= 6, "wildlife spawned: " + gm.World.Animals.Count);
             Check(gm.World.StaticPieces.Count >= 40, "abandoned hamlet structures exist: " + gm.World.StaticPieces.Count);
             Check(gm.Inventory.Count(ItemId.Axe) == 1 && gm.Inventory.Count(ItemId.Wood) >= 30, "starter inventory");
@@ -471,6 +472,17 @@ namespace Vanlife
             Safe(PlacementChecks, "placement checks");
             Safe(CatalogSweepChecks, "catalog placement sweep");
 
+            // Abandoned vehicle restoration and upgrades (leaves wreck 1001 restored and upgraded for the save test)
+            IEnumerator restoreChecks = VehicleRestoreChecks();
+            while (true)
+            {
+                bool more;
+                try { more = restoreChecks.MoveNext(); }
+                catch (Exception ex) { Check(false, "vehicle restoration checks exception: " + ex.GetType().Name + ": " + ex.Message); break; }
+                if (!more) break;
+                yield return restoreChecks.Current;
+            }
+
             // Save and load round trip
             Vector3 camperPosBefore = driveCamper != null ? driveCamper.transform.position : Vector3.zero; float camperYawBefore = driveCamper != null ? driveCamper.transform.eulerAngles.y : 0f;
             int structuresBefore = 0, placedBefore = 0, camperItemsBefore = 0, dynamicVehiclesBefore = 0, woodBefore = 0, chestScrapBefore = 0;
@@ -529,6 +541,14 @@ namespace Vanlife
             var camperAfter = gm.FindVehicle(1000);
             Check(camperAfter != null && Vector3.Distance(camperAfter.transform.position, camperPosBefore) < 0.5f && Mathf.Abs(Mathf.DeltaAngle(camperAfter.transform.eulerAngles.y, camperYawBefore)) < 3f,
                 "load restores the driven camper pose: " + (camperAfter != null ? Vector3.Distance(camperAfter.transform.position, camperPosBefore).ToString("0.00") + " m" : "missing"));
+            var wreckAfter = gm.FindVehicle(1001); var rvAfter = gm.FindVehicle(1002);
+            bool wreckPartsBack = wreckAfter != null && wreckAfter.transform.Find("UpgradeRack") != null && wreckAfter.transform.Find("UpgradeRack")!.gameObject.activeInHierarchy
+                && wreckAfter.transform.Find("UpgradeSolar")!.gameObject.activeInHierarchy && wreckAfter.transform.Find("UpgradeOffroad")!.gameObject.activeInHierarchy
+                && wreckAfter.transform.Find("WreckDebris")!.gameObject.activeSelf == false && wreckAfter.transform.Find("WreckDamage")!.gameObject.activeSelf == false;
+            Check(wreckAfter != null && wreckAfter.RestoreStage == 3 && wreckAfter.Upgrades == 7 && wreckPartsBack,
+                "load restores the restored camper and its upgrades: stage " + (wreckAfter != null ? wreckAfter.RestoreStage.ToString() : "-") + " upgrades " + (wreckAfter != null ? wreckAfter.Upgrades : -1));
+            Check(rvAfter != null && rvAfter.RestoreStage == 0 && rvAfter.Upgrades == 0 && !rvAfter.Restored && rvAfter.transform.Find("WreckDebris")!.gameObject.activeSelf,
+                "load keeps the untouched RV wreck abandoned");
             Check(gm.Started && !gm.Player.IsDead, "game is playable after load");
 
             // Final view after load: outside the house, to show the restored building
@@ -849,6 +869,146 @@ namespace Vanlife
             Check(!gm.IsNearFire(new Vector3(0f, 3f, -44f)), "warmth radius is limited");
 
             Log("FUNCTIONAL inventory Total=" + TotalItems(inv) + " placed=" + gm.PlacedObjects.Count + " objects");
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Abandoned vehicle restoration and upgrades (wreck 1001 = camper at camp, 1002 = RV at hamlet)
+        // ------------------------------------------------------------------------------------
+        IEnumerator VehicleRestoreChecks()
+        {
+            var inv = gm.Inventory; var p = gm.Player; var b = gm.Build;
+            var wreck = gm.FindVehicle(1001);
+            var rvWreck = gm.FindVehicle(1002);
+            Check(wreck != null && rvWreck != null, "abandoned camper and abandoned RV found in the world");
+            Check(rvWreck != null && rvWreck.Restorable && rvWreck.RestoreStage == 0 && !rvWreck.Restored && rvWreck.Def.PieceType == BuildPieceType.VehicleRV,
+                "the abandoned RV is a derelict that cannot be driven yet");
+            if (wreck == null) yield break;
+            b.CancelPlacement(true);
+            Check(wreck.Restorable && wreck.RestoreStage == 0 && !wreck.Restored, "abandoned camper starts unrestored");
+            bool wheelHidden = true;
+            foreach (var w in wreck.Wheels) if (w != null && w.gameObject.activeInHierarchy) wheelHidden = false;
+            Check(wheelHidden, "abandoned camper has no wheels fitted");
+            var debris = wreck.transform.Find("WreckDebris"); var damage = wreck.transform.Find("WreckDamage");
+            Check(debris != null && debris.gameObject.activeInHierarchy, "abandoned camper shows the tarp, junk and boarded rear door");
+            Check(damage != null && damage.gameObject.activeInHierarchy, "abandoned camper shows rust and damage");
+            Check(!gm.Player.StartDriving(wreck) && gm.Player.Driving == null, "abandoned camper refuses to drive before it is restored");
+
+            // Aim at the side of the wreck from the ground: the prompt offers the repair action.
+            Vector3 wpos = wreck.transform.position;
+            Transform wt = wreck.transform;
+            Vector3 feet = wt.TransformPoint(new Vector3(3.3f, 0.0f, 0.3f)); feet.y = WorldBuilder.HeightAt(feet.x, feet.z) + 0.12f;
+            Vector3 look = wt.TransformPoint(new Vector3(0f, 1.3f, 0.3f));
+            Stand(feet, look);
+            yield return new WaitForSecondsRealtime(0.7f);
+            Log("RESTOREVIEW wreck=" + wpos.ToString("0.00") + " wt=" + wt.position.ToString("0.00") + " feet=" + feet.ToString("0.00") + " look=" + look.ToString("0.00")
+                + " player=" + p.transform.position.ToString("0.00") + " cc=" + p.CC.enabled + " cam=" + p.Cam.transform.position.ToString("0.00")
+                + " fwd=" + p.Cam.transform.forward.ToString("0.00") + " pivotY=" + p.CamPivot.localPosition.y.ToString("0.00") + " yaw=" + p.Yaw.ToString("0.0") + " pitch=" + p.Pitch.ToString("0.0")
+                + " dead=" + p.IsDead + " prompt=\"" + p.PromptText + "\"");
+            Check(p.PromptText.Contains("Restore") && p.TargetHint.Contains("Abandoned"), "aiming at the wreck shows the restore prompt: \"" + p.PromptText + "\" hint \"" + p.TargetHint + "\"");
+            // Step back a little for the screenshot so the whole wreck is in frame.
+            Vector3 wideFeet = wt.TransformPoint(new Vector3(5.0f, 0.0f, 2.2f)); wideFeet.y = WorldBuilder.HeightAt(wideFeet.x, wideFeet.z) + 0.12f;
+            Stand(wideFeet, wt.TransformPoint(new Vector3(0f, 1.1f, 0.4f)));
+            yield return new WaitForSecondsRealtime(0.6f);
+            yield return Shot("13_abandoned_wreck.png");
+
+            // The repair list opens as a panel (same code path as pressing E at the wreck).
+            gm.OpenRestore(wreck);
+            yield return new WaitForSecondsRealtime(0.35f);
+            Check(gm.Ui.RestorePanelOpen && gm.Ui.ModalOpen, "the restore panel opens and blocks game input");
+            yield return Shot("13b_restore_panel.png");
+            gm.Ui.CloseAnyOpenPanel();
+            yield return new WaitForSecondsRealtime(0.2f);
+            Check(!gm.Ui.RestorePanelOpen && !gm.Ui.ModalOpen, "the restore panel closes again");
+
+            // Repair without materials is refused.
+            inv.Clear();
+            string msg = "";
+            bool refused = !wreck.TryRepair(inv, out msg) && wreck.RestoreStage == 0 && debris!.gameObject.activeInHierarchy;
+            Check(refused && msg.Contains("Missing"), "repair is refused without materials: " + msg);
+
+            // Repair all three steps with enough materials.
+            inv.Add(ItemId.Wood, 80); inv.Add(ItemId.Scrap, 120); inv.Add(ItemId.Cloth, 30); inv.Add(ItemId.Electronics, 20);
+            int woodBefore = inv.Count(ItemId.Wood), scrapBefore = inv.Count(ItemId.Scrap);
+            bool r1 = wreck.TryRepair(inv, out msg);
+            bool debrisGone = debris == null || !debris.gameObject.activeInHierarchy;
+            bool damageStays = damage != null && damage.gameObject.activeInHierarchy;
+            bool noWheels1 = true; foreach (var w in wreck.Wheels) if (w != null && w.gameObject.activeInHierarchy) noWheels1 = false;
+            Check(r1 && wreck.RestoreStage == 1 && debrisGone && damageStays && noWheels1, "step 1 clears the debris and removes the boarded door: " + msg);
+
+            // The rear doorway is open again and a player-sized capsule fits (the boards used to block it).
+            Physics.SyncTransforms();
+            float rearZ = -2.8f;
+            Vector3 rearFeet = wt.TransformPoint(new Vector3(0.275f, wreck.FloorTop + 0.03f, rearZ + 0.5f));
+            var doorHits = Physics.OverlapCapsule(rearFeet + Vector3.up * 1.0f, rearFeet + Vector3.up * 1.5f, 0.26f, Layers.StructureBit, QueryTriggerInteraction.Ignore);
+            int blockers = 0; foreach (var c in doorHits) if (c != null && !c.transform.IsChildOf(wt)) blockers++;
+            Check(blockers == 0, "after step 1 nothing blocks the rear doorway of the wreck: " + blockers + " blockers");
+
+            bool r2 = wreck.TryRepair(inv, out msg);
+            bool damageGone = damage == null || !damage.gameObject.activeInHierarchy;
+            var wallRend = wt.Find("WallLower")?.GetComponent<MeshRenderer>();
+            var glassRend = wt.Find("Windshield")?.GetComponent<MeshRenderer>();
+            bool cleanPaint = wallRend != null && wallRend.sharedMaterial == AssetLibrary.BodyTeal;
+            bool cleanGlass = glassRend != null && glassRend.sharedMaterial == AssetLibrary.ScreenOff;
+            bool noWheels2 = true; foreach (var w in wreck.Wheels) if (w != null && w.gameObject.activeInHierarchy) noWheels2 = false;
+            bool staysLocked = !wreck.Restored && !gm.Player.StartDriving(wreck);
+            Check(r2 && wreck.RestoreStage == 2 && damageGone && cleanPaint && cleanGlass && noWheels2 && staysLocked,
+                "step 2 patches the body (clean paint and glass) but the camper still cannot be driven:");
+            Check(inv.Count(ItemId.Wood) == woodBefore - 10 && inv.Count(ItemId.Scrap) == scrapBefore - 14,
+                "repair steps spend the listed materials: wood " + inv.Count(ItemId.Wood) + "/" + (woodBefore - 10) + " scrap " + inv.Count(ItemId.Scrap) + "/" + (scrapBefore - 14));
+
+            bool r3 = wreck.TryRepair(inv, out msg);
+            bool wheelsOn = wreck.Wheels.Length == 4; foreach (var w in wreck.Wheels) if (w == null || !w.gameObject.activeInHierarchy) wheelsOn = false;
+            Check(r3 && wreck.Restored && wreck.RestoreStage == 3 && wheelsOn, "step 3 fits the wheels and the camper is restored: " + msg);
+            Check(!wreck.TryRepair(inv, out msg) && msg.Contains("already restored"), "a restored vehicle has no more repair steps: " + msg);
+
+            // Upgrades: refused while abandoned, then all three install and show up.
+            string umsg = "";
+            bool upRefused = rvWreck != null && !rvWreck.TryUpgrade(VehicleRestoreCatalog.UpgradeSolar, inv, out umsg) && umsg.Contains("Restore");
+            Check(upRefused, "an upgrade is refused while the vehicle is still abandoned: " + umsg);
+            var rack = wt.Find("UpgradeRack"); var solar = wt.Find("UpgradeSolar"); var offroad = wt.Find("UpgradeOffroad");
+            bool hiddenBefore = (rack == null || !rack.gameObject.activeInHierarchy) && (solar == null || !solar.gameObject.activeInHierarchy) && (offroad == null || !offroad.gameObject.activeInHierarchy);
+            Check(hiddenBefore, "upgrade parts stay hidden before they are bought");
+            float speedBefore = wreck.MaxSpeed;
+            int woodU = inv.Count(ItemId.Wood), scrapU = inv.Count(ItemId.Scrap);
+            bool u1 = wreck.TryUpgrade(VehicleRestoreCatalog.UpgradeRack, inv, out umsg);
+            bool u2 = wreck.TryUpgrade(VehicleRestoreCatalog.UpgradeSolar, inv, out umsg);
+            bool u3 = wreck.TryUpgrade(VehicleRestoreCatalog.UpgradeOffroad, inv, out umsg);
+            bool shown = rack != null && rack.gameObject.activeInHierarchy && solar != null && solar.gameObject.activeInHierarchy && offroad != null && offroad.gameObject.activeInHierarchy;
+            Check(u1 && u2 && u3 && wreck.Upgrades == 7 && shown, "all three upgrades install and show on the camper: " + umsg);
+            Check(inv.Count(ItemId.Wood) == woodU - 7 && inv.Count(ItemId.Scrap) == scrapU - 24,
+                "upgrades spend the listed materials: wood " + inv.Count(ItemId.Wood) + "/" + (woodU - 7) + " scrap " + inv.Count(ItemId.Scrap) + "/" + (scrapU - 24));
+            var cabinLight = solar != null ? solar.GetComponentInChildren<Light>(true) : null;
+            Check(cabinLight != null && cabinLight.enabled && cabinLight.gameObject.activeInHierarchy, "the solar upgrade switches on the cabin light");
+            bool dup = !wreck.TryUpgrade(VehicleRestoreCatalog.UpgradeRack, inv, out umsg) && umsg.Contains("already");
+            Check(dup, "the same upgrade cannot be bought twice: " + umsg);
+            Check(wreck.MaxSpeed > speedBefore + 0.5f, "the off-road kit raises the top speed: " + speedBefore.ToString("0.0") + " -> " + wreck.MaxSpeed.ToString("0.0"));
+            var spare = offroad != null ? offroad.Find("SpareWheel") : null;
+            var toolbox = rack != null ? rack.Find("CargoToolbox/PH_metal_toolbox") : null;
+            Check(spare != null && spare.gameObject.activeInHierarchy && toolbox != null, "the upgrades use the project models: rear spare wheel and the Poly Haven toolbox");
+
+            // View of the restored camper from the side (paint, wheels, bull bar).
+            Vector3 viewFeet = wt.TransformPoint(new Vector3(6.4f, 0.0f, 3.0f)); viewFeet.y = WorldBuilder.HeightAt(viewFeet.x, viewFeet.z) + 0.12f;
+            Stand(viewFeet, wt.TransformPoint(new Vector3(0f, 1.3f, 0.6f)));
+            yield return new WaitForSecondsRealtime(0.6f);
+            yield return Shot("14_restored_camper.png");
+
+            // Drive the restored camper: enter, drive the real step function, then leave.
+            bool entered = gm.Player.StartDriving(wreck);
+            Check(entered && wreck.IsDriving, "the restored camper can be driven");
+            if (entered)
+            {
+                yield return new WaitForSecondsRealtime(0.5f);
+                yield return Shot("15_restored_camper_driving.png");
+                Vector3 driveFrom = wreck.transform.position;
+                float maxSpeedSeen = 0f;
+                for (int i = 0; i < 50; i++) { wreck.DriveStep(1f / 60f, 1f, 0f, false); if (wreck.Speed > maxSpeedSeen) maxSpeedSeen = wreck.Speed; }
+                float moved = Vector3.Distance(wreck.transform.position, driveFrom);
+                gm.Player.StopDriving(false);
+                Check(maxSpeedSeen > 1.5f && moved > 0.6f && !wreck.IsDriving && gm.Player.Driving == null,
+                    "restored camper drives forward and stops: speed " + maxSpeedSeen.ToString("0.00") + " moved " + moved.ToString("0.00") + " m");
+            }
+            Log("RESTORE wreck stage=" + wreck.RestoreStage + " upgrades=" + wreck.Upgrades + " pos=" + wreck.transform.position.ToString("0.0") + " spare=" + (spare != null) + " toolbox=" + (toolbox != null) + " rvStage=" + (rvWreck != null ? rvWreck.RestoreStage : -1));
+            yield return null;
         }
 
         // ------------------------------------------------------------------------------------

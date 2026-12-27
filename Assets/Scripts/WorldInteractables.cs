@@ -111,6 +111,17 @@ namespace Vanlife
         public bool StaticWorld;
         public float FloorTop;
 
+        // Restoration state for abandoned vehicles (see VehicleRestore.cs).
+        public bool Restorable;
+        public int RestoreStage;      // 0 wreck, 1 cleared, 2 body repaired, 3 wheels fitted (drivable)
+        public int Upgrades;          // flags from VehicleRestoreCatalog
+        VehicleWreckVisuals? wreckVisuals;
+        public bool Restored => !Restorable || RestoreStage >= 3;
+        public bool HasAllUpgrades => (Upgrades & VehicleRestoreCatalog.AllUpgrades) == VehicleRestoreCatalog.AllUpgrades;
+        public bool HasUpgrade(int flag) => (Upgrades & flag) != 0;
+        /// <summary>Top speed. The off-road kit adds 18 percent.</summary>
+        public float MaxSpeed => MaxForwardSpeed * (HasUpgrade(VehicleRestoreCatalog.UpgradeOffroad) ? 1.18f : 1f);
+
         // Driving state
         public bool IsDriving;
         public bool HasBeenDriven;
@@ -140,6 +151,63 @@ namespace Vanlife
         {
             Wheels = wheels; FrontWheels = front; WheelRadius = radius; HalfWidth = halfWidth; HalfLength = halfLength; WheelBase = wheelBase;
             ApplyWheelPose();
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Restoration and upgrades
+        // ------------------------------------------------------------------------------------
+        public void PoseWheels() => ApplyWheelPose();
+
+        /// <summary>Applies the repair stage and upgrades to the visual parts of the vehicle.</summary>
+        public void ApplyRestoreVisuals()
+        {
+            if (wreckVisuals == null) wreckVisuals = GetComponent<VehicleWreckVisuals>();
+            if (wreckVisuals != null) wreckVisuals.Apply(this, RestoreStage, Upgrades);
+            PoseWheels();
+        }
+
+        /// <summary>Puts an abandoned vehicle back into the wrecker state (new game).</summary>
+        public void ResetRestore()
+        {
+            if (!Restorable) return;
+            RestoreStage = 0; Upgrades = 0; ApplyRestoreVisuals();
+        }
+
+        /// <summary>Restores a saved repair stage and upgrade set on an abandoned vehicle.</summary>
+        public void SetRestoreState(int stage, int upgrades)
+        {
+            if (!Restorable) return;
+            RestoreStage = Mathf.Clamp(stage, 0, 3); Upgrades = upgrades; ApplyRestoreVisuals();
+        }
+
+        /// <summary>Does the next repair step on an abandoned vehicle. Returns false when materials are missing.</summary>
+        public bool TryRepair(InventorySystem inv, out string msg)
+        {
+            if (!Restorable) { msg = "This vehicle is not abandoned."; return false; }
+            if (RestoreStage >= 3) { msg = "This vehicle is already restored."; return false; }
+            var job = VehicleRestoreCatalog.Repairs[RestoreStage];
+            if (!inv.CanAfford(job.Costs)) { msg = "Missing materials for \"" + job.Name + "\": " + job.CostText(); return false; }
+            inv.Spend(job.Costs);
+            RestoreStage++;
+            ApplyRestoreVisuals();
+            msg = Restored ? job.Name + " done. The " + Def.Name + " is restored and ready to drive."
+                : job.Name + " done. Next: " + VehicleRestoreCatalog.Repairs[RestoreStage].Name + ".";
+            return true;
+        }
+
+        /// <summary>Installs one upgrade (flag from VehicleRestoreCatalog) on a restored vehicle.</summary>
+        public bool TryUpgrade(int flag, InventorySystem inv, out string msg)
+        {
+            if (!Restorable) { msg = "Only abandoned vehicles can be restored and upgraded."; return false; }
+            if (!Restored) { msg = "Restore the " + Def.Name + " first."; return false; }
+            var job = VehicleRestoreCatalog.Upgrade(flag);
+            if (HasUpgrade(job.Flag)) { msg = job.Name + " is already installed."; return false; }
+            if (!inv.CanAfford(job.Costs)) { msg = "Missing materials for \"" + job.Name + "\": " + job.CostText(); return false; }
+            inv.Spend(job.Costs);
+            Upgrades |= job.Flag;
+            ApplyRestoreVisuals();
+            msg = job.Name + " installed on the " + Def.Name + ".";
+            return true;
         }
 
         // ------------------------------------------------------------------------------------
@@ -202,7 +270,7 @@ namespace Vanlife
             // Throttle, brake and reverse
             float targetSpeed, rate;
             if (brake) { targetSpeed = 0f; rate = 16f; }
-            else if (fwd > 0.1f) { targetSpeed = MaxForwardSpeed; rate = Speed < -0.1f ? 10f : 4.6f; }
+            else if (fwd > 0.1f) { targetSpeed = MaxSpeed; rate = Speed < -0.1f ? 10f : 4.6f; }
             else if (fwd < -0.1f)
             {
                 if (Speed > 0.4f) { targetSpeed = 0f; rate = 9f; }
@@ -212,7 +280,7 @@ namespace Vanlife
             Speed = Mathf.MoveTowards(Speed, targetSpeed, rate * dt);
 
             // Steering: less lock at high speed
-            float maxSteer = Mathf.Lerp(27f, 11f, Mathf.InverseLerp(2f, MaxForwardSpeed, Mathf.Abs(Speed)));
+            float maxSteer = Mathf.Lerp(27f, 11f, Mathf.InverseLerp(2f, MaxSpeed, Mathf.Abs(Speed)));
             steerAngle = Mathf.MoveTowards(steerAngle, Mathf.Clamp(steerIn, -1f, 1f) * maxSteer, 95f * dt);
             if (Mathf.Abs(Speed) < 0.05f) return;
 

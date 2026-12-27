@@ -62,6 +62,7 @@ namespace Vanlife
             BuildShrubs();
             BuildStarterCamp();
             BuildHamlet();
+            BuildWrecks();
             SpawnAnimals();
         }
 
@@ -421,6 +422,18 @@ namespace Vanlife
 
             SpawnLoot("Scavenge_Box_Hamlet1", "cardboard_box_01", 0.64f, new Vector3(25.2f, TownHeight, 34.0f), 15f, 20, 8, "Supply box");
             SpawnLoot("Scavenge_Toolbox_Hamlet1", "metal_toolbox", 0.58f, new Vector3(24.8f, TownHeight, 35.0f), 40f, 20, 9, "Toolbox");
+        }
+
+        // --------------------------------------------------------------------------------------
+        // Abandoned vehicles that can be restored and upgraded
+        // --------------------------------------------------------------------------------------
+        void BuildWrecks()
+        {
+            // Both wrecks stand on the flat camp and hamlet ground, so the player can walk around them.
+            var camper = VehicleFactory.Create(PlaceableCatalog.Get("camper_van"), new Vector3(9.6f, CampHeight, -29.4f), 28f, transform, 1001, true, true);
+            Vehicles.Add(camper);
+            var rv = VehicleFactory.Create(PlaceableCatalog.Get("rv"), new Vector3(60.2f, TownHeight, 36.6f), 286f, transform, 1002, true, true);
+            Vehicles.Add(rv);
         }
 
         void SpawnStaticPlaced(string defId, Vector3 pos, float yaw)

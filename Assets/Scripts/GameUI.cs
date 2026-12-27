@@ -45,14 +45,16 @@ namespace Vanlife
         bool buildCatalogOpen, invOpen, paused;
         PlaceCategory catalogCategory = PlaceCategory.Structure;
         PlacedObject? activeStorage;
+        VehicleHome? restoreVehicle;
         // Menu pages: 0 = main buttons, 1 = settings, 2 = controls.
         int titlePage, pausePage;
         string savedNote = ""; float savedNoteUntil;
 
         public bool PauseMenuOpen => paused && game != null && game.Started;
-        public bool ModalOpen => !game.Started || buildCatalogOpen || invOpen || activeStorage != null || paused;
-        public bool AnyModalOpen => buildCatalogOpen || invOpen || activeStorage != null;
-        bool LocalModalOpen => buildCatalogOpen || invOpen || activeStorage != null;
+        public bool ModalOpen => !game.Started || buildCatalogOpen || invOpen || activeStorage != null || restoreVehicle != null || paused;
+        public bool AnyModalOpen => buildCatalogOpen || invOpen || activeStorage != null || restoreVehicle != null;
+        bool LocalModalOpen => buildCatalogOpen || invOpen || activeStorage != null || restoreVehicle != null;
+        public bool RestorePanelOpen => restoreVehicle != null;
 
         // virtual canvas is 1920 x 1080, scaled to screen height
         float vw = 1920f; const float VH = 1080f;
@@ -85,31 +87,38 @@ namespace Vanlife
         public void OpenStorage(PlacedObject storage)
         {
             activeStorage = storage;
-            buildCatalogOpen = false; invOpen = false;
+            buildCatalogOpen = false; invOpen = false; restoreVehicle = null;
+        }
+
+        /// <summary>Opens the restore-and-upgrade list of an abandoned camper or RV.</summary>
+        public void OpenRestore(VehicleHome vehicle)
+        {
+            restoreVehicle = vehicle;
+            buildCatalogOpen = false; invOpen = false; activeStorage = null;
         }
 
         public void OnGameStarted()
         {
-            buildCatalogOpen = false; invOpen = false; paused = false; activeStorage = null;
+            buildCatalogOpen = false; invOpen = false; paused = false; activeStorage = null; restoreVehicle = null;
             titlePage = 0; pausePage = 0; savedNote = "";
             UpdateCursor();
         }
 
         public void CloseAllModals()
         {
-            buildCatalogOpen = false; invOpen = false; paused = false; activeStorage = null;
+            buildCatalogOpen = false; invOpen = false; paused = false; activeStorage = null; restoreVehicle = null;
             UpdateCursor();
         }
 
         public void CloseAnyOpenPanel()
         {
-            buildCatalogOpen = false; invOpen = false; activeStorage = null;
+            buildCatalogOpen = false; invOpen = false; activeStorage = null; restoreVehicle = null;
         }
 
         public void QuitToTitle()
         {
             if (game.Build != null && game.Build.IsBusy) game.Build.CancelPlacement(true);
-            buildCatalogOpen = false; invOpen = false; activeStorage = null; paused = false;
+            buildCatalogOpen = false; invOpen = false; activeStorage = null; restoreVehicle = null; paused = false;
             titlePage = 0; pausePage = 0;
             game.Started = false;
             UpdateCursor();
@@ -146,15 +155,15 @@ namespace Vanlife
 
             if (Input.GetKeyDown(KeyCode.B))
             {
-                if (game.Build != null && game.Build.IsBusy) { game.Build.CancelPlacement(true); buildCatalogOpen = true; invOpen = false; activeStorage = null; }
+                if (game.Build != null && game.Build.IsBusy) { game.Build.CancelPlacement(true); buildCatalogOpen = true; invOpen = false; activeStorage = null; restoreVehicle = null; }
                 else if (buildCatalogOpen) buildCatalogOpen = false;
-                else { buildCatalogOpen = true; invOpen = false; activeStorage = null; }
+                else { buildCatalogOpen = true; invOpen = false; activeStorage = null; restoreVehicle = null; }
             }
             if (Input.GetKeyDown(KeyCode.Tab) || Input.GetKeyDown(KeyCode.I))
             {
                 if (game.Build != null && game.Build.IsBusy) game.Build.CancelPlacement(true);
                 if (invOpen) invOpen = false;
-                else { invOpen = true; buildCatalogOpen = false; activeStorage = null; }
+                else { invOpen = true; buildCatalogOpen = false; activeStorage = null; restoreVehicle = null; }
             }
             UpdateCursor();
         }
@@ -264,6 +273,7 @@ namespace Vanlife
             else if (buildCatalogOpen) DrawBuildCatalog();
             else if (invOpen) DrawInventory();
             else if (activeStorage != null) DrawStorage();
+            else if (restoreVehicle != null) DrawRestorePanel();
 
             GUI.matrix = old; GUI.color = oldColor;
         }
@@ -309,6 +319,7 @@ namespace Vanlife
                 "Furnish: real furniture, beds, stoves, storage, lighting and plants",
                 "Workstations: PC towers, single / dual / triple monitors, laptops and more",
                 "Vehicles: walk-in camper van and RV with compact furniture options",
+                "Restore: rebuild abandoned vans and upgrade them",
                 "Survive: hunger, thirst, warmth, stamina, weather, wildlife and crafting",
                 "Save: json save with F5 / F9, or from the pause menu"
             };
@@ -366,7 +377,7 @@ namespace Vanlife
             string[,] left =
             {
                 { "W A S D", "Walk" }, { "Mouse", "Look around" }, { "Left Shift", "Sprint (uses stamina)" }, { "Space", "Jump" },
-                { "E", "Interact, open, use, enter or exit a vehicle, open or close a door" }, { "F", "Use the selected item (eat, drink, bandage)" },
+                { "E", "Interact, open, use, enter or exit a vehicle, restore an abandoned vehicle, open or close a door" }, { "F", "Use the selected item (eat, drink, bandage)" },
                 { "G", "Move or rotate the furniture you aim at" }, { "L", "Lock or unlock a door you aim at" },
                 { "Left mouse", "Swing the axe, or place the ghost while building" }, { "1 - 6", "Select a hotbar slot" },
             };
@@ -374,6 +385,7 @@ namespace Vanlife
             {
                 { "B", "Build catalog (open or close)" }, { "Tab or I", "Backpack and crafting" }, { "R / Wheel", "Rotate the ghost (Shift = 15° steps)" },
                 { "Left / Right", "Rotate the ghost" }, { "X", "Demolish your own piece while placing" }, { "Esc / RMB", "Cancel placement or close a panel" },
+                { "U", "Open the restore and upgrade list of the camper or RV you aim at" },
                 { "F5 / F9", "Quick save / quick load" }, { "Esc", "Pause menu" }, { "W S / A D", "While driving: drive or reverse / steer" },
                 { "Space", "While driving: brake" },
             };
@@ -454,8 +466,9 @@ namespace Vanlife
             // interaction prompt
             if (!string.IsNullOrEmpty(p.PromptText) && !p.IsDead)
             {
-                Vector2 size = small.CalcSize(new GUIContent(p.PromptText));
-                float w = Mathf.Clamp(size.x + 80f, 360f, 980f);
+                // Measure with a non-wrapping style, or long prompts get clipped.
+                Vector2 size = MakeStyle(21, Text, TextAnchor.MiddleCenter).CalcSize(new GUIContent(p.PromptText));
+                float w = Mathf.Clamp(size.x + 90f, 360f, vw - 100f);
                 Rect r = new Rect((vw - w) * 0.5f, VH - 200, w, 46);
                 DrawPanel(r, panelSoft);
                 GUIStyle ps = new GUIStyle(label); ps.alignment = TextAnchor.MiddleCenter; ps.fontSize = 21;
@@ -774,6 +787,82 @@ namespace Vanlife
             if (GUI.Button(new Rect(x + 320, y + h - 82, 250, 48), "Take Everything", button)) activeStorage.TakeAll(game.Inventory);
             GUI.Label(new Rect(x + 600, y + h - 68, w - 630, 22), "Raw materials: Wood, Stone, Scrap, Electronics, Fiber,", tiny);
             GUI.Label(new Rect(x + 600, y + h - 50, w - 630, 22), "Cloth, Fuel, Herb.", tiny);
+        }
+
+        // ------------------------------------------------------------------------------------
+        // Abandoned vehicle restoration and upgrades
+        // ------------------------------------------------------------------------------------
+        void DrawRestorePanel()
+        {
+            var vh = restoreVehicle; if (vh == null) return;
+            Fill(new Rect(0, 0, vw, VH), new Color(0.01f, 0.015f, 0.02f, 0.46f));
+            float w = 1020f, h = 780f, x = (vw - w) * 0.5f, y = (VH - h) * 0.5f;
+            DrawPanel(new Rect(x, y, w, h), panel);
+            GUI.Label(new Rect(x + 30, y + 20, w - 220, 46), (vh.Restored ? "" : "RESTORE ") + vh.Def.Name.ToUpperInvariant(), h1Build);
+            if (GUI.Button(new Rect(x + w - 196, y + 26, 166, 36), "Close [Esc]", buttonCenter)) { restoreVehicle = null; return; }
+            string status = vh.Restored
+                ? "Restored and ready to drive. Add upgrades below."
+                : $"Abandoned. Repair step {vh.RestoreStage + 1} of 3.";
+            GUI.Label(new Rect(x + 32, y + 68, w - 64, 24), status, tiny);
+
+            float rowX = x + 30f, rowW = w - 60f, cy = y + 100f;
+            var inv = game.Inventory;
+            for (int i = 0; i < VehicleRestoreCatalog.Repairs.Length; i++)
+            {
+                var job = VehicleRestoreCatalog.Repairs[i];
+                Rect r = new Rect(rowX, cy, rowW, 86f);
+                bool done = i < vh.RestoreStage, current = i == vh.RestoreStage;
+                DrawPanel(r, current ? panelSoft : panel);
+                if (current) Fill(new Rect(r.x + 6, r.y + 3, rowW - 12, 3), Accent);
+                Color titleCol = done ? Good : (current ? Text : Muted);
+                GUI.Label(new Rect(r.x + 18, r.y + 8, rowW - 250, 26), $"{i + 1}. {job.Name}", MakeStyle(19, titleCol, TextAnchor.MiddleLeft, false, true));
+                GUI.Label(new Rect(r.x + 18, r.y + 34, rowW - 250, 20), job.Desc, tiny);
+                Color costCol = done ? Muted : (current && !inv.CanAfford(job.Costs) ? Bad : Accent);
+                GUI.Label(new Rect(r.x + 18, r.y + 57, rowW - 250, 20), "Cost: " + job.CostText(), MakeStyle(15, costCol, TextAnchor.MiddleLeft, false, true));
+                if (done) GUI.Label(new Rect(r.x + rowW - 190, r.y + 24, 172, 36), "DONE", MakeStyle(18, Good, TextAnchor.MiddleCenter, false, true));
+                else if (current)
+                {
+                    bool afford = inv.CanAfford(job.Costs);
+                    Color old = GUI.backgroundColor; if (!afford) GUI.backgroundColor = new Color(0.72f, 0.55f, 0.55f, 1f);
+                    if (GUI.Button(new Rect(r.x + rowW - 190, r.y + 20, 172, 44), "Repair", buttonCenter))
+                    {
+                        vh.TryRepair(inv, out string msg);
+                        game.Notify(msg);
+                    }
+                    GUI.backgroundColor = old;
+                }
+                else GUI.Label(new Rect(r.x + rowW - 190, r.y + 24, 172, 36), "LOCKED", MakeStyle(17, Muted, TextAnchor.MiddleCenter, false, true));
+                cy += 92f;
+            }
+
+            cy += 12f;
+            GUI.Label(new Rect(rowX, cy, rowW, 26), "UPGRADES", h3);
+            cy += 32f;
+            for (int i = 0; i < VehicleRestoreCatalog.Upgrades.Length; i++)
+            {
+                var job = VehicleRestoreCatalog.Upgrades[i];
+                Rect r = new Rect(rowX, cy, rowW, 74f);
+                bool owned = vh.HasUpgrade(job.Flag);
+                DrawPanel(r, panelSoft);
+                GUI.Label(new Rect(r.x + 18, r.y + 6, rowW - 250, 26), job.Name, MakeStyle(19, owned ? Good : Text, TextAnchor.MiddleLeft, false, true));
+                GUI.Label(new Rect(r.x + 18, r.y + 32, rowW - 250, 20), job.Desc, tiny);
+                GUI.Label(new Rect(r.x + 18, r.y + 51, rowW - 250, 20), "Cost: " + job.CostText(), MakeStyle(15, owned ? Muted : Accent, TextAnchor.MiddleLeft, false, true));
+                if (owned) GUI.Label(new Rect(r.x + rowW - 190, r.y + 18, 172, 36), "INSTALLED", MakeStyle(17, Good, TextAnchor.MiddleCenter, false, true));
+                else if (!vh.Restored) GUI.Label(new Rect(r.x + rowW - 190, r.y + 12, 172, 48), "Restore the vehicle first", MakeStyle(14, Muted, TextAnchor.MiddleCenter, true));
+                else
+                {
+                    bool afford = inv.CanAfford(job.Costs);
+                    Color old = GUI.backgroundColor; if (!afford) GUI.backgroundColor = new Color(0.72f, 0.55f, 0.55f, 1f);
+                    if (GUI.Button(new Rect(r.x + rowW - 190, r.y + 15, 172, 44), "Install", buttonCenter))
+                    {
+                        vh.TryUpgrade(job.Flag, inv, out string msg);
+                        game.Notify(msg);
+                    }
+                    GUI.backgroundColor = old;
+                }
+                cy += 80f;
+            }
+            GUI.Label(new Rect(x + 30, y + h - 44, w - 60, 22), "Aim at an abandoned camper or RV and press [E] for this list. On a restored vehicle press [U] to come back for upgrades.", tiny);
         }
 
         // ------------------------------------------------------------------------------------

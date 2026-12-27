@@ -86,6 +86,7 @@ namespace Vanlife
             transform.position = pos; Yaw = yaw; Pitch = pitch; verticalVel = 0f;
             transform.rotation = Quaternion.Euler(0, Yaw, 0); CamPivot.localRotation = Quaternion.Euler(Pitch, 0, 0);
             CC.enabled = was;
+            Physics.SyncTransforms();
         }
 
         public void ResetStats()
@@ -268,6 +269,7 @@ namespace Vanlife
         public bool StartDriving(VehicleHome vh)
         {
             if (vh == null || Driving != null || IsDead) return false;
+            if (!vh.Restored) { game.Notify($"The {vh.Def.Name} is abandoned. Restore it first."); return false; }
             if (game.Build != null && game.Build.IsBusy) return false;
             Driving = vh; vh.BeginDriving();
             CC.enabled = false; verticalVel = 0f; IsSwimming = false;
@@ -334,8 +336,19 @@ namespace Vanlife
                 if (vh != null)
                 {
                     targetVehicle = vh;
-                    PromptText = $"[E] Drive {vh.Def.Name}";
-                    TargetHint = vh.Def.Name + " — W/S drive, A/D steer, Space brake. Walk in at the rear to place furniture.";
+                    if (vh.Restorable && !vh.Restored)
+                    {
+                        var job = VehicleRestoreCatalog.Repairs[Mathf.Clamp(vh.RestoreStage, 0, VehicleRestoreCatalog.Repairs.Length - 1)];
+                        PromptText = $"[E] Restore {vh.Def.Name} — step {vh.RestoreStage + 1}/3: {job.Name}";
+                        TargetHint = $"Abandoned {vh.Def.Name} — needs {job.CostText()}. Press [E] for the repair list.";
+                    }
+                    else
+                    {
+                        PromptText = $"[E] Drive {vh.Def.Name}" + (vh.Restorable && !vh.HasAllUpgrades ? "     [U] Upgrades" : "");
+                        TargetHint = vh.Restorable
+                            ? vh.Def.Name + " — restored. [U] opens upgrades. W/S drive, A/D steer, Space brake."
+                            : vh.Def.Name + " — W/S drive, A/D steer, Space brake. Walk in at the rear to place furniture.";
+                    }
                 }
                 var ai = hit.collider.GetComponentInParent<AnimalAI>();
                 if (ai != null) TargetHint = ai.DisplayName + " — select the Stone Axe [1] and click to hunt.";
@@ -354,7 +367,13 @@ namespace Vanlife
             }
             if (Input.GetKeyDown(KeyCode.E) && interactCooldown <= 0f && targetVehicle != null && targetInteractable == null)
             {
-                if (StartDriving(targetVehicle!)) interactCooldown = 0.7f;
+                if (targetVehicle!.Restorable && !targetVehicle.Restored) { game.OpenRestore(targetVehicle); interactCooldown = 0.35f; }
+                else if (StartDriving(targetVehicle!)) interactCooldown = 0.7f;
+            }
+            if (Input.GetKeyDown(KeyCode.U) && interactCooldown <= 0f && targetVehicle != null && targetVehicle.Restorable && targetInteractable == null)
+            {
+                game.OpenRestore(targetVehicle!);
+                interactCooldown = 0.35f;
             }
             if (Input.GetKeyDown(KeyCode.E) && interactCooldown <= 0f && targetInteractable != null)
             {
