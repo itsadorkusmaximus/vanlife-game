@@ -1890,6 +1890,81 @@ namespace Vanlife
             b.CancelPlacement(true);
             Check(!b.GridVisible && (gridGo == null || !gridGo.activeInHierarchy), "placement grid hides when placement ends");
 
+            // 4b) Free-form build ([T]): the same pieces stay where the player aims, at any angle, without the grid.
+            {
+                Vector3 open = Vector3.zero; bool haveOpen = false;
+                for (int gz = -16; gz <= 60 && !haveOpen; gz += 4) for (int gx = -64; gx <= 64 && !haveOpen; gx += 4)
+                {
+                    if (gx > -34 && gx < 4 && gz > -64 && gz < -30) continue;    // keep clear of the other placement checks
+                    float h = WorldBuilder.HeightAt(gx, gz); if (h < WorldBuilder.WaterLevel + 1f) continue;
+                    bool flat = true;
+                    for (int sx = -1; sx <= 1 && flat; sx++) for (int sz = -1; sz <= 1 && flat; sz++) if (Mathf.Abs(WorldBuilder.HeightAt(gx + sx * 3f, gz + sz * 3f) - h) > 0.6f) flat = false;
+                    if (!flat) continue;
+                    if (gm.World.HasExcavationNear(new Vector3(gx, 0f, gz), 8f)) continue;
+                    if (Physics.OverlapBox(new Vector3(gx, h + 1.5f, gz), new Vector3(3.5f, 2f, 3.5f), Quaternion.identity, Layers.StructureBit | Layers.PlacedBit | Layers.InteractBit, QueryTriggerInteraction.Ignore).Length > 0) continue;
+                    open = new Vector3(gx, h, gz); haveOpen = true;
+                }
+                if (haveOpen)
+                {
+                    Vector3 aimPt = open + new Vector3(1.3f, 0f, -0.9f); aimPt.y = WorldBuilder.HeightAt(aimPt.x, aimPt.z);
+                    Vector3 feet0 = new Vector3(open.x + 6.3f, 0f, open.z + 7.1f); feet0.y = WorldBuilder.HeightAt(feet0.x, feet0.z) + 0.2f;
+                    Stand(feet0, aimPt);
+                    b.SetFreeForm(true);
+                    b.BeginPlacement(PlaceableCatalog.Get("foundation"));
+                    SetField(b, "ghostYaw", 30f);
+                    CallPrivate(b, "UpdateGhostPose");
+                    Physics.Raycast(p.Cam.transform.position, p.Cam.transform.forward, out RaycastHit fh, 13f, Layers.SurfaceMask, QueryTriggerInteraction.Ignore);
+                    Vector3 gp = b.GhostPosition;
+                    float offX = Mathf.Abs(gp.x - Mathf.Round(gp.x / 4f) * 4f), offZ = Mathf.Abs(gp.z - Mathf.Round(gp.z / 4f) * 4f);
+                    bool atAim = Vector3.Distance(new Vector3(gp.x, gp.y + 0.01f, gp.z), fh.point) < 0.06f;
+                    bool offGrid = offX > 0.05f || offZ > 0.05f;
+                    Check(b.FreeForm && b.GhostHasSurface && b.GhostValid && atAim && offGrid && Mathf.Abs(Mathf.DeltaAngle(b.GhostYaw, 30f)) < 0.5f,
+                        "free-form foundation ghost stays at the aim point (off the 4 m grid: " + offX.ToString("0.00") + "/" + offZ.ToString("0.00") + " m) and keeps the 30 degree angle: " + gp.ToString("0.00") + " yaw " + b.GhostYaw.ToString("0") + " " + b.GhostReason);
+                    int dynF = b.DynamicPieces.Count, woodF = inv.Count(ItemId.Wood);
+                    CallPrivate(b, "TryPlaceGhost");
+                    BuildingPiece? freeFound = b.DynamicPieces.Count > dynF ? b.DynamicPieces[b.DynamicPieces.Count - 1] : null;
+                    Vector3 ffp = freeFound != null ? freeFound.transform.position : Vector3.zero;
+                    Check(freeFound != null && freeFound.Def.Id == "foundation" && Mathf.Abs(Mathf.DeltaAngle(freeFound.transform.eulerAngles.y, 30f)) < 0.5f
+                        && Vector3.Distance(ffp, new Vector3(gp.x, gp.y, gp.z)) < 0.05f && inv.Count(ItemId.Wood) == woodF - 6,
+                        "free-form foundation is placed off-grid at 30 degrees and spends materials: " + ffp.ToString("0.00") + " yaw " + (freeFound != null ? freeFound.transform.eulerAngles.y.ToString("0") : "-"));
+                    // A wall on the free foundation: starts at its edge hit point and takes any angle (60 degrees).
+                    if (freeFound != null)
+                    {
+                        Vector3 top = freeFound.transform.position + Vector3.up * 0.25f;
+                        Vector3 wallAim = top + new Vector3(0.5f, 0f, 0.4f);
+                        Vector3 sFeet = new Vector3(wallAim.x + 3.6f, 0f, wallAim.z + 4.1f); sFeet.y = WorldBuilder.HeightAt(sFeet.x, sFeet.z) + 0.2f;
+                        Stand(sFeet, wallAim);
+                        b.BeginPlacement(PlaceableCatalog.Get("wall"));
+                        SetField(b, "ghostYaw", 60f);
+                        CallPrivate(b, "UpdateGhostPose");
+                        bool wallFree = b.GhostHasSurface && b.GhostValid && Mathf.Abs(Mathf.DeltaAngle(b.GhostYaw, 60f)) < 0.5f && Mathf.Abs(b.GhostPosition.y - (top.y + 0.002f)) < 0.05f;
+                        Log("FREEFORM foundation=" + ffp.ToString("0.00") + " yaw=" + freeFound.transform.eulerAngles.y.ToString("0") + " wallGhost=" + b.GhostPosition.ToString("0.00") + " yaw=" + b.GhostYaw.ToString("0") + " valid=" + b.GhostValid + " " + b.GhostReason);
+                        Check(wallFree, "free-form wall ghost stands on the free-form foundation at any angle: " + b.GhostPosition.ToString("0.00") + " yaw " + b.GhostYaw.ToString("0") + " " + b.GhostReason);
+                        if (wallFree)
+                        {
+                            int dynW = b.DynamicPieces.Count;
+                            CallPrivate(b, "TryPlaceGhost");
+                            BuildingPiece? freeWall = b.DynamicPieces.Count > dynW ? b.DynamicPieces[b.DynamicPieces.Count - 1] : null;
+                            Check(freeWall != null && freeWall.Def.Id == "wall" && Mathf.Abs(Mathf.DeltaAngle(freeWall.transform.eulerAngles.y, 60f)) < 0.5f && freeWall.Stability > 10f,
+                                "free-form wall is placed at 60 degrees on the foundation: " + (freeWall != null ? freeWall.transform.position.ToString("0.00") + " yaw " + freeWall.transform.eulerAngles.y.ToString("0") + " stability " + freeWall.Stability.ToString("0") + "%" : "none"));
+                            if (freeWall != null) b.RemovePiece(freeWall, 0.5f);
+                        }
+                    }
+                    if (freeFound != null) b.RemovePiece(freeFound, 0.5f);
+                    // Back to grid snap: the same foundation ghost locks to the nearest 4 m cell and 0 degrees.
+                    b.CancelPlacement(true); b.SetFreeForm(false);
+                    Stand(feet0, aimPt);
+                    b.BeginPlacement(PlaceableCatalog.Get("foundation"));
+                    SetField(b, "ghostYaw", 30f);
+                    CallPrivate(b, "UpdateGhostPose");
+                    Vector3 gp2 = b.GhostPosition;
+                    bool onGrid = Mathf.Abs(gp2.x - Mathf.Round(gp2.x / 4f) * 4f) < 0.02f && Mathf.Abs(gp2.z - Mathf.Round(gp2.z / 4f) * 4f) < 0.02f && Mathf.Abs(Mathf.DeltaAngle(b.GhostYaw, 0f)) < 0.5f;
+                    Check(!b.FreeForm && b.GhostHasSurface && onGrid, "grid snap is back after free-form: foundation ghost snaps to a 4 m cell corner: " + gp2.ToString("0.00") + " yaw " + b.GhostYaw.ToString("0"));
+                    b.CancelPlacement(true);
+                }
+                else Check(false, "open flat spot found for the free-form build check");
+            }
+
             // 5) Compact item placed on the camper floor through the same ghost code.
             VehicleHome? camper = gm.FindVehicle(1000);
             if (camper != null)

@@ -48,6 +48,15 @@ namespace Vanlife
         public float GhostYaw => ghostYaw;
         public bool InPlacement => CurrentDef != null && !IsMoving;
         public bool IsBusy => CurrentDef != null;
+        /// <summary>Free-form build: pieces go where you aim (position and angle) instead of the grid. False = grid snap.</summary>
+        public bool FreeForm { get; private set; }
+        /// <summary>Switches between grid snap and free-form building. [T] toggles it while placing.</summary>
+        public void SetFreeForm(bool on)
+        {
+            if (FreeForm == on) return;
+            FreeForm = on;
+            if (game != null) game.Notify(on ? "Free-form build is on: pieces stay where you aim and turn to any angle. Press [T] for grid snap." : "Grid snap build is on: pieces lock to the grid. Press [T] for free-form.", 2.8f);
+        }
 
         GameManager game = null!;
         PlayerController player = null!;
@@ -138,6 +147,7 @@ namespace Vanlife
         public void ResetForReload()
         {
             CancelPlacement(true);
+            FreeForm = false;
             dynamicPieces.Clear();
             occ.Clear();
             foreach (var p in staticPieces) occ[p.OccKey] = p;
@@ -152,15 +162,25 @@ namespace Vanlife
             if (game.Ui != null && game.Ui.ModalOpen) { HideGrid(); return; }
             if (!game.Started) return;
 
+            // [T] switches between grid snap and free-form building.
+            if (Input.GetKeyDown(KeyCode.T)) SetFreeForm(!FreeForm);
             // Rotate the ghost: R / Right arrow = clockwise, Q / Left arrow = counter-clockwise, mouse wheel = either.
             // Hold Shift for 15 degree steps on furniture; structures always turn in 90 degree steps.
-            float rotStep = CurrentDef.IsStructural || CurrentDef.CellSnap ? 90f : (Input.GetKey(KeyCode.LeftShift) ? 15f : 45f);
+            // Free-form: 15 degree steps (5 with Shift) and the ghost keeps turning while R / Q is held.
+            float rotStep = FreeForm ? (Input.GetKey(KeyCode.LeftShift) ? 5f : 15f) : (CurrentDef.IsStructural || CurrentDef.CellSnap ? 90f : (Input.GetKey(KeyCode.LeftShift) ? 15f : 45f));
             float rotDir = 0f;
             if (Input.GetKeyDown(KeyCode.R) || Input.GetKeyDown(KeyCode.RightArrow)) rotDir += 1f;
             if (Input.GetKeyDown(KeyCode.Q) || Input.GetKeyDown(KeyCode.LeftArrow)) rotDir -= 1f;
             float wheel = Input.GetAxis("Mouse ScrollWheel");
             if (Mathf.Abs(wheel) > 0.01f) rotDir += wheel > 0f ? 1f : -1f;
             if (rotDir != 0f) ghostYaw = Mathf.Repeat(ghostYaw + rotDir * rotStep, 360f);
+            if (FreeForm)
+            {
+                float hold = 0f;
+                if (Input.GetKey(KeyCode.R) || Input.GetKey(KeyCode.RightArrow)) hold += 1f;
+                if (Input.GetKey(KeyCode.Q) || Input.GetKey(KeyCode.LeftArrow)) hold -= 1f;
+                if (hold != 0f) ghostYaw = Mathf.Repeat(ghostYaw + hold * 75f * Time.deltaTime, 360f);
+            }
             if (Input.GetKeyDown(KeyCode.X) && !IsMoving) TryRemoveAimedPiece();
 
             UpdateGhostPose();
@@ -241,6 +261,23 @@ namespace Vanlife
             if (CurrentDef == null || !GhostHasSurface) { HideGrid(); return; }
             EnsureGridObjects();
             var def = CurrentDef;
+            if (FreeForm)
+            {
+                // Free-form: no grid lines, only the outline of the footprint under the ghost.
+                if (gridLinesGo != null) gridLinesGo.SetActive(false);
+                Quaternion fq = Quaternion.Euler(0f, ghostYaw, 0f);
+                Vector3 fc = new Vector3(ghostPos.x, ghostPos.y + 0.03f, ghostPos.z);
+                Vector3 fr = fq * Vector3.right * Mathf.Max(0.1f, def.Footprint.x * 0.5f), ff = fq * Vector3.forward * Mathf.Max(0.1f, def.Footprint.y * 0.5f);
+                Vector3[] fv = new Vector3[4];
+                fv[0] = fc - fr - ff; fv[1] = fc + fr - ff; fv[2] = fc + fr + ff; fv[3] = fc - fr + ff;
+                gridCellMesh!.Clear(); gridCellMesh.vertices = fv; gridCellMesh.triangles = new[] { 0, 2, 1, 0, 3, 2 };
+                gridCellMesh.RecalculateNormals(); gridCellMesh.RecalculateBounds();
+                gridCellRend!.sharedMaterial = GhostValid ? AssetLibrary.GhostGreen : AssetLibrary.GhostRed;
+                gridCellGo!.SetActive(true);
+                GridCellCenter = new Vector3(ghostPos.x, ghostPos.y, ghostPos.z);
+                GridVisible = true;
+                return;
+            }
             float y = ghostPos.y + 0.03f;
             Quaternion q = Quaternion.Euler(0f, ghostYaw, 0f);
             Vector3 cellCenter; float cellHX, cellHZ;
@@ -314,7 +351,10 @@ namespace Vanlife
                     ghostPos = pos; ghostYaw = yaw; GhostHasSurface = true; GhostReason = "";
                     ghostRot = Quaternion.Euler(0, ghostYaw, 0);
                     var key = MakeKey(def.PieceType, ghostPos);
-                    if (occ.ContainsKey(key)) { GhostValid = false; GhostReason = "That space is already occupied. Press R to rotate."; }
+                    // Basements, bunkers and indoor stairs always sit on the grid; other pieces are free in free-form mode.
+                    bool gridPiece = !FreeForm || def.CellSnap || def.Excavation > 0f;
+                    if (gridPiece && occ.ContainsKey(key)) { GhostValid = false; GhostReason = "That space is already occupied. Press R to rotate."; }
+                    else if (!gridPiece && !StructureSpaceFree(def, ghostPos, yaw)) { GhostValid = false; GhostReason = "Space is blocked here. Rotate the piece or aim at open ground."; }
                     else if (IsMoving) { GhostValid = true; }
                     else if (!game.Inventory.CanAfford(def.Costs)) { GhostValid = false; GhostReason = "Not enough materials: " + def.CostText(); }
                     else if (def.PieceType == BuildPieceType.Foundation)
@@ -354,23 +394,32 @@ namespace Vanlife
                     ghostYaw = SnapYawToSurface(wvh != null ? wvh.transform.eulerAngles.y : 0f, Mathf.Atan2(n0.x, n0.z) * Mathf.Rad2Deg);
                     Vector3 nrm = Quaternion.Euler(0f, ghostYaw, 0f) * Vector3.forward;
                     Vector3 wp = hit.point;
-                    if (wvh != null)
+                    if (!FreeForm)
                     {
-                        Vector3 local = wvh.transform.InverseTransformPoint(wp);
-                        local.x = Mathf.Round(local.x * 8f) / 8f;
-                        local.z = Mathf.Round(local.z * 8f) / 8f;
-                        wp = wvh.transform.TransformPoint(local);
+                        if (wvh != null)
+                        {
+                            Vector3 local = wvh.transform.InverseTransformPoint(wp);
+                            local.x = Mathf.Round(local.x * 8f) / 8f;
+                            local.z = Mathf.Round(local.z * 8f) / 8f;
+                            wp = wvh.transform.TransformPoint(local);
+                        }
+                        else
+                        {
+                            Vector3 tangent = Vector3.Cross(Vector3.up, nrm);
+                            float s = Vector3.Dot(wp, tangent), sSnap = Mathf.Round(s * 4f) / 4f;
+                            wp += tangent * (sSnap - s);
+                        }
+                        // Stay flush against the wall face after sliding along it, then push out by half the depth.
+                        wp -= n0 * Vector3.Dot(wp - hit.point, n0);
                     }
-                    else
-                    {
-                        Vector3 tangent = Vector3.Cross(Vector3.up, nrm);
-                        float s = Vector3.Dot(wp, tangent), sSnap = Mathf.Round(s * 4f) / 4f;
-                        wp += tangent * (sSnap - s);
-                    }
-                    // Stay flush against the wall face after sliding along it, then push out by half the depth.
-                    wp -= n0 * Vector3.Dot(wp - hit.point, n0);
                     Vector3 wallWorld = wp + nrm * (Mathf.Max(0.08f, def.Footprint.y) * 0.5f + 0.015f);
                     wallWorld.y = baseY + def.MountY;
+                    if (FreeForm && wbp != null)
+                    {
+                        // Free-form: the item hangs at the height you aim at, kept inside the wall.
+                        float span = Mathf.Max(0.02f, (wbp.TopY - baseY) - def.Height - 0.02f);
+                        wallWorld.y = baseY + Mathf.Clamp(hit.point.y - baseY - def.Height * 0.5f, 0.02f, span);
+                    }
                     ghostPos = wallWorld; ghostRot = Quaternion.Euler(0f, ghostYaw, 0f);
                     ghostSurfaceVehicle = wvh; GhostHasSurface = true;
                     if (!IsMoving && !game.Inventory.CanAfford(def.Costs)) { GhostValid = false; GhostReason = "Not enough materials: " + def.CostText(); return; }
@@ -421,8 +470,14 @@ namespace Vanlife
                 Vector3 p = hit.point;
                 // On the ground the item is centred on the aimed spot (0.25 m grid). Inside a vehicle it
                 // snaps in the vehicle's own space, so it also works when the vehicle is parked at an angle.
+                // Free-form: the item sits exactly where the player aims, at any angle.
                 Vector3 ghostWorld;
-                if (vh != null)
+                if (FreeForm)
+                {
+                    ghostWorld = new Vector3(p.x, p.y + 0.004f, p.z);
+                    ghostYaw = Mathf.Repeat(ghostYaw, 360f);
+                }
+                else if (vh != null)
                 {
                     Vector3 local = vh.transform.InverseTransformPoint(p);
                     local.x = Mathf.Round((local.x - 0.005f) * 8f) / 8f;
@@ -448,6 +503,16 @@ namespace Vanlife
             }
         }
 
+        /// <summary>Free-form placement: true when no building piece or placed item is in the way of this piece.</summary>
+        bool StructureSpaceFree(PlaceableDef def, Vector3 pos, float yaw)
+        {
+            // The box starts a little above the base, so the floor or foundation the piece rests on is not in the way.
+            float bottom = 0.35f, top = Mathf.Max(0.45f, def.Height - 0.05f);
+            Vector3 center = pos + Vector3.up * ((bottom + top) * 0.5f);
+            Vector3 half = new Vector3(Mathf.Max(0.04f, def.Footprint.x * 0.5f * 0.8f), Mathf.Max(0.03f, (top - bottom) * 0.5f), Mathf.Max(0.04f, def.Footprint.y * 0.5f * 0.8f));
+            return Physics.OverlapBox(center, half, Quaternion.Euler(0f, yaw, 0f), Layers.BuildBlockMask, QueryTriggerInteraction.Ignore).Length == 0;
+        }
+
         bool PlacedFootprintFree(PlaceableDef def, Vector3 pos, Quaternion rot)
         {
             // 0.8 leaves a small tolerance for walls and neighbours, so furniture can also stand against a
@@ -468,13 +533,14 @@ namespace Vanlife
 
         Vector3 SnapVehicle(Vector3 hitPoint, float yaw, out float roundedYaw)
         {
+            if (FreeForm) { roundedYaw = Mathf.Repeat(ghostYaw, 360f); return hitPoint; }
             roundedYaw = Mathf.Round(ghostYaw / 45f) * 45f;
             return new Vector3(Mathf.Round(hitPoint.x / 2f) * 2f, hitPoint.y, Mathf.Round(hitPoint.z / 2f) * 2f);
         }
 
         bool FindVehicleSpot(Ray ray, PlaceableDef def, out Vector3 pos, out float yaw, out string reason)
         {
-            yaw = Mathf.Round(ghostYaw / 45f) * 45f; pos = Vector3.zero; reason = "Aim at flat ground";
+            yaw = FreeForm ? Mathf.Repeat(ghostYaw, 360f) : Mathf.Round(ghostYaw / 45f) * 45f; pos = Vector3.zero; reason = "Aim at flat ground";
             var hits = SortedHits(ray, 13f, Layers.GroundBit);
             if (hits.Length == 0) return false;
             var hit = hits[0];
@@ -521,6 +587,7 @@ namespace Vanlife
                         yaw = 0f; return true;
                     }
                     baseY = hit.point.y - 0.01f;
+                    if (FreeForm) { pos = new Vector3(hit.point.x, baseY, hit.point.z); yaw = Mathf.Repeat(ghostYaw, 360f); return true; }
                     pos = new Vector3(Mathf.Round(hit.point.x / 4f) * 4f, baseY, Mathf.Round(hit.point.z / 4f) * 4f);
                     yaw = 0f; return true;
                 }
@@ -534,10 +601,13 @@ namespace Vanlife
                             baseY = bp.FloorTopY;
                             if (horizontalGhost)
                             {
+                                // Free-form: floors, roofs and walls stay where the player aims, at any angle.
+                                if (FreeForm) { pos = new Vector3(hit.point.x, baseY + 0.002f, hit.point.z); yaw = Mathf.Repeat(ghostYaw, 360f); return true; }
                                 // Floors and roofs go on top of a cell or on top of a wall cell, always over the cell centre.
                                 pos = bp.Def.IsWallLike ? SnapHorizontalNearPlayer(hit.point, true) : SnapHorizontal(hit.point);
                                 pos.y = baseY + 0.002f; yaw = 0f; return true;
                             }
+                            if (FreeForm) { pos = new Vector3(hit.point.x, baseY + 0.002f, hit.point.z); yaw = Mathf.Repeat(ghostYaw, 360f); return true; }
                             // Walls, doors and windows snap to the nearest cell edge on top of a foundation or floor.
                             SnapWall(hit.point, baseY + 0.002f, out pos, out yaw);
                             return true;
@@ -546,6 +616,7 @@ namespace Vanlife
                     else if (bp.Def.IsWallLike && horizontalGhost)
                     {
                         baseY = bp.FloorTopY;
+                        if (FreeForm) { pos = new Vector3(hit.point.x, baseY + 0.002f, hit.point.z); yaw = Mathf.Repeat(ghostYaw, 360f); return true; }
                         pos = SnapHorizontalNearPlayer(hit.point, true);
                         pos.y = baseY + 0.002f; yaw = 0f; return true;
                     }
@@ -566,6 +637,7 @@ namespace Vanlife
                 if ((hit.collider.gameObject.layer == Layers.Ground || hit.collider.gameObject.layer == Layers.Surface) && hit.normal.y > 0.58f)
                 {
                     baseY = hit.point.y - 0.005f;
+                    if (FreeForm) { pos = new Vector3(hit.point.x, baseY, hit.point.z); yaw = Mathf.Repeat(ghostYaw, 360f); return true; }
                     if (def.IsHorizontal) { pos = SnapHorizontal(hit.point); pos.y = baseY; yaw = 0f; return true; }
                     return SnapWall(hit.point, baseY, out pos, out yaw);
                 }
@@ -823,7 +895,9 @@ namespace Vanlife
 
             if (def.IsStructural)
             {
-                if (occ.ContainsKey(MakeKey(def.PieceType, ghostPos))) { game.Inventory.Refund(def.Costs, 1f); game.Notify("That space was just occupied."); return; }
+                bool gridPiece = !FreeForm || def.CellSnap || def.Excavation > 0f;
+                if (gridPiece && occ.ContainsKey(MakeKey(def.PieceType, ghostPos))) { game.Inventory.Refund(def.Costs, 1f); game.Notify("That space was just occupied."); return; }
+                if (!gridPiece && !StructureSpaceFree(def, ghostPos, ghostYaw)) { game.Inventory.Refund(def.Costs, 1f); game.Notify("Space is blocked here. Rotate the piece or aim at open ground."); return; }
                 float stability = 100f;
                 if (!CanAddStructural(def, ghostPos, ghostYaw, out stability, out string why)) { game.Inventory.Refund(def.Costs, 1f); game.Notify(why); return; }
                 var piece = VisualFactory.CreateStructureVisual(def, ghostPos, ghostYaw, game.DynamicStructureRoot, false);

@@ -576,7 +576,7 @@ namespace Vanlife
             GUI.Label(new Rect(40, VH - 92, 564, 22), "Tab tablet · B build · Wheel/1-6 slot · R reload · X remove · F5/F9 save/load · Esc", tiny);
             var bld = game.Build;
             string line3 = bld != null && bld.IsBusy
-                ? "Placing: LMB place · R / Wheel / Arrows rotate · Shift = 15° · X demolish · Esc cancel"
+                ? "Placing: LMB place · R / Wheel rotate · T free-form / grid · Shift = 15° · X demolish · Esc cancel"
                 : p.Driving != null ? "Driving: W/S drive · A/D steer · Space brake · H rescue gear · E exit" : "Aim at a camper, RV, crate, chest, workbench or villager and press E.";
             GUI.Label(new Rect(40, VH - 70, 564, 22), line3, tiny);
 
@@ -614,11 +614,13 @@ namespace Vanlife
             {
                 var b = game.Build; var def = b.CurrentDef!;
                 string line1, line2; Color color2;
-                if (b.IsMoving) { line1 = $"MOVING {def.Name.ToUpperInvariant()}    [LMB] Place    [R / Wheel] Rotate    [Esc / RMB] Cancel"; }
-                else { line1 = $"PLACING {def.Name.ToUpperInvariant()}    [LMB] Place    [R / Wheel] Rotate    [Esc / RMB] Cancel"; }
+                string mode = b.FreeForm ? "FREE-FORM" : "GRID SNAP";
+                if (b.IsMoving) { line1 = $"MOVING {def.Name.ToUpperInvariant()}    [LMB] Place    [R / Wheel] Rotate    [T] {mode}    [Esc / RMB] Cancel"; }
+                else { line1 = $"PLACING {def.Name.ToUpperInvariant()}    [LMB] Place    [R / Wheel] Rotate    [T] {mode}    [Esc / RMB] Cancel"; }
                 if (!b.GhostHasSurface) { line2 = b.GhostReason; color2 = Bad; }
                 else if (!b.GhostValid) { line2 = b.GhostReason; color2 = Bad; }
                 else if (b.IsMoving) { line2 = "Position is free.  Green cell = placed here."; color2 = Good; }
+                else if (b.FreeForm) { line2 = def.IsStructural ? $"Cost: {def.CostText()}    ·    Stability {Mathf.RoundToInt(b.GhostStability)}%    ·    Free-form: stays where you aim, at any angle" : $"Cost: {def.CostText()}    ·    Free-form: stays where you aim, at any angle"; color2 = Good; }
                 else if (def.IsStructural) { line2 = $"Cost: {def.CostText()}    ·    Stability {Mathf.RoundToInt(b.GhostStability)}%    ·    Snaps to the grid cell shown in green"; color2 = Good; }
                 else { line2 = $"Cost: {def.CostText()}    ·    Position is free    ·    Snaps to the fine grid shown on the surface"; color2 = Good; }
                 // Sits above the hotbar and its "Selected" line so the cost and reason stay readable.
@@ -1190,7 +1192,7 @@ namespace Vanlife
                 { "Tab or I", "Open or close the tablet (backpack and crafting)" }, { "B", "Open or close the tablet build app" },
                 { "Esc", "Close the tablet, cancel placement, step back, or pause" }, { "L", "Lock or unlock a door you aim at" },
                 { "U", "Open the tablet restore app for the vehicle you aim at" }, { "R / Wheel", "Rotate the ghost while placing (Shift = 15° steps)" },
-                { "Left / Right", "Rotate the ghost while placing" }, { "F5 / F9", "Quick save / quick load" },
+                { "T (placing)", "Switch grid snap / free-form build: free-form keeps the piece where you aim, at any angle" }, { "F5 / F9", "Quick save / quick load" },
                 { "W S / A D", "While driving: drive or reverse / steer" }, { "Space", "While driving: brake" },
                 { "H (driving)", "Rescue gear: winch the vehicle to open ground (3 uses)" }, { "Right mouse", "Cancel placement" },
             };
