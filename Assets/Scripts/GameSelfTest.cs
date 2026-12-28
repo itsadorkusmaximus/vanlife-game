@@ -2238,14 +2238,17 @@ namespace Vanlife
                 }
                 int puffsDrive = PuffFx.Emitted - puffs0;
                 bool lampsOff = !rover.BrakeLightsOn && rover.BrakeLightMaterial == AssetLibrary.TailLightOn;
+                int skids0 = FootprintFx.Skids;
                 for (int i = 0; i < 8; i++) rover.DriveStep(1f / 60f, 0f, 0f, true);
                 bool lampsOn = rover.BrakeLightsOn && rover.BrakeLightMaterial == AssetLibrary.BrakeLightOn;
+                int skids = FootprintFx.Skids - skids0;
                 for (int i = 0; i < 8; i++) rover.DriveStep(1f / 60f, 0f, 0f, false);
                 bool lampsBack = !rover.BrakeLightsOn && rover.BrakeLightMaterial == AssetLibrary.TailLightOn;
-                Log("VEHREAL puffs=" + puffsDrive + " pitch=" + maxPitch.ToString("0.00") + " roll=" + maxRoll.ToString("0.00") + " lamps=" + lampsOff + "/" + lampsOn + "/" + lampsBack);
+                Log("VEHREAL puffs=" + puffsDrive + " pitch=" + maxPitch.ToString("0.00") + " roll=" + maxRoll.ToString("0.00") + " lamps=" + lampsOff + "/" + lampsOn + "/" + lampsBack + " skids=" + skids);
                 Check(puffsDrive >= 4 && maxPitch < -0.1f && maxRoll > 0.1f,
                     "driving camper kicks up tyre dust and exhaust smoke and its body leans: puffs +" + puffsDrive + " nose-up pitch " + maxPitch.ToString("0.00") + " turn roll " + maxRoll.ToString("0.00"));
                 Check(lampsOff && lampsOn && lampsBack, "brake lamps: tail light while driving, bright brake light on [Space], tail light again after: " + lampsOff + "/" + lampsOn + "/" + lampsBack);
+                Check(skids >= 2, "hard braking leaves dark tyre skid marks on the ground: " + skids + " marks");
                 rover.ResetToHome(); rover.SetCondition(77f); Physics.SyncTransforms();
             }, "vehicle realism check");
 
@@ -2259,6 +2262,76 @@ namespace Vanlife
                 int prints = FootprintFx.Laid - laid0, apuffs = PuffFx.Emitted - apuffs0;
                 Log("ANIMALREAL prints=" + prints + " puffs=" + apuffs + " live=" + FootprintFx.Live + " deer=" + (deer != null ? deer.transform.position.ToString("0.0") : "-"));
                 Check(deer != null && prints >= 2 && apuffs >= 2, "a running deer leaves hoof prints (" + prints + ") and kicks up dust puffs (" + apuffs + ")");
+            }
+
+            // Campfires and fireplaces send up smoke puffs.
+            {
+                PlacedObject? fire = null; int emitters = 0;
+                foreach (var o in gm.PlacedObjects)
+                {
+                    if (o == null) continue;
+                    if (o.GetComponentInChildren<SmokeEmitter>() != null) emitters++;
+                    if (fire == null && o.Def != null && o.Def.Device == DeviceType.Campfire) fire = o;
+                }
+                int smoke0 = PuffFx.Emitted;
+                float until = Time.time + 1.3f;
+                while (Time.time < until) yield return null;
+                int smoke = PuffFx.Emitted - smoke0;
+                Log("SMOKE fire=" + (fire != null) + " emitted+" + smoke + " emitters=" + emitters);
+                Check(fire != null && fire.GetComponentInChildren<SmokeEmitter>() != null && emitters >= 1 && smoke >= 2,
+                    "campfires and fireplaces send up smoke puffs: emitters " + emitters + ", new puffs " + smoke);
+            }
+
+            // Predator and prey: with no player in sight a wolf hunts a deer, the deer bolts from the wolf,
+            // and a hurt deer warns the rest of the herd.
+            {
+                Vector3 huntSpot = Vector3.zero; bool haveHunt = false;
+                for (int gx = -40; gx <= 40 && !haveHunt; gx += 4) for (int gz = -64; gz <= -44 && !haveHunt; gz += 4)
+                {
+                    if (gx >= -12 && gx <= 0) continue;
+                    float h = WorldBuilder.HeightAt(gx, gz); if (h < WorldBuilder.WaterLevel + 1f) continue;
+                    bool flat = true;
+                    for (int sx = -1; sx <= 1 && flat; sx++) for (int sz = -1; sz <= 1 && flat; sz++) if (Mathf.Abs(WorldBuilder.HeightAt(gx + sx * 3f, gz + sz * 3f) - h) > 0.6f) flat = false;
+                    if (!flat) continue;
+                    if (gm.World.HasExcavationNear(new Vector3(gx, 0f, gz), 8f)) continue;
+                    if (Physics.OverlapBox(new Vector3(gx, h + 1.5f, gz), new Vector3(3f, 2f, 3f), Quaternion.identity, Layers.StructureBit | Layers.PlacedBit | Layers.InteractBit, QueryTriggerInteraction.Ignore).Length > 0) continue;
+                    // No wild animal within the wolf's 22 m hunt range, so the test deer is the nearest prey.
+                    bool nearAnimal = false;
+                    foreach (var a0 in gm.World.Animals) if (a0 != null && (a0.transform.position - new Vector3(gx, h, gz)).sqrMagnitude < 27f * 27f) { nearAnimal = true; break; }
+                    if (nearAnimal) continue;
+                    huntSpot = new Vector3(gx, h, gz); haveHunt = true;
+                }
+                if (haveHunt)
+                {
+                    // Keep the player far away, so the wolf picks the deer and not the player.
+                    Vector3 playerBack = p.transform.position; float yawBack = p.Yaw, pitchBack = p.Pitch;
+                    float awayX = huntSpot.x + 40f, awayZ = huntSpot.z - 26f;
+                    Stand(new Vector3(awayX, WorldBuilder.HeightAt(awayX, awayZ) + 0.15f, awayZ), new Vector3(huntSpot.x, huntSpot.y + 0.5f, huntSpot.z));
+                    AnimalAI Make(string species, Vector3 at)
+                    {
+                        float gy = WorldBuilder.HeightAt(at.x, at.z) + 0.08f;
+                        var go = new GameObject(species + "_Test"); go.transform.position = new Vector3(at.x, gy, at.z);
+                        var ai = go.AddComponent<AnimalAI>(); ai.Initialize(species, go.transform.position); gm.World.Animals.Add(ai); return ai;
+                    }
+                    var wolf = Make("Wolf", huntSpot + new Vector3(0f, 0f, -8f));
+                    var target = Make("Deer", huntSpot + new Vector3(0f, 0f, 1.5f));
+                    var herd = Make("Deer", huntSpot + new Vector3(18f, 0f, 10f));
+                    wolf.BeginHuntNow(); herd.BeginHuntNow();
+                    float dist0 = Vector3.Distance(wolf.transform.position, target.transform.position);
+                    float until = Time.time + 1.8f;
+                    while (Time.time < until) yield return null;
+                    float dist1 = Vector3.Distance(wolf.transform.position, target.transform.position);
+                    bool herdBefore = herd.IsFleeing;
+                    Log("HUNT wolfPrey=" + (wolf.Prey != null ? wolf.Prey.Species : "-") + " dist " + dist0.ToString("0.0") + "->" + dist1.ToString("0.0") + " deerFlee=" + target.IsFleeing + " herdBefore=" + herdBefore + " spot=" + huntSpot.ToString("0.0"));
+                    Check(wolf.Prey == target && dist1 < dist0 - 0.4f, "a wolf hunts the nearest deer when the player is far: chase distance " + dist0.ToString("0.0") + " -> " + dist1.ToString("0.0") + " m, prey " + (wolf.Prey != null ? wolf.Prey.Species : "none"));
+                    Check(target.IsFleeing, "a deer bolts away from a wolf that comes close");
+                    target.DamageFrom(1f, target.transform.position + Vector3.forward * 3f);
+                    Check(!herdBefore && herd.IsFleeing, "a hurt deer warns the herd: the second deer bolts at once (before " + herdBefore + ", after " + herd.IsFleeing + ")");
+                    foreach (var a in new[] { wolf, target, herd }) { if (a != null) { gm.World.Animals.Remove(a); UnityEngine.Object.Destroy(a.gameObject); } }
+                    p.Teleport(playerBack, yawBack, pitchBack);
+                    yield return null;
+                }
+                else Check(false, "open flat spot found for the wolf hunt check");
             }
 
             // Basements and bunkers: both dig a 4 x 4 m room 3 m under the ground, with a real hole in the terrain mesh.

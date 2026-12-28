@@ -501,6 +501,8 @@ namespace Vanlife
             var light = AddPointLight(t, "FireLight", new Vector3(0f, 0.65f, 0f), new Color(1f, 0.52f, 0.22f), 9f, 3.4f);
             light.enabled = true;
             var flick = light.gameObject.AddComponent<FireFlicker>(); flick.fireLight = light; flick.baseIntensity = 3.4f;
+            // Wood smoke rises from the fire and thins out in the air.
+            var smoke = t.gameObject.AddComponent<SmokeEmitter>(); smoke.LocalOffset = new Vector3(0f, 0.55f, 0f); smoke.Size = 0.3f; smoke.Interval = 0.24f;
         }
 
         static void BuildChest(Transform t)
@@ -1142,6 +1144,8 @@ namespace Vanlife
             var light = AddPointLight(t, "FireLight", new Vector3(0f, 0.55f, 0.32f), new Color(1f, 0.52f, 0.22f), 11f, 3.8f);
             light.enabled = true;
             var flick = light.gameObject.AddComponent<FireFlicker>(); flick.fireLight = light; flick.baseIntensity = 3.8f;
+            // The smoke rises out of the firebox, past the mantel.
+            var smoke = t.gameObject.AddComponent<SmokeEmitter>(); smoke.LocalOffset = new Vector3(0f, 1.45f, 0.03f); smoke.Size = 0.26f; smoke.Interval = 0.3f; smoke.Spread = 0.05f;
         }
 
         static void BuildPorchLantern(Transform t)

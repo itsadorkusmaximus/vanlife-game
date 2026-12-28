@@ -147,7 +147,7 @@ namespace Vanlife
         // Realism details: brake lamps that glow when stopping, body lean on the throttle and in turns, tyre dust and exhaust smoke.
         public bool BrakeLightsOn { get; private set; }
         Renderer[] brakeRenderers = System.Array.Empty<Renderer>();
-        float leanRoll, leanPitch, prevSpeed, dustTimer, exhaustTimer;
+        float leanRoll, leanPitch, prevSpeed, dustTimer, exhaustTimer, skidDist = 0.34f;
         public float BodyLeanRoll => leanRoll;
         public float BodyLeanPitch => leanPitch;
         public Material? BrakeLightMaterial => brakeRenderers.Length > 0 && brakeRenderers[0] != null ? brakeRenderers[0].sharedMaterial : null;
@@ -593,6 +593,23 @@ namespace Vanlife
                     PuffFx.Dust(e, 0.2f + Random.value * 0.08f, new Color(0.32f, 0.32f, 0.34f, 0.5f), 0.8f, -forward * 0.8f + Vector3.up * 0.5f);
                 }
             }
+            // Hard braking or a fast turn leaves dark tyre marks on the ground behind the rear wheels.
+            bool skidding = (brake && Mathf.Abs(Speed) > 3f) || (Mathf.Abs(steerIn) > 0.55f && Mathf.Abs(Speed) > 6.5f);
+            if (skidding)
+            {
+                skidDist += Mathf.Abs(Speed) * dt;
+                if (skidDist >= 0.34f)
+                {
+                    skidDist = 0f;
+                    for (int s = -1; s <= 1; s += 2)
+                    {
+                        Vector3 w = next - forward * (HalfLength - 0.25f) + yawRot * new Vector3(s * HalfWidth * 0.82f, 0f, 0f);
+                        float wy = WorldBuilder.HeightAt(w.x, w.z);
+                        FootprintFx.LaySkid(new Vector3(w.x, wy + 0.025f, w.z), DriveYaw, 0.24f, 1.2f, new Color(0.045f, 0.045f, 0.05f, 0.82f));
+                    }
+                }
+            }
+            else skidDist = 0.34f;
             // A moving vehicle scares nearby wildlife into running clear of its path.
             AnimalAI.ScareFromTraffic(new Vector3(next.x, pos.y, next.z), 13f, Mathf.Abs(Speed));
             ApplyWheelPose();
@@ -1148,36 +1165,52 @@ namespace Vanlife
         }
     }
 
-    /// <summary>Fading hoof and paw prints that animals leave on soft ground. A pool of 96 flat decals.</summary>
+    /// <summary>Fading ground decals: hoof and paw prints that animals leave, and dark tyre marks from hard braking. A pool of 128 flat quads.</summary>
     public static class FootprintFx
     {
         /// <summary>Total number of prints laid so far (used by the self test).</summary>
         public static int Laid;
+        /// <summary>Total number of tyre skid marks laid so far (used by the self test).</summary>
+        public static int Skids;
         public static int Live { get; private set; }
-        const int Max = 96;
+        const int Max = 128;
         const float Life = 35f;
         static Transform[] pool = System.Array.Empty<Transform>();
         static Renderer[] rends = System.Array.Empty<Renderer>();
-        static float[] born = System.Array.Empty<float>();
+        static float[] born = System.Array.Empty<float>(), lives = System.Array.Empty<float>();
+        static Color[] cols = System.Array.Empty<Color>();
         static int next;
         static MaterialPropertyBlock? block;
 
-        public static void Lay(Vector3 pos, float yaw, float size, Color tint)
+        /// <summary>A hoof or paw print. It fades out over its life (about 35 s).</summary>
+        public static void Lay(Vector3 pos, float yaw, float size, Color tint, float life = Life)
         {
             if (pool.Length == 0) Build();
             int i = next; next = (next + 1) % Max;
             var t = pool[i];
             t.position = pos; t.rotation = Quaternion.Euler(0f, yaw, 0f);
             t.localScale = new Vector3(size * 0.8f, 1f, size * 1.25f);
-            born[i] = Time.time;
+            born[i] = Time.time; lives[i] = life; cols[i] = tint;
             Laid++;
+        }
+
+        /// <summary>A stretched dark tyre mark. It fades out over its life (about 22 s).</summary>
+        public static void LaySkid(Vector3 pos, float yaw, float width, float length, Color tint, float life = 22f)
+        {
+            if (pool.Length == 0) Build();
+            int i = next; next = (next + 1) % Max;
+            var t = pool[i];
+            t.position = pos; t.rotation = Quaternion.Euler(0f, yaw, 0f);
+            t.localScale = new Vector3(width, 1f, length);
+            born[i] = Time.time; lives[i] = life; cols[i] = tint;
+            Skids++;
         }
 
         static void Build()
         {
             AssetLibrary.EnsureReady();
             var root = new GameObject("Footprints").transform;
-            pool = new Transform[Max]; rends = new Renderer[Max]; born = new float[Max];
+            pool = new Transform[Max]; rends = new Renderer[Max]; born = new float[Max]; lives = new float[Max]; cols = new Color[Max];
             block = new MaterialPropertyBlock();
             for (int i = 0; i < Max; i++)
             {
@@ -1188,7 +1221,7 @@ namespace Vanlife
                 r.sharedMaterial = AssetLibrary.Footprint;
                 r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false;
                 go.SetActive(false);
-                pool[i] = go.transform; rends[i] = r; born[i] = -Life;
+                pool[i] = go.transform; rends[i] = r; born[i] = -Life; lives[i] = Life; cols[i] = new Color(0.13f, 0.09f, 0.06f, 0.62f);
             }
         }
 
@@ -1214,12 +1247,14 @@ namespace Vanlife
             int live = 0; float now = Time.time;
             for (int i = 0; i < pool.Length; i++)
             {
+                float life = lives[i] > 0.01f ? lives[i] : Life;
                 float age = now - born[i];
-                if (age < 0f || age > Life) { if (pool[i].gameObject.activeSelf) pool[i].gameObject.SetActive(false); continue; }
+                if (age < 0f || age > life) { if (pool[i].gameObject.activeSelf) pool[i].gameObject.SetActive(false); continue; }
                 live++;
                 if (!pool[i].gameObject.activeSelf) pool[i].gameObject.SetActive(true);
-                float k = Mathf.Clamp01(1f - age / Life);
-                block!.SetColor("_BaseColor", new Color(0.13f, 0.09f, 0.06f, 0.62f * k));
+                float k = Mathf.Clamp01(1f - age / life);
+                Color c = cols[i];
+                block!.SetColor("_BaseColor", new Color(c.r, c.g, c.b, c.a * k));
                 rends[i].SetPropertyBlock(block);
             }
             Live = live;
@@ -1229,8 +1264,30 @@ namespace Vanlife
         {
             if (pool.Length == 0) return;
             float now = Time.time;
-            for (int i = 0; i < pool.Length; i++) { born[i] = -Life; if (pool[i].gameObject.activeSelf) pool[i].gameObject.SetActive(false); }
+            for (int i = 0; i < pool.Length; i++) { born[i] = -Life; lives[i] = Life; if (pool[i].gameObject.activeSelf) pool[i].gameObject.SetActive(false); }
             Live = 0;
+        }
+    }
+
+    /// <summary>Smoke from a campfire or a fireplace: grey puffs that rise and thin out. Put it on the visual root of a fire.</summary>
+    public class SmokeEmitter : MonoBehaviour
+    {
+        public Vector3 LocalOffset = new Vector3(0f, 0.55f, 0f);
+        public float Interval = 0.22f, Size = 0.34f, Life = 3.0f, Spread = 0.07f;
+        public Vector3 Drift = new Vector3(0.1f, 0.72f, 0.04f);
+        public Color Tint = new Color(0.62f, 0.62f, 0.64f, 0.34f);
+        float timer;
+
+        void OnEnable() { timer = Random.Range(0f, Interval); }
+
+        void Update()
+        {
+            timer -= Time.deltaTime;
+            if (timer > 0f) return;
+            timer = Interval * Random.Range(0.8f, 1.3f);
+            Vector3 p = transform.TransformPoint(LocalOffset) + new Vector3(Random.Range(-Spread, Spread), 0f, Random.Range(-Spread, Spread));
+            PuffFx.Dust(p, Size * Random.Range(0.8f, 1.25f), Tint, Life,
+                Drift + new Vector3(Random.Range(-0.08f, 0.08f), Random.Range(0f, 0.16f), Random.Range(-0.08f, 0.08f)));
         }
     }
 }

@@ -25,6 +25,12 @@ namespace Vanlife
         float cycle, moveBlend, grazeBlend;
         float dustTimer, trackDist;
         float trackSide = 1f;
+        AnimalAI? prey;                 // a wolf's current quarry
+        float preyScanTimer, huntCooldown, predatorTimer;
+        Vector3 predatorDir;            // direction straight away from the nearest wolf, bear or boar
+        public bool Alive => !dead && Health > 0f;
+        public bool IsFleeing => fleeTimer > 0f;
+        public AnimalAI? Prey => prey;
 
         static readonly List<AnimalAI> all = new List<AnimalAI>();
         void OnEnable() { if (!all.Contains(this)) all.Add(this); }
@@ -61,6 +67,20 @@ namespace Vanlife
             }
         }
 
+        /// <summary>An alarm call: other animals of the same species near the spot bolt away too.</summary>
+        public static void Alarm(Vector3 source, string species, float radius, AnimalAI? except = null)
+        {
+            for (int i = 0; i < all.Count; i++)
+            {
+                var a = all[i];
+                if (a == null || a == except || a.Hostile || a.dead || a.Species != species) continue;
+                Vector3 d = a.transform.position - source; d.y = 0f;
+                if (d.sqrMagnitude > radius * radius) continue;
+                a.fleeDir = d.sqrMagnitude > 0.05f ? d.normalized : a.transform.forward;
+                a.fleeTimer = Mathf.Max(a.fleeTimer, 3.8f);
+            }
+        }
+
         public void Initialize(string species, Vector3 position)
         {
             Species = species; transform.position = position; home = position; wanderTarget = position;
@@ -89,6 +109,7 @@ namespace Vanlife
             if (species == "Deer" && Random.value < 0.5f)
                 foreach (var tr in visual.GetComponentsInChildren<Transform>(true)) if (tr.name == "Antler") tr.gameObject.SetActive(false);
             wanderTimer = Random.Range(2f, 6f);
+            huntCooldown = Random.Range(12f, 60f);
             PickWanderTarget();
         }
 
@@ -135,11 +156,24 @@ namespace Vanlife
                         gm.Notify($"{DisplayName} attacked you!", 2f);
                     }
                 }
-                else Patrol(ref move, ref speed);
+                else
+                {
+                    // No player in sight: a hungry wolf goes hunting.
+                    Hunt(ref move, ref speed);
+                    if (move.sqrMagnitude < 0.01f) Patrol(ref move, ref speed);
+                }
             }
             else if (!Hostile)
             {
-                if (dist < FleeRange && !player.IsDead && dist > 0.01f)
+                // Prey bolts when a predator (wolf, bear or boar) comes close.
+                predatorTimer -= Time.deltaTime;
+                if (predatorTimer <= 0f) { predatorTimer = 0.3f; predatorDir = PredatorDirection(); }
+                if (predatorDir.sqrMagnitude > 0.01f && fleeTimer <= 0f)
+                {
+                    fleeTimer = 2.4f; fleeDir = predatorDir;
+                    move = fleeDir; speed = RunSpeed;
+                }
+                else if (dist < FleeRange && !player.IsDead && dist > 0.01f)
                 {
                     fleeTimer = 3f;
                     fleeDir = -toPlayer.normalized;
@@ -307,6 +341,63 @@ namespace Vanlife
             move = d; speed = WalkSpeed;
         }
 
+        /// <summary>Direction straight away from the nearest living predator (wolf, bear or boar) that is close by.</summary>
+        Vector3 PredatorDirection()
+        {
+            Vector3 best = Vector3.zero; float bestD = FleeRange * 1.15f;
+            for (int i = 0; i < all.Count; i++)
+            {
+                var a = all[i];
+                if (a == null || a == this || !a.Hostile || !a.Alive) continue;
+                Vector3 d = transform.position - a.transform.position; d.y = 0f;
+                float m = d.magnitude;
+                if (m < bestD && m > 0.05f) { bestD = m; best = d / m; }
+            }
+            return best;
+        }
+
+        /// <summary>Wolves hunt: with no player in sight a wolf stalks the nearest deer, rabbit or fox within 22 m, chases it
+        /// and bites it when close. After a kill it rests for a while before it hunts again.</summary>
+        void Hunt(ref Vector3 move, ref float speed)
+        {
+            if (Species != "Wolf") { prey = null; return; }
+            if (huntCooldown > 0f) huntCooldown -= Time.deltaTime;
+            preyScanTimer -= Time.deltaTime;
+            if (prey != null && (prey == this || !prey.Alive || Vector3.Distance(prey.transform.position, transform.position) > 36f)) prey = null;
+            if (prey == null && preyScanTimer <= 0f)
+            {
+                preyScanTimer = 0.7f;
+                if (huntCooldown <= 0f)
+                {
+                    float best = 22f;
+                    for (int i = 0; i < all.Count; i++)
+                    {
+                        var a = all[i];
+                        if (a == null || a == this || a.Hostile || !a.Alive || a.Species == "Wolf") continue;
+                        float d = Vector3.Distance(a.transform.position, transform.position);
+                        if (d < best) { best = d; prey = a; }
+                    }
+                }
+            }
+            if (prey == null) return;
+            Vector3 to = prey.transform.position - transform.position; to.y = 0f;
+            float dp = to.magnitude;
+            if (to.sqrMagnitude > 0.01f) move = to.normalized;
+            // In a short chase a wolf runs a little faster than a rabbit or a deer, so it can catch its quarry.
+            speed = RunSpeed * (dp < 12f ? 1.3f : 1.15f);
+            attackCooldown -= Time.deltaTime;
+            if (dp < AttackRange && attackCooldown <= 0f)
+            {
+                attackCooldown = 1.1f;
+                bool wasAlive = prey.Alive;
+                prey.DamageFrom(15f, transform.position);
+                if (wasAlive && !prey.Alive) { huntCooldown = 180f + Random.Range(0f, 90f); prey = null; }
+            }
+        }
+
+        /// <summary>Lets the self test start a wolf hunt at once, without waiting for its rest timer.</summary>
+        public void BeginHuntNow() { huntCooldown = 0f; preyScanTimer = 0f; predatorTimer = 0f; }
+
         /// <summary>Called by the player's axe or the self test.</summary>
         public void DamageFrom(float amount, Vector3 from)
         {
@@ -316,7 +407,11 @@ namespace Vanlife
             AssetLibrary.EnsureReady();
             DebrisFx.Burst(transform.position + Vector3.up * (Species == "Rabbit" ? 0.3f : 0.85f), AssetLibrary.AccentRed, 5, 0.05f, 1.6f);
             if (Hostile) fleeTimer = Mathf.Max(fleeTimer, 2.2f);
-            else { fleeTimer = 4f; Vector3 awayDir = transform.position - from; awayDir.y = 0; fleeDir = awayDir.sqrMagnitude > 0.01f ? awayDir.normalized : Vector3.zero; }
+            else
+            {
+                fleeTimer = 4f; Vector3 awayDir = transform.position - from; awayDir.y = 0; fleeDir = awayDir.sqrMagnitude > 0.01f ? awayDir.normalized : Vector3.zero;
+                Alarm(transform.position, Species, 24f, this);       // the rest of the herd bolts too
+            }
             Vector3 away = transform.position - from; away.y = 0;
             if (away.sqrMagnitude > 0.01f && cc != null && cc.enabled) cc.Move(away.normalized * 0.45f + Vector3.up * 0.05f);
             if (Health <= 0f) Die();
@@ -352,6 +447,7 @@ namespace Vanlife
             box.size = new Vector3(len * 0.62f, 0.48f, len);
             var corpse = gameObject.AddComponent<AnimalCorpse>();
             corpse.Setup(Species, DisplayName, CorpseLoot(), visual, rig);
+            if (!Hostile) Alarm(transform.position, Species, 26f, this);
             if (gm != null) gm.Notify(DisplayName + " is down. Walk up and press [E] to butcher it.");
             Destroy(this);
         }
