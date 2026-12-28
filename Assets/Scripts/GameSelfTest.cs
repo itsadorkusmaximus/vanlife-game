@@ -2394,6 +2394,14 @@ namespace Vanlife
                 }
                 Log("ANIMALSHAPE loft=" + loft + " joints=" + joints);
                 Check(loft && joints, "realistic animal body: one smooth lofted torso mesh with a jointed neck, head, jaw, tail, ears and four legs: loft=" + loft + " joints=" + joints);
+                // Animal voices: every species has its own call clip (made in code) and a call can play in the world.
+                bool voices = true; string missing = "";
+                foreach (var sp in new[] { "Deer", "Rabbit", "Fox", "Boar", "Wolf", "Bear" }) if (!AnimalVoice.HasVoice(sp)) { voices = false; missing += sp + " "; }
+                int played0 = AnimalVoice.Played;
+                AnimalVoice.Call("Wolf", p.transform.position + new Vector3(0f, 1.4f, 3f), 0.4f);
+                bool sounding = AnimalVoice.AnyPlaying;
+                Log("ANIMALVOICE voices=" + voices + " missing=\"" + missing + "\" played=" + (AnimalVoice.Played - played0) + " playing=" + sounding);
+                Check(voices && AnimalVoice.Played > played0 && sounding, "every animal species has its own voice call and can play it: voices=" + voices + " missing=\"" + missing + "\" playing=" + sounding);
             }
 
             // Campfires and fireplaces send up smoke puffs.
@@ -2503,6 +2511,37 @@ namespace Vanlife
                     Log("REST resting=" + herd.Resting + " restBlend=" + restB.ToString("0.00") + " visualY " + y0.ToString("0.00") + "->" + y1.ToString("0.000"));
                     Check(herd.Resting && restB > 0.85f && y1 < y0 - 0.25f, "a calm deer beds down to rest: the legs fold and the body sinks (rest " + restB.ToString("0.00") + ", body y " + y0.ToString("0.00") + " -> " + y1.ToString("0.00") + ")");
                     herd.TestRest(false);
+                    // Stalk: a wolf far from its prey creeps up in a low crouch and the deer does not bolt yet.
+                    Vector3 sSpot = Vector3.zero; bool haveS = false;
+                    for (int gx = -90; gx <= 90 && !haveS; gx += 4) for (int gz = -90; gz <= 90 && !haveS; gz += 4)
+                    {
+                        float h = WorldBuilder.HeightAt(gx, gz); if (h < WorldBuilder.WaterLevel + 1f) continue;
+                        if (gm.World.HasExcavationNear(new Vector3(gx, 0f, gz), 8f)) continue;
+                        if (Physics.OverlapBox(new Vector3(gx, h + 1.5f, gz), new Vector3(3f, 2f, 3f), Quaternion.identity, Layers.StructureBit | Layers.PlacedBit | Layers.InteractBit, QueryTriggerInteraction.Ignore).Length > 0) continue;
+                        bool flat = true;
+                        for (int sx = -1; sx <= 1 && flat; sx++) for (int sz = -1; sz <= 1 && flat; sz++) if (Mathf.Abs(WorldBuilder.HeightAt(gx + sx * 3f, gz + sz * 3f) - h) > 0.6f) flat = false;
+                        if (!flat) continue;
+                        bool nearOther = false;
+                        foreach (var a0 in gm.World.Animals) if (a0 != null && (a0.transform.position - new Vector3(gx, h, gz)).sqrMagnitude < 38f * 38f) { nearOther = true; break; }
+                        if (nearOther) continue;
+                        sSpot = new Vector3(gx, h, gz); haveS = true;
+                    }
+                    if (haveS)
+                    {
+                        Stand(new Vector3(sSpot.x + 46f, WorldBuilder.HeightAt(sSpot.x + 46f, sSpot.z - 30f) + 0.15f, sSpot.z - 30f), new Vector3(sSpot.x, sSpot.y + 0.5f, sSpot.z));
+                        var wolf2 = Make("Wolf", sSpot + new Vector3(12f, 0f, -7f));
+                        var deer2 = Make("Deer", sSpot + new Vector3(-4f, 0f, 5f));
+                        wolf2.BeginHuntNow();
+                        float st0 = Vector3.Distance(wolf2.transform.position, deer2.transform.position);
+                        float stUntil = Time.time + 1.3f; while (Time.time < stUntil) yield return null;
+                        float st1 = Vector3.Distance(wolf2.transform.position, deer2.transform.position);
+                        Log("STALK prey=" + (wolf2.Prey == deer2) + " stalk=" + wolf2.Stalk.ToString("0.00") + " dist " + st0.ToString("0.0") + "->" + st1.ToString("0.0") + " deerFlee=" + deer2.IsFleeing + " spot=" + sSpot.ToString("0.0"));
+                        Check(wolf2.Prey == deer2 && wolf2.Stalk > 0.6f && !deer2.IsFleeing && st1 < st0 - 0.3f,
+                            "a wolf far from its prey stalks it in a low crouch without spooking the deer: stalk " + wolf2.Stalk.ToString("0.00") + ", distance " + st0.ToString("0.0") + " -> " + st1.ToString("0.0") + " m, deer flees " + deer2.IsFleeing + ", prey " + (wolf2.Prey != null ? wolf2.Prey.Species : "none"));
+                        foreach (var a in new[] { wolf2, deer2 }) { if (a != null) { gm.World.Animals.Remove(a); UnityEngine.Object.Destroy(a.gameObject); } }
+                        yield return null;
+                    }
+                    else Check(false, "open spot found for the wolf stalk check");
                     foreach (var a in new[] { herd }) { if (a != null) { gm.World.Animals.Remove(a); UnityEngine.Object.Destroy(a.gameObject); } }
                     p.Teleport(playerBack, yawBack, pitchBack);
                     yield return null;
