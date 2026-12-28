@@ -21,6 +21,11 @@ var rng := RandomNumberGenerator.new()
 var tree_spots: Array[Vector3] = []
 var shot_path := ""
 var shot_view := 0
+var env: Environment
+var moon: DirectionalLight3D
+var dict_spots: Dictionary = {}
+var rain: CPUParticles3D
+var _sky_tick := 0.0
 
 
 func _ready() -> void:
@@ -39,7 +44,22 @@ func _ready() -> void:
 	_build_shrubs()
 	_build_meadow()
 	_build_player()
-	if shot_path != "":
+	_build_resources()
+	_build_weather_fx()
+	var animals_root := Node3D.new()
+	animals_root.name = "Animals"
+	add_child(animals_root)
+	if not args.has("--noanimals"):
+		AnimalAI.spawn_all(animals_root)
+	Vehicle.spawn_camper(self, -4.5, -34.0, 24.0)
+	_build_game_nodes()
+	if args.has("--selftest"):
+		await get_tree().process_frame
+		var st: Node = load("res://scripts/selftest.gd").new()
+		add_child(st)
+		await st.run(self)
+		get_tree().quit()
+	elif shot_path != "":
 		await _take_shot()
 
 
@@ -91,7 +111,7 @@ func normal_at(x: float, z: float) -> Vector3:
 # ----------------------------------------------------------------------------------------------
 func _build_environment() -> void:
 	var we := WorldEnvironment.new()
-	var env := Environment.new()
+	env = Environment.new()
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
 	var pm := PanoramaSkyMaterial.new()
@@ -110,7 +130,7 @@ func _build_environment() -> void:
 	env.ssao_radius = 1.4
 	env.ssao_intensity = 1.8
 	env.ssao_power = 1.4
-	env.ssil_enabled = true
+	env.ssil_enabled = false
 	env.ssil_intensity = 0.6
 	env.glow_enabled = true
 	env.glow_intensity = 0.3
@@ -137,9 +157,9 @@ func _build_environment() -> void:
 	sun.light_energy = 1.2
 	sun.light_angular_distance = 1.2
 	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 180.0
-	sun.directional_shadow_split_1 = 0.08
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = 110.0
+	sun.directional_shadow_split_1 = 0.14
 	sun.directional_shadow_split_2 = 0.22
 	sun.directional_shadow_split_3 = 0.5
 	sun.directional_shadow_blend_splits = true
@@ -147,6 +167,13 @@ func _build_environment() -> void:
 	sun.shadow_normal_bias = 1.6
 	sun.shadow_blur = 1.2
 	add_child(sun)
+	moon = DirectionalLight3D.new()
+	moon.name = "Moon"
+	moon.rotation_degrees = Vector3(-35.0, 140.0, 0.0)
+	moon.light_color = Color(0.55, 0.68, 0.95)
+	moon.light_energy = 0.0
+	moon.shadow_enabled = false
+	add_child(moon)
 
 
 # ----------------------------------------------------------------------------------------------
@@ -274,7 +301,6 @@ func _build_water() -> void:
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.roughness = 0.04
 	mat.metallic = 0.25
-	mat.specular = 0.9
 	mat.metallic_specular = 0.9
 	plane.material = mat
 	var mi := MeshInstance3D.new()
@@ -352,6 +378,9 @@ func _collect_parts(node: Node, parent_xf: Transform3D, out: Array) -> void:
 
 func _load_parts(key: String) -> Dictionary:
 	var path := PH % [key, key]
+	var lite := "res://assets/polyhaven/%s/%s_lite.glb" % [key, key]
+	if ResourceLoader.exists(lite):
+		path = lite
 	if not ResourceLoader.exists(path):
 		push_warning("missing model " + key)
 		return {"parts": [], "aabb": AABB()}
@@ -373,6 +402,7 @@ func _load_parts(key: String) -> Dictionary:
 
 func _scatter(key: String, spots: Array, target_height: float, rand_scale: float, name: String, cast_shadow: bool = true) -> void:
 	# spots: Array of Vector3(x, y, z) and optional yaw in a 4th element
+	dict_spots[name] = spots
 	var data := _load_parts(key)
 	var parts: Array = data.parts
 	if parts.is_empty():
@@ -567,20 +597,12 @@ func _build_player() -> void:
 	player.position = Vector3(1.5, height_at(1.5, -46.0) + 1.0, -46.0)
 	player.rotation.y = deg_to_rad(190.0)
 	add_child(player)
-	var hud := CanvasLayer.new()
-	var label := Label.new()
-	label.text = "Vanlife  -  WASD move   Mouse look   Shift run   Space jump   Esc free mouse"
-	label.position = Vector2(18, 14)
-	label.add_theme_color_override("font_color", Color(0.96, 0.96, 0.92))
-	label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.75))
-	label.add_theme_constant_override("shadow_offset_x", 2)
-	label.add_theme_constant_override("shadow_offset_y", 2)
-	hud.add_child(label)
-	add_child(hud)
+	G.world = self
+	G.player = player
 
 
 func _take_shot() -> void:
-	player.enabled = false
+	player.input_locked = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var cam: Camera3D = player.cam
 	var camp_top := height_at(CAMP_CENTER.x, CAMP_CENTER.y)
@@ -598,12 +620,170 @@ func _take_shot() -> void:
 		3: # high overview of the whole valley
 			cam.global_position = Vector3(72.0, 52.0, -78.0)
 			cam.look_at(Vector3(-6.0, 4.0, 6.0))
+		4, 5, 6: # animal close-ups: deer, wolf, boar
+			var want: String = {4: "Deer", 5: "Wolf", 6: "Boar"}[shot_view]
+			for a in get_tree().get_nodes_in_group("animals"):
+				if a is AnimalAI and (a as AnimalAI).species == want and (a as AnimalAI).alive:
+					(a as AnimalAI).set_physics_process(false)
+					(a as AnimalAI).set_process(false)
+					var ap: Vector3 = (a as Node3D).global_position
+					var fwd: Vector3 = (a as Node3D).global_transform.basis.z.normalized()
+					var side: Vector3 = (a as Node3D).global_transform.basis.x.normalized()
+					var cp2: Vector3 = ap + fwd * 4.2 + side * 2.2
+					cp2.y = height_at(cp2.x, cp2.z) + 1.35
+					cam.global_position = cp2
+					cam.look_at(ap + Vector3(0, 0.95, 0))
+					break
+		7, 8: # night and rain, camp and road view
+			if shot_view == 7:
+				G.time_hours = 22.5
+				G.weather = "Clear"
+			else:
+				G.time_hours = 13.0
+				G.weather = "Rain"
+			cam.global_position = Vector3(-15.0, camp_top + 5.0, -54.0)
+			cam.look_at(Vector3(4.0, camp_top + 1.5, -28.0))
 		_: # camp and road view from the ridge
 			cam.global_position = Vector3(-15.0, camp_top + 5.0, -54.0)
 			cam.look_at(Vector3(4.0, camp_top + 1.5, -28.0))
-	for i in 24:
+	var w0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - w0 < 6000:
 		await get_tree().process_frame
+	var t0 := Time.get_ticks_msec()
+	var frames := 0
+	while Time.get_ticks_msec() - t0 < 5000:
+		await get_tree().process_frame
+		frames += 1
+	print("DRAW_CALLS ", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " PRIMS ", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME))
+	print("FPS_MEASURED ", snappedf(frames * 1000.0 / maxf(1.0, float(Time.get_ticks_msec() - t0)), 0.1))
 	var img := get_viewport().get_texture().get_image()
 	img.save_png(shot_path)
 	print("SHOT_SAVED ", shot_path)
 	get_tree().quit()
+
+
+# ----------------------------------------------------------------------------------------------
+# Gathering nodes, game nodes, weather, sky clock
+# ----------------------------------------------------------------------------------------------
+func _add_res(spots: Array, item: String, hp: int, shape: Shape3D, yoff: float) -> void:
+	for sp in spots:
+		var pt: Vector3 = sp
+		var body := StaticBody3D.new()
+		body.position = Vector3(pt.x, pt.y + yoff, pt.z)
+		var cs := CollisionShape3D.new()
+		cs.shape = shape
+		body.add_child(cs)
+		body.set_meta("res_item", item)
+		body.set_meta("res_hp", hp)
+		add_child(body)
+
+
+func _build_resources() -> void:
+	var tree := CylinderShape3D.new(); tree.radius = 0.6; tree.height = 5.0
+	for nm in ["Firs", "Broadleaf", "YoungFirs"]:
+		if dict_spots.has(nm): _add_res(dict_spots[nm], "wood", 4, tree, 2.4)
+	var boulder := BoxShape3D.new(); boulder.size = Vector3(2.0, 1.8, 2.0)
+	if dict_spots.has("Boulders"): _add_res(dict_spots["Boulders"], "stone", 4, boulder, 0.8)
+	var moss := BoxShape3D.new(); moss.size = Vector3(1.1, 0.9, 1.1)
+	if dict_spots.has("MossyRocks"): _add_res(dict_spots["MossyRocks"], "stone", 2, moss, 0.45)
+	var dead := BoxShape3D.new(); dead.size = Vector3(2.2, 1.0, 1.2)
+	if dict_spots.has("DeadTrunks"): _add_res(dict_spots["DeadTrunks"], "wood", 3, dead, 0.5)
+	var bush := SphereShape3D.new(); bush.radius = 1.0
+	for nm in ["Shrubs_shrub_01", "Shrubs_shrub_02"]:
+		if dict_spots.has(nm): _add_res(dict_spots[nm], "fiber", 2, bush, 0.5)
+	for nm in ["Shrubs_shrub_03", "Shrubs_shrub_04"]:
+		if dict_spots.has(nm): _add_res(dict_spots[nm], "berry", 2, bush, 0.5)
+
+
+func on_depleted(col: Object) -> void:
+	if col is Node3D:
+		(col as Node3D).scale = Vector3(0.45, 0.12, 0.45)
+
+
+func drink_at(pos: Vector3) -> bool:
+	return Vector2(pos.x, pos.z).distance_to(LAKE_CENTER) < 25.0 and pos.y < 0.35
+
+
+func _build_game_nodes() -> void:
+	var b := BuildSystem.new()
+	b.name = "BuildSystem"
+	add_child(b)
+	G.build = b
+	var ui := GameUI.new()
+	ui.name = "HUD"
+	add_child(ui)
+	G.hud = ui
+	G.inventory = {"wood": 4, "stone": 2, "berry": 3, "water_bottle": 1}
+	G.inventory_changed.emit()
+	G.stats_changed.emit()
+	apply_sky(G.time_hours, G.day, G.weather)
+
+
+func _build_weather_fx() -> void:
+	rain = CPUParticles3D.new()
+	rain.name = "Rain"
+	var drop := BoxMesh.new()
+	drop.size = Vector3(0.018, 0.5, 0.018)
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.72, 0.82, 0.95, 0.55)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	drop.material = m
+	rain.mesh = drop
+	rain.amount = 5000
+	rain.lifetime = 1.0
+	rain.preprocess = 1.0
+	rain.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	rain.emission_box_extents = Vector3(24.0, 0.5, 24.0)
+	rain.direction = Vector3(0.12, -1.0, 0.05)
+	rain.spread = 2.0
+	rain.initial_velocity_min = 20.0
+	rain.initial_velocity_max = 28.0
+	rain.gravity = Vector3(0.0, -8.0, 0.0)
+	rain.emitting = false
+	rain.visible = false
+	rain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(rain)
+
+
+func apply_sky(hours: float, day_index: int, weather: String) -> void:
+	if env == null or sun == null: return
+	var ang := (hours - 6.0) / 12.0 * PI
+	var se := sin(ang)
+	var dl := smoothstep(-0.08, 0.28, se)
+	var wf := 1.0
+	var sky_wf := 1.0
+	var fog_extra := 0.0
+	match weather:
+		"Cloudy": wf = 0.78; sky_wf = 0.78; fog_extra = 0.0004
+		"Fog": wf = 0.6; sky_wf = 0.62; fog_extra = 0.004
+		"Rain": wf = 0.45; sky_wf = 0.5; fog_extra = 0.0018
+		"Storm": wf = 0.32; sky_wf = 0.32; fog_extra = 0.003
+	# sun path: rises in the east (+X), sets in the west (-X)
+	var elev := maxf(se, 0.0) * 62.0
+	var az := 90.0 + (hours - 6.0) * 15.0
+	sun.rotation_degrees = Vector3(-elev, az, 0.0)
+	sun.light_energy = 1.25 * dl * wf
+	sun.light_color = Color(1.0, 0.62, 0.38).lerp(Color(1.0, 0.955, 0.88), smoothstep(0.0, 0.35, se))
+	moon.rotation_degrees = Vector3(-42.0, az + 180.0, 0.0)
+	moon.light_energy = 0.5 * (1.0 - dl)
+	env.ambient_light_energy = 0.26 + 0.56 * dl * (0.6 + 0.4 * wf)
+	env.background_energy_multiplier = (0.085 + 0.915 * dl) * sky_wf
+	env.fog_density = 0.0007 + fog_extra
+	env.fog_light_color = Color(0.035, 0.05, 0.09).lerp(Color(0.62, 0.72, 0.86), dl) * (0.7 + 0.3 * wf)
+	if rain != null:
+		var wet: bool = weather == "Rain" or weather == "Storm"
+		rain.visible = wet
+		rain.emitting = wet
+		rain.amount = 7000 if weather == "Storm" else 5000
+
+
+func _process(delta: float) -> void:
+	if player == null: return
+	if rain != null and rain.visible:
+		rain.position = player.position + Vector3(0, 16.0, 0)
+	_sky_tick -= delta
+	if _sky_tick <= 0.0:
+		_sky_tick = 0.2
+		apply_sky(G.time_hours, G.day, G.weather)

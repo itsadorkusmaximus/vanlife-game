@@ -1,32 +1,96 @@
 # Vanlife - Godot 4.8 port
 
-Godot 4.8 (Forward+) rebuild of the Vanlife valley. Everything visible is a real asset: Poly Haven (CC0) PBR ground textures, an HDRI sky and photogrammetry tree, shrub, grass and rock models. There are no flat colours and no low-poly placeholders.
+Open valley survival game. Realistic environment and animals made from real
+scanned and photogrammetry assets (CC0). No low-poly models.
+
+Engine: Godot 4.8 stable, Forward+. GDScript only. No plugins.
 
 ## Run
 
-Open the folder in Godot 4.8, or from a terminal:
+Open `VanlifeGame/GodotGame/project.godot` in Godot 4.8 and press F5.
+Or from a terminal:
 
     Godot_v4.8-stable_win64.exe --path VanlifeGame/GodotGame
 
-Controls: WASD move, mouse look, Shift run, Space jump, Esc free the mouse.
+## Controls
 
-Screenshots for the README are made in the engine without playing:
+| Key | Action |
+| --- | --- |
+| W A S D | Move |
+| Mouse | Look |
+| Shift | Run (uses stamina) |
+| Space | Jump |
+| Left click | Hit animal, or gather what you look at |
+| E | Gather, or drink at the lake shore |
+| F | Enter or leave the camper (near it) |
+| Tab | Inventory and crafting |
+| B | Build menu |
+| H | Help |
+| F5 / F9 | Save / load |
+| Esc | Close window, or pause menu |
 
-    Godot_v4.8-stable_win64.exe --path VanlifeGame/GodotGame -- --shot C:/temp/shot.png --view 0
+While you drive: W / S = throttle and brake, A / D = steer, Space = handbrake.
+In build mode: left click places, R rotates, right click or Esc cancels.
 
-View 0 = camp and road, 1 = lake, 2 = forest, 3 = overview.
+## What is in the game
 
-## What is in this first milestone
-
-- `scripts/world.gd`: builds the 240 m valley at start: height field (camp flat, hamlet flat, lake bowl, high rim), terrain mesh with grass and triplanar rock surfaces, smooth sand beach ring, water plane, dirt road, forest, rocks, dead trunks, stumps, shrubs and a dense grass meadow.
-- `scripts/player.gd`: first-person walker with a capsule body.
-- Lighting: HDRI sky (panorama), DirectionalLight3D with 4-split soft shadows, SSAO, SSIL, glow, fog, ACES tonemapping.
-- `assets/terrain`: ground textures (diffuse + normal), `assets/sky/SkyDay.hdr`, `assets/polyhaven/<key>/<key>.gltf` models.
-
-## Assets and license
-
-All assets come from Poly Haven (https://polyhaven.com) and are CC0. Source list: see the `polyhaven_sources.json` file in the Unity project resources.
+- **World** (built in code, `scripts/world.gd`): 240 m valley with a camp, a dirt
+  road, a lake with a sand shore, forest, meadow and rock rim.
+  PBR ground: real grass and rock textures, triplanar rock on slopes, sand beach.
+- **Sky and light**: HDRI panorama sky, sun with soft shadows, SSAO, glow, fog.
+  Full day and night cycle (24 real minutes per day) with a moon at night.
+- **Weather**: Clear, Cloudy, Fog, Rain and Storm. Rain shows streaks and fog
+  thickens.
+- **Nature**: real Poly Haven models: firs, young firs, broadleaf trees, shrubs,
+  ferns, grass clumps, boulders, mossy rocks, dead trunks and stumps. Meadow
+  grass is drawn with MultiMesh. Big meshes are simplified with meshoptimizer
+  (`*_lite.glb`) so the game runs on integrated graphics.
+- **Animals** (`scripts/animals.gd`): real scanned CC0 models from grab3d.com.
+  Deer (red stag), wolf, bear and boar have walk/run/idle animation clips. Fox
+  and rabbit are static scans moved with a lope and hop.
+  - Deer, boar, fox and rabbit flee when you come close or hit them.
+  - Wolf and bear hunt the player, more often at night (wolf 8, bear 18 damage).
+  - A hurt boar charges back.
+  - Dead animals give raw meat and hide.
+- **Survival** (`scripts/game.gd`, autoload `G`): health, hunger, thirst, stamina.
+  Eat and drink from the inventory. At zero health you pass out and wake at
+  camp. Water comes from the lake shore.
+- **Gathering**: trees and dead trunks give wood, boulders and rocks give stone,
+  shrubs give fiber or berries. Each node has a small number of uses.
+- **Inventory and crafting** (`scripts/data.gd`, `scripts/ui.gd`): 15 items,
+  8 recipes (axe, pickaxe, torch, bandage, cloth, water bottle, cooked meat,
+  campfire kit) and Use buttons for food, water and bandages.
+- **Building** (`scripts/build_system.gd`): 9 build items (walls, floor, roof,
+  door, fence, campfire, chest, bed, torch post). Ghost preview with cost,
+  1 m grid snap, rotation, saved with the game.
+- **Camper** (`scripts/vehicle.gd`): drivable van built from smooth meshes with
+  a chase camera. It follows the terrain and tilts on slopes.
+- **Save and load**: inventory, stats, clock, weather, player position and all
+  placed building pieces go to `user://vanlife_save.json`.
 
 ## Not ported yet
 
-Only the environment and the player exist in Godot. The Unity game logic is not moved yet: animals, vehicles, building, inventory, crafting, NPCs, resources, weather, audio and UI. Those come next. The Unity project in the parent folder is unchanged and still runs.
+Villagers and the trader, hamlet buildings, camp structures, campfire and bed
+functions, animal sounds, weapons other than the bare hand, swimming, and the
+old Unity self-test.
+
+## Checks
+
+- Developer self-test of the game systems (42 checks):
+
+      Godot_v4.8-stable_win64.exe --path VanlifeGame/GodotGame -- --selftest
+
+  Prints `SELFTEST passed=N failed=N`.
+- Screenshots in `screenshots/` come from the running game (shot mode):
+
+      Godot_v4.8-stable_win64.exe --path VanlifeGame/GodotGame -- --shot C:/tmp/g.png --view 0
+
+  Views: 0 camp, 1 lake, 2 forest, 3 overview, 4 deer, 5 wolf, 6 boar, 7 night,
+  8 rain. Add `--noanimals` to skip spawning animals.
+- Speed on the developer laptop (Intel Iris Xe integrated graphics, 1600x900):
+  about 14-25 frames per second. A dedicated graphics card will be faster.
+
+## Assets (all CC0)
+
+- Poly Haven (polyhaven.com): textures, HDRI sky and nature models.
+- grab3d.com: animal scans. Sources are listed in `assets/animals/SOURCES.txt`.

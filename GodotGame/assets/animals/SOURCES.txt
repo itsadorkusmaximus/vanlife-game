@@ -1,0 +1,11 @@
+Realistic animal models for the Vanlife Godot port.
+
+Licence: CC0-1.0 (public domain), source grab3d.com. No attribution needed.
+Downloaded without login.
+
+deer/deer.glb    https://grab3d.com/dl/red-deer-stag-rigged/red-deer-stag-rigged.glb   (Red Deer Stag, rigged, walk/run/idle clips)
+wolf/wolf.glb    https://grab3d.com/dl/arctic-wolf-rigged/arctic-wolf-rigged.glb       (Arctic Wolf, rigged)
+bear/bear.glb    https://grab3d.com/dl/grizzly-bear-rigged/grizzly-bear-rigged.glb     (Grizzly Bear, rigged)
+boar/boar.glb    https://grab3d.com/dl/wild-boar-rigged/wild-boar-rigged.glb           (Wild Boar, rigged)
+fox/fox.glb      https://grab3d.com/dl/fox/fox-light.glb                               (Fox, static mesh)
+rabbit/rabbit.glb https://grab3d.com/dl/rabbit/rabbit-light.glb                        (Rabbit, static mesh)
