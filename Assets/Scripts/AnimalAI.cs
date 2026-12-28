@@ -30,6 +30,26 @@ namespace Vanlife
         Vector3 predatorDir;            // direction straight away from the nearest wolf, bear or boar
         public bool Alive => !dead && Health > 0f;
         public bool IsFleeing => fleeTimer > 0f;
+        bool resting, restOverride;
+        float restBlend;
+        public bool Resting => resting;
+        public float RestBlend => restBlend;
+        public float VisualOffsetY => visual != null ? visual.localPosition.y : 0f;
+        public Transform VisualRoot => visual;
+        /// <summary>Wind direction: the same steady wind that slants the rain.</summary>
+        public static readonly Vector3 WindDir = new Vector3(0.94f, 0f, 0.33f).normalized;
+        /// <summary>Prey notice a player upwind of them from farther away (0.72 upwind, 1.3 downwind, 1 crosswind).</summary>
+        public static float ScentFactor(Vector3 animalPos, Vector3 playerPos)
+        {
+            Vector3 toAnimal = animalPos - playerPos; toAnimal.y = 0f;
+            float m = toAnimal.magnitude; if (m < 0.01f) return 1f;
+            float along = Vector3.Dot(toAnimal, WindDir) / m;
+            return along > 0.35f ? 0.72f : along < -0.35f ? 1.3f : 1f;
+        }
+        /// <summary>Stop running and settle down (test hook).</summary>
+        public void CalmDown() { fleeTimer = 0f; alertTimer = 0f; predatorDir = Vector3.zero; predatorTimer = 0.3f; }
+        /// <summary>Force the rest pose on or off (test hook).</summary>
+        public void TestRest(bool on) { resting = on; restOverride = on; }
         public AnimalAI? Prey => prey;
 
         static readonly List<AnimalAI> all = new List<AnimalAI>();
@@ -115,8 +135,22 @@ namespace Vanlife
 
         void PickWanderTarget()
         {
-            Vector2 p = Random.insideUnitCircle * (Species == "Wolf" || Species == "Bear" ? 14f : 9f);
-            wanderTarget = home + new Vector3(p.x, 0, p.y);
+            float range = Species == "Wolf" || Species == "Bear" ? 14f : 9f;
+            Vector3 centre = home;
+            // Herd animals graze together: aim the wander step near the rest of the herd instead of going alone.
+            if (!Hostile)
+            {
+                Vector3 sum = Vector3.zero; int n = 0;
+                for (int i = 0; i < all.Count; i++)
+                {
+                    var a = all[i]; if (a == null || a == this || a.Species != Species || !a.Alive) continue;
+                    if ((a.transform.position - transform.position).sqrMagnitude > 18f * 18f) continue;
+                    sum += a.transform.position; n++;
+                }
+                if (n > 0) centre = home + Vector3.ClampMagnitude(sum / n - home, 10f);
+            }
+            Vector2 p = Random.insideUnitCircle * range;
+            wanderTarget = centre + new Vector3(p.x, 0, p.y);
             wanderTimer = Random.Range(4f, 10f);
         }
 
@@ -165,27 +199,40 @@ namespace Vanlife
             }
             else if (!Hostile)
             {
-                // Prey bolts when a predator (wolf, bear or boar) comes close.
+                // The wind carries scent: an upwind player is smelled from farther away, a downwind player is noticed late.
+                float senseDist = dist * ScentFactor(transform.position, player.transform.position);
+                // At night calm prey bed down to rest; daylight or a threat wakes them.
+                if (!restOverride)
+                {
+                    if (gm.IsNight && !resting && fleeTimer <= 0f && alertTimer <= 0f && senseDist > FleeRange) resting = true;
+                    else if (!gm.IsNight && resting) resting = false;
+                }
+                // Prey bolts when a predator (wolf, bear or boar) comes close. Any threat wakes a resting animal.
                 predatorTimer -= Time.deltaTime;
                 if (predatorTimer <= 0f) { predatorTimer = 0.3f; predatorDir = PredatorDirection(); }
                 if (predatorDir.sqrMagnitude > 0.01f && fleeTimer <= 0f)
                 {
-                    fleeTimer = 2.4f; fleeDir = predatorDir;
+                    fleeTimer = 2.4f; fleeDir = predatorDir; resting = false;
                     move = fleeDir; speed = RunSpeed;
                 }
-                else if (dist < FleeRange && !player.IsDead && dist > 0.01f)
+                else if (senseDist < FleeRange && !player.IsDead && dist > 0.01f)
                 {
                     fleeTimer = 3f;
-                    fleeDir = -toPlayer.normalized;
+                    fleeDir = -toPlayer.normalized; resting = false;
                     move = fleeDir; speed = RunSpeed;
                 }
                 else if (fleeTimer > 0f)
                 {
                     // Keep running in the flee direction (away from the player, a shot or a vehicle).
-                    fleeTimer -= Time.deltaTime;
+                    fleeTimer -= Time.deltaTime; resting = false;
                     move = fleeDir.sqrMagnitude > 0.01f ? fleeDir : DirectionTo(wanderTarget); speed = RunSpeed;
                 }
-                else if (dist < FleeRange * 1.7f && !player.IsDead && alertTimer < 0f && grazeBlend > 0.3f)
+                else if (resting)
+                {
+                    // Bedded down: stay still with the legs folded under the body.
+                    move = Vector3.zero; speed = 0f;
+                }
+                else if (senseDist < FleeRange * 1.7f && !player.IsDead && alertTimer < 0f && grazeBlend > 0.3f)
                 {
                     // Alert: stop grazing, stand still and watch the player before bolting.
                     alertTimer = Random.Range(1.0f, 1.8f);
@@ -247,6 +294,8 @@ namespace Vanlife
             float amp = Mathf.Lerp(0.32f, 0.62f, run) * moveBlend;
             float kneeAmp = Mathf.Lerp(0.45f, 0.9f, run) * moveBlend;
             float limp = Health < MaxHealth * 0.45f ? 1f : 0f;   // a hurt animal favours its left legs
+            restBlend = Mathf.MoveTowards(restBlend, resting ? 1f : 0f, dt * 1.6f);
+            float rest = restBlend;
             // Trot: diagonal pairs move together. A rabbit bounds with both hind legs.
             float[] phase = rabbit ? new[] { 0f, 0f, 1.0f, 1.0f } : new[] { 0f, Mathf.PI, Mathf.PI, 0f };
             for (int i = 0; i < rig.Legs.Length && i < 4; i++)
@@ -254,11 +303,14 @@ namespace Vanlife
                 if (rig.Legs[i] == null) continue;
                 bool badLeg = limp > 0.5f && (i == 0 || i == 2);
                 float s = Mathf.Sin(cycle + phase[i]);
-                rig.Legs[i].localRotation = Quaternion.Euler(-s * amp * (badLeg ? 0.55f : 1f), 0f, 0f);
+                // Resting: the legs fold flat under the body, knees ahead of the chest and shins tucked back out of sight.
+                float foldHip = -rest * (i < 2 ? 88f : 80f);
+                float foldKnee = rest * (i < 2 ? 165f : 168f);
+                rig.Legs[i].localRotation = Quaternion.Euler(foldHip - s * amp * (badLeg ? 0.55f : 1f), 0f, 0f);
                 if (rig.Knees[i] != null)
                 {
                     float bend = Mathf.Max(0f, Mathf.Sin(cycle + phase[i] + 0.8f)) * kneeAmp * (badLeg ? 0.4f : 1f) + 0.05f * moveBlend;
-                    rig.Knees[i].localRotation = Quaternion.Euler(bend, 0f, 0f);
+                    rig.Knees[i].localRotation = Quaternion.Euler(bend + foldKnee, 0f, 0f);
                 }
             }
             // Body bounce, pitch and roll follow the stride. The body also leans with the hill under it,
@@ -266,7 +318,9 @@ namespace Vanlife
             float bobAmp = rabbit ? 0.09f : Species == "Bear" ? 0.025f : Species == "Boar" ? 0.03f : 0.035f;
             float bob = (rabbit ? Mathf.Abs(Mathf.Sin(cycle)) : Mathf.Abs(Mathf.Sin(cycle + 0.6f))) * bobAmp * moveBlend;
             float breathe = Mathf.Sin(t * 1.7f) * 0.0045f * (1f - moveBlend) * (1f - alertBlend * 0.5f);
-            visual.localPosition = new Vector3(0f, bob + breathe, 0f);
+            // Resting lowers the whole body until the belly rests on the ground.
+            float restDrop = Species == "Deer" ? 0.56f : Species == "Wolf" ? 0.36f : Species == "Bear" ? 0.51f : Species == "Fox" ? 0.2f : Species == "Boar" ? 0.34f : 0.05f;
+            visual.localPosition = new Vector3(0f, bob + breathe - rest * restDrop, 0f);
             Vector3 fwd = transform.forward;
             Vector3 wp = transform.position;
             float aheadH = WorldBuilder.HeightAt(wp.x + fwd.x * 0.7f, wp.z + fwd.z * 0.7f);
@@ -298,7 +352,7 @@ namespace Vanlife
             }
             // Grazing when calm and idle: a slow cycle lowers the head to the grass.
             float wave = Mathf.Sin(t * 0.42f) * 0.5f + 0.5f;
-            float graze = moveBlend < 0.05f && !Hostile && alertBlend < 0.2f ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.62f, 0.92f, wave)) : 0f;
+            float graze = moveBlend < 0.05f && !Hostile && alertBlend < 0.2f && rest < 0.05f ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.62f, 0.92f, wave)) : 0f;
             grazeBlend = Mathf.MoveTowards(grazeBlend, graze, dt * 1.5f);
 
             if (rig.Neck != null)
@@ -320,7 +374,9 @@ namespace Vanlife
             {
                 float sway = Species == "Wolf" ? 16f : Species == "Fox" ? 20f : Species == "Deer" ? 10f : Species == "Rabbit" ? 6f : Species == "Boar" ? 5f : 4f;
                 float wag = Mathf.Sin(t * (Species == "Wolf" ? 2.6f : Species == "Fox" ? 2.9f : 1.8f)) * sway * (0.35f + 0.65f * moveBlend);
-                rig.Tail.localRotation = Quaternion.Euler(rig.TailRestEuler.x + Mathf.Sin(cycle * 2f) * 4f * moveBlend, rig.TailRestEuler.y + wag, rig.TailRestEuler.z);
+                // A running deer raises its white flag tail, so the herd can follow it.
+                float flag = Species == "Deer" ? run * 34f * moveBlend : 0f;
+                rig.Tail.localRotation = Quaternion.Euler(rig.TailRestEuler.x + Mathf.Sin(cycle * 2f) * 4f * moveBlend + flag, rig.TailRestEuler.y + wag, rig.TailRestEuler.z);
             }
             float twitch = Mathf.Max(0f, Mathf.Sin(t * 2.7f + sb)) * Mathf.Max(0f, Mathf.Sin(t * 9.3f)) * 14f;
             if (rig.EarL != null) rig.EarL.localRotation = Quaternion.Euler(rig.EarLRestEuler.x - twitch * 0.6f, rig.EarLRestEuler.y, rig.EarLRestEuler.z - twitch);

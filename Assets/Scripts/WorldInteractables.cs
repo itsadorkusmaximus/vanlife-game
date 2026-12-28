@@ -148,8 +148,15 @@ namespace Vanlife
         public bool BrakeLightsOn { get; private set; }
         Renderer[] brakeRenderers = System.Array.Empty<Renderer>();
         float leanRoll, leanPitch, prevSpeed, dustTimer, exhaustTimer, skidDist = 0.34f;
+        float bob, bobVel, prevRise, baseY, dmgSmokeTimer;
         public float BodyLeanRoll => leanRoll;
         public float BodyLeanPitch => leanPitch;
+        /// <summary>Height of the body on its suspension springs, in metres. It bounces over bumps and after a knock, then settles.</summary>
+        public float BodyBob => bob;
+        /// <summary>Dark engine smoke puffs emitted from the bonnet while the hull is badly damaged (used by the self test).</summary>
+        public int DamagePuffs;
+        /// <summary>A vertical knock on the body (a crash, a pothole): a positive value pushes the body up.</summary>
+        public void AddBump(float strength) { bobVel += strength; }
         public Material? BrakeLightMaterial => brakeRenderers.Length > 0 && brakeRenderers[0] != null ? brakeRenderers[0].sharedMaterial : null;
         float runOverCooldown;
         const float MaxForwardSpeed = 11f, MaxReverseSpeed = 4.5f;
@@ -241,6 +248,7 @@ namespace Vanlife
         {
             IsDriving = true; DriveYaw = transform.eulerAngles.y; Speed = 0f; steerAngle = 0f;
             prevSpeed = 0f; leanRoll = 0f; leanPitch = 0f; SetBrakeLights(false);
+            bob = 0f; bobVel = 0f; prevRise = 0f; baseY = transform.position.y; dmgSmokeTimer = 0f;
         }
 
         public void EndDriving()
@@ -279,6 +287,7 @@ namespace Vanlife
         public void SetPose(Vector3 pos, float yaw)
         {
             DriveYaw = yaw; Speed = 0f; steerAngle = 0f; wheelSpin = 0f; runOverCooldown = 0f;
+            bob = 0f; bobVel = 0f; prevRise = 0f;
             FitToGround(pos, yaw, true);
             ApplyWheelPose();
         }
@@ -316,6 +325,7 @@ namespace Vanlife
             Crashes++; LastCrashImpact = impact;
             Condition = Mathf.Max(0f, Condition - impact * (hard ? 3.2f : 1.4f));
             CrashShake = Mathf.Clamp01(impact / 9f);
+            AddBump(-Mathf.Clamp(impact * 0.16f, 0.1f, 1.6f));        // the body jolts down on its springs
             var gm = GameManager.I;
             if (gm == null) return;
             if (gm.Player != null)
@@ -430,6 +440,21 @@ namespace Vanlife
             DriveStep(dt, fwd, steerIn, brake);
         }
 
+        /// <summary>A badly damaged engine smokes: the lower the hull condition, the thicker and darker the smoke from the bonnet.</summary>
+        void DamageSmokeStep(float dt, Vector3 forward)
+        {
+            if (Condition >= 50f || Speed < -0.2f) return;
+            dmgSmokeTimer -= dt;
+            if (dmgSmokeTimer > 0f) return;
+            dmgSmokeTimer = Mathf.Lerp(0.3f, 0.09f, Mathf.InverseLerp(50f, 0f, Condition));
+            if (Condition < 20f || Random.value < 0.6f)
+            {
+                Vector3 b = transform.TransformPoint(new Vector3(Random.Range(-0.45f, 0.45f), FloorTop - 0.22f, HalfLength - 1.05f));
+                PuffFx.Dust(b, 0.2f + Random.value * 0.12f, new Color(0.15f, 0.15f, 0.16f, 0.55f), 1.5f, Vector3.up * 0.8f - forward * 0.2f);
+                DamagePuffs++;
+            }
+        }
+
         /// <summary>One physics step. fwd: +1 forward, -1 reverse; steerIn: +1 right, -1 left.</summary>
         public void DriveStep(float dt, float fwd, float steerIn, bool brake)
         {
@@ -464,7 +489,20 @@ namespace Vanlife
             // Steering: less lock at high speed
             float maxSteer = Mathf.Lerp(27f, 11f, Mathf.InverseLerp(2f, MaxSpeed, Mathf.Abs(Speed)));
             steerAngle = Mathf.MoveTowards(steerAngle, Mathf.Clamp(steerIn, -1f, 1f) * maxSteer, 95f * dt);
-            if (Mathf.Abs(Speed) < 0.05f) return;
+            if (Mathf.Abs(Speed) < 0.05f)
+            {
+                // Parked: the body still settles on its springs after a knock and a damaged engine smokes at idle.
+                float groundY = transform.position.y - bob;
+                if (Mathf.Abs(bob) > 0.0005f || Mathf.Abs(bobVel) > 0.0005f)
+                {
+                    bobVel += (-bob * 150f - bobVel * 11f) * dt;
+                    bob = Mathf.Clamp(bob + bobVel * dt, -0.2f, 0.2f);
+                    baseY = groundY; prevRise = 0f;
+                    transform.position = new Vector3(transform.position.x, groundY + bob, transform.position.z);
+                }
+                DamageSmokeStep(dt, Quaternion.Euler(0f, DriveYaw, 0f) * Vector3.forward);
+                return;
+            }
 
             float yawDelta = Mathf.Rad2Deg * Speed * Mathf.Tan(steerAngle * Mathf.Deg2Rad) / Mathf.Max(1f, WheelBase) * dt;
             float newYaw = DriveYaw + yawDelta;
@@ -563,7 +601,14 @@ namespace Vanlife
             // Horizontal position is applied directly (a smoothed lerp would slow the vehicle down).
             // Height and tilt are smoothed so the body settles on bumps and slopes.
             float k = 1f - Mathf.Exp(-12f * dt);
-            Vector3 targetPos = new Vector3(next.x, Mathf.Lerp(pos.y, targetY, k), next.z);
+            // Suspension: the body sits on springs. A bump (a fast change in the ground height) or a knock makes
+            // it bounce up and down a little before it settles.
+            float rise = (targetY - baseY) / Mathf.Max(dt, 0.0001f);
+            float riseAccel = (rise - prevRise) / Mathf.Max(dt, 0.0001f); prevRise = rise;
+            bobVel += (-bob * 150f - bobVel * 11f + Mathf.Clamp(riseAccel, -30f, 30f) * 0.2f) * dt;
+            bob = Mathf.Clamp(bob + bobVel * dt, -0.2f, 0.2f);
+            baseY = Mathf.Lerp(baseY, targetY, k);
+            Vector3 targetPos = new Vector3(next.x, baseY + bob, next.z);
             transform.SetPositionAndRotation(targetPos, Quaternion.Slerp(transform.rotation, targetRot, k));
 
             wheelSpin = Mathf.Repeat(wheelSpin + Speed / Mathf.Max(0.1f, WheelRadius) * Mathf.Rad2Deg * dt, 360f);
@@ -593,6 +638,8 @@ namespace Vanlife
                     PuffFx.Dust(e, 0.2f + Random.value * 0.08f, new Color(0.32f, 0.32f, 0.34f, 0.5f), 0.8f, -forward * 0.8f + Vector3.up * 0.5f);
                 }
             }
+            // A badly damaged engine smokes: the lower the hull condition, the thicker and darker the smoke from the bonnet.
+            DamageSmokeStep(dt, forward);
             // Hard braking or a fast turn leaves dark tyre marks on the ground behind the rear wheels.
             bool skidding = (brake && Mathf.Abs(Speed) > 3f) || (Mathf.Abs(steerIn) > 0.55f && Mathf.Abs(Speed) > 6.5f);
             if (skidding)
@@ -1288,6 +1335,63 @@ namespace Vanlife
             Vector3 p = transform.TransformPoint(LocalOffset) + new Vector3(Random.Range(-Spread, Spread), 0f, Random.Range(-Spread, Spread));
             PuffFx.Dust(p, Size * Random.Range(0.8f, 1.25f), Tint, Life,
                 Drift + new Vector3(Random.Range(-0.08f, 0.08f), Random.Range(0f, 0.16f), Random.Range(-0.08f, 0.08f)));
+        }
+    }
+
+    /// <summary>Fireflies: small yellow-green lights that drift and blink over the grass at night. They show only when it is dark.</summary>
+    public class FireflySwarm : MonoBehaviour
+    {
+        public static readonly List<FireflySwarm> All = new List<FireflySwarm>();
+        ParticleSystem? ps;
+        bool night;
+        /// <summary>Set by the self test so the grass keeps the forced day or night state while the test checks it.</summary>
+        [System.NonSerialized] public bool TestOverride;
+        public bool NightMode => night;
+        /// <summary>Particles alive right now (used by the self test).</summary>
+        public int Alive => ps != null ? ps.particleCount : 0;
+
+        void OnEnable() { if (!All.Contains(this)) All.Add(this); }
+        void OnDisable() { All.Remove(this); }
+
+        void Awake()
+        {
+            AssetLibrary.EnsureReady();
+            ps = gameObject.AddComponent<ParticleSystem>();
+            var main = ps.main;
+            main.loop = true; main.playOnAwake = false; main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.startSpeed = 0.1f; main.startLifetime = new ParticleSystem.MinMaxCurve(2.6f, 4.4f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.06f, 0.13f); main.maxParticles = 40;
+            main.startColor = new Color(0.86f, 1f, 0.42f, 1f); main.gravityModifier = 0f;
+            var em = ps.emission; em.enabled = true; em.rateOverTime = 6f;
+            var sh = ps.shape; sh.enabled = true; sh.shapeType = ParticleSystemShapeType.Box;
+            sh.scale = new Vector3(14f, 1.2f, 14f); sh.position = new Vector3(0f, 0.9f, 0f);
+            var noise = ps.noise; noise.enabled = true; noise.strength = 0.4f; noise.frequency = 0.6f; noise.scrollSpeed = 0.25f;
+            var col = ps.colorOverLifetime; col.enabled = true;
+            var grad = new Gradient();
+            // Blink: fade in, dim, bright again, fade out.
+            grad.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.15f), new GradientAlphaKey(0.2f, 0.55f), new GradientAlphaKey(1f, 0.78f), new GradientAlphaKey(0f, 1f) });
+            col.color = new ParticleSystem.MinMaxGradient(grad);
+            var r = GetComponent<ParticleSystemRenderer>();
+            r.sharedMaterial = AssetLibrary.Puff;
+            r.renderMode = ParticleSystemRenderMode.Billboard;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false;
+        }
+
+        /// <summary>Switches the swarm on for night and clears it for day. Called by Update and by the self test.</summary>
+        public void Apply(bool isNight)
+        {
+            night = isNight;
+            if (ps == null) return;
+            if (isNight) { if (!ps.isPlaying) ps.Play(); }
+            else if (ps.isPlaying || ps.particleCount > 0) ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        }
+
+        void Update()
+        {
+            if (TestOverride) return;
+            var gm = GameManager.I;
+            if (gm != null && gm.IsNight != night) Apply(gm.IsNight);
         }
     }
 }

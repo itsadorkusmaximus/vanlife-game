@@ -708,6 +708,27 @@ namespace Vanlife
                 yield return Shot("23" + (si == 0 ? "" : ((char)('a' + si - 1)).ToString()) + "_wild_" + sp.ToLower() + ".png");
             }
 
+            // 23f: a calm deer bedded down to rest, with the legs folded under the body.
+            {
+                Safe(() =>
+                {
+                    AnimalAI deer = null;
+                    foreach (var a in gm.World.Animals) if (a != null && a.Species == "Deer" && a.gameObject.activeInHierarchy) { deer = a; break; }
+                    if (deer == null) return;
+                    float yaw = 150f; Vector3 spot = deer.transform.position; spot.y = WorldBuilder.HeightAt(spot.x, spot.z) + 0.05f;
+                    deer.transform.position = spot; deer.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+                    deer.TestRest(true);
+                    for (int k = 0; k < 70; k++) CallPrivate(deer, "Animate", 0.03f, 0f);
+                    Vector3 front = Quaternion.Euler(0f, yaw, 0f) * Vector3.forward, side = Quaternion.Euler(0f, yaw, 0f) * Vector3.right;
+                    Vector3 fp = spot + front * 2.5f + side * 1.1f; fp.y = WorldBuilder.HeightAt(fp.x, fp.z) + 0.12f;
+                    Log("WILDLIFE DeerRest at " + spot.ToString("0.0"));
+                    Stand(fp, spot + Vector3.up * 0.45f);
+                }, "pose resting deer for a visual shot");
+                yield return new WaitForSecondsRealtime(0.35f);
+                yield return Shot("23f_wild_deer_rest.png");
+                foreach (var a in gm.World.Animals) if (a != null && a.Species == "Deer") a.TestRest(false);
+            }
+
             // 24: camper front and wheel details.
             Safe(() =>
             {
@@ -2249,6 +2270,19 @@ namespace Vanlife
                     "driving camper kicks up tyre dust and exhaust smoke and its body leans: puffs +" + puffsDrive + " nose-up pitch " + maxPitch.ToString("0.00") + " turn roll " + maxRoll.ToString("0.00"));
                 Check(lampsOff && lampsOn && lampsBack, "brake lamps: tail light while driving, bright brake light on [Space], tail light again after: " + lampsOff + "/" + lampsOn + "/" + lampsBack);
                 Check(skids >= 2, "hard braking leaves dark tyre skid marks on the ground: " + skids + " marks");
+                // Suspension: a knock (a pothole or a crash) makes the body bounce on its springs, then settle.
+                rover.AddBump(1.6f);
+                float bobPeak = 0f;
+                for (int i = 0; i < 100; i++) { rover.DriveStep(1f / 60f, 0f, 0f, false); bobPeak = Mathf.Max(bobPeak, Mathf.Abs(rover.BodyBob)); }
+                float bobEnd = Mathf.Abs(rover.BodyBob);
+                // Engine damage smoke: a badly damaged hull (12%) smokes dark from the bonnet.
+                rover.SetCondition(12f); int dp0 = rover.DamagePuffs;
+                for (int i = 0; i < 60; i++) rover.DriveStep(1f / 60f, 0f, 0f, false);
+                int dp = rover.DamagePuffs - dp0;
+                rover.SetCondition(100f);
+                Log("VEHFEEL bobPeak=" + bobPeak.ToString("0.000") + " bobEnd=" + bobEnd.ToString("0.000") + " dmgPuffs=" + dp);
+                Check(bobPeak > 0.04f && bobEnd < bobPeak * 0.4f, "the camper body bounces on its suspension after a knock and settles: peak " + bobPeak.ToString("0.000") + " m, end " + bobEnd.ToString("0.000") + " m");
+                Check(dp >= 3, "a badly damaged camper (hull 12%) smokes dark from the bonnet: " + dp + " puffs in 1 s");
                 rover.ResetToHome(); rover.SetCondition(77f); Physics.SyncTransforms();
             }, "vehicle realism check");
 
@@ -2262,6 +2296,29 @@ namespace Vanlife
                 int prints = FootprintFx.Laid - laid0, apuffs = PuffFx.Emitted - apuffs0;
                 Log("ANIMALREAL prints=" + prints + " puffs=" + apuffs + " live=" + FootprintFx.Live + " deer=" + (deer != null ? deer.transform.position.ToString("0.0") : "-"));
                 Check(deer != null && prints >= 2 && apuffs >= 2, "a running deer leaves hoof prints (" + prints + ") and kicks up dust puffs (" + apuffs + ")");
+                // Realistic body: one smooth lofted torso with a jointed neck, head, jaw, tail, ears and four legs.
+                var vroot = deer != null ? deer.VisualRoot : null;
+                bool loft = false, joints = false;
+                if (vroot != null)
+                {
+                    var body = vroot.Find("Body");
+                    var mf = body != null ? body.GetComponent<MeshFilter>() : null;
+                    loft = mf != null && mf.sharedMesh != null && mf.sharedMesh.name == "AnimalBody";
+                    int legs = 0, knees = 0; bool neck = false, head = false, jaw = false, tail = false, ears = false;
+                    foreach (Transform c in vroot.GetComponentsInChildren<Transform>(true))
+                    {
+                        if (c.name.StartsWith("Leg")) legs++;
+                        if (c.name == "Knee") knees++;
+                        if (c.name == "Neck") neck = true;
+                        if (c.name == "Head") head = true;
+                        if (c.name == "Jaw") jaw = true;
+                        if (c.name == "Tail") tail = true;
+                        if (c.name == "EarL") ears = true;
+                    }
+                    joints = legs == 4 && knees == 4 && neck && head && jaw && tail && ears;
+                }
+                Log("ANIMALSHAPE loft=" + loft + " joints=" + joints);
+                Check(loft && joints, "realistic animal body: one smooth lofted torso mesh with a jointed neck, head, jaw, tail, ears and four legs: loft=" + loft + " joints=" + joints);
             }
 
             // Campfires and fireplaces send up smoke puffs.
@@ -2280,6 +2337,22 @@ namespace Vanlife
                 Log("SMOKE fire=" + (fire != null) + " emitted+" + smoke + " emitters=" + emitters);
                 Check(fire != null && fire.GetComponentInChildren<SmokeEmitter>() != null && emitters >= 1 && smoke >= 2,
                     "campfires and fireplaces send up smoke puffs: emitters " + emitters + ", new puffs " + smoke);
+            }
+
+            // Fireflies: small blinking lights hover over the grass at night and vanish by day.
+            {
+                var swarms = FireflySwarm.All;
+                foreach (var s in swarms) { s.TestOverride = true; s.Apply(true); }
+                float until = Time.time + 1.6f; while (Time.time < until) yield return null;
+                int alive = 0, lit = 0;
+                foreach (var s in swarms) { alive += s.Alive; if (s.NightMode && s.Alive > 0) lit++; }
+                foreach (var s in swarms) s.Apply(false);
+                yield return null;
+                int dayAlive = 0; foreach (var s in swarms) dayAlive += s.Alive;
+                foreach (var s in swarms) s.TestOverride = false;
+                Log("FIREFLY swarms=" + swarms.Count + " nightAlive=" + alive + " litSwarms=" + lit + " dayAlive=" + dayAlive);
+                Check(swarms.Count > 0 && alive >= 6 && lit >= 3 && dayAlive == 0,
+                    "fireflies blink over the grass at night and vanish by day: swarms " + swarms.Count + ", night particles " + alive + " in " + lit + " swarms, day particles " + dayAlive);
             }
 
             // Predator and prey: with no player in sight a wolf hunts a deer, the deer bolts from the wolf,
@@ -2327,7 +2400,35 @@ namespace Vanlife
                     Check(target.IsFleeing, "a deer bolts away from a wolf that comes close");
                     target.DamageFrom(1f, target.transform.position + Vector3.forward * 3f);
                     Check(!herdBefore && herd.IsFleeing, "a hurt deer warns the herd: the second deer bolts at once (before " + herdBefore + ", after " + herd.IsFleeing + ")");
-                    foreach (var a in new[] { wolf, target, herd }) { if (a != null) { gm.World.Animals.Remove(a); UnityEngine.Object.Destroy(a.gameObject); } }
+                    // Scent: a deer smells a player who is upwind of it from farther away than one downwind.
+                    foreach (var a in new[] { wolf, target }) { gm.World.Animals.Remove(a); UnityEngine.Object.Destroy(a.gameObject); }
+                    yield return null;
+                    herd.CalmDown();
+                    Vector3 hp = herd.transform.position; Vector3 wd = AnimalAI.WindDir;
+                    Vector3 up = hp - wd * 15f;
+                    Stand(new Vector3(up.x, WorldBuilder.HeightAt(up.x, up.z) + 0.15f, up.z), hp + Vector3.up * 0.6f);
+                    float us = Time.time + 0.6f; while (Time.time < us) yield return null;
+                    bool fleeUp = herd.IsFleeing;
+                    herd.CalmDown();
+                    Vector3 dn = hp + wd * 15f;
+                    Stand(new Vector3(dn.x, WorldBuilder.HeightAt(dn.x, dn.z) + 0.15f, dn.z), hp + Vector3.up * 0.6f);
+                    float ds = Time.time + 0.6f; while (Time.time < ds) yield return null;
+                    bool fleeDown = herd.IsFleeing;
+                    Log("SCENT upwindFlee=" + fleeUp + " downwindFlee=" + fleeDown + " wind=" + wd.ToString("0.00"));
+                    Check(fleeUp && !fleeDown, "a deer smells a player upwind from farther away: at 15 m upwind it bolts=" + fleeUp + ", at 15 m downwind it bolts=" + fleeDown);
+                    // Rest: a calm deer beds down, folding its legs and sinking its body toward the ground.
+                    herd.CalmDown();
+                    Vector3 away = hp - wd * 26f;
+                    Stand(new Vector3(away.x, WorldBuilder.HeightAt(away.x, away.z) + 0.15f, away.z), hp + Vector3.up * 0.6f);
+                    yield return null;
+                    float y0 = herd.VisualOffsetY;
+                    herd.TestRest(true);
+                    float rs = Time.time + 1.4f; while (Time.time < rs) yield return null;
+                    float restB = herd.RestBlend, y1 = herd.VisualOffsetY;
+                    Log("REST resting=" + herd.Resting + " restBlend=" + restB.ToString("0.00") + " visualY " + y0.ToString("0.00") + "->" + y1.ToString("0.000"));
+                    Check(herd.Resting && restB > 0.85f && y1 < y0 - 0.25f, "a calm deer beds down to rest: the legs fold and the body sinks (rest " + restB.ToString("0.00") + ", body y " + y0.ToString("0.00") + " -> " + y1.ToString("0.00") + ")");
+                    herd.TestRest(false);
+                    foreach (var a in new[] { herd }) { if (a != null) { gm.World.Animals.Remove(a); UnityEngine.Object.Destroy(a.gameObject); } }
                     p.Teleport(playerBack, yawBack, pitchBack);
                     yield return null;
                 }

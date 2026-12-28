@@ -994,6 +994,15 @@ namespace Vanlife
                 bf.Radius = 1.1f + (float)rng.NextDouble() * 1.4f; bf.Speed = 0.4f + (float)rng.NextDouble() * 0.5f;
                 bf.Phase = (float)rng.NextDouble() * 9f; bf.Seed = b;
             }
+            // Fireflies drift and blink over the grass at night: at the camp, the hamlet and a meadow between them.
+            Vector3[] ffSites = { CampCenter, TownCenter, CampCenter + new Vector3(11f, 0f, -7f), TownCenter + new Vector3(-10f, 0f, 7f), new Vector3(16f, 0f, -24f) };
+            for (int i = 0; i < ffSites.Length; i++)
+            {
+                float fh = HeightAt(ffSites[i].x, ffSites[i].z); if (fh < WaterLevel + 0.5f) continue;
+                var fgo = new GameObject("Fireflies_" + i); fgo.transform.SetParent(root, false);
+                fgo.transform.position = new Vector3(ffSites[i].x, fh + 0.4f, ffSites[i].z);
+                fgo.AddComponent<FireflySwarm>();
+            }
             // Two small flocks circle high above the valley.
             Vector3[] centers = { new Vector3(-6f, 30f, 2f), new Vector3(40f, 34f, 26f) };
             for (int f = 0; f < centers.Length; f++)
