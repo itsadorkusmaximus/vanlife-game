@@ -18,6 +18,25 @@ namespace Vanlife
         public float TopY => transform.position.y + Def.Height;
         /// <summary>Height of the walkable floor top. The same as TopY, except for basements and bunkers: their floor is 2.95 m below the rim.</summary>
         public float FloorTopY => Def.Excavation > 0f ? BaseY - 2.95f : TopY;
+        // Dig layout of a basement or bunker, set by BuildSystem.RefreshUndergroundLayout.
+        public bool UnderOpenN, UnderOpenE, UnderOpenS, UnderOpenW;   // sides shared with a room next to this one
+        public bool UnderStairs;                                       // this room holds the staircase of its connected group
+        public bool UnderStairsEast;                                   // the staircase sits on the east strip instead of the west strip
+        public bool UnderTop = true;                                   // the highest room of its cell: it keeps the rim and the terrain hole
+        public int UnderHole;                                          // stairwell hole in the floor: -1 west strip, +1 east strip, 0 none
+
+        /// <summary>Rebuilds the room model with its current dig layout (open walls, stairs, floor hole, roof).</summary>
+        public void RebuildUndergroundVisual()
+        {
+            for (int i = transform.childCount - 1; i >= 0; i--)
+            {
+                var c = transform.GetChild(i).gameObject;
+                c.SetActive(false);
+                Destroy(c);
+            }
+            VisualFactory.BuildUndergroundModule(transform, Def.Id == "bunker", UnderStairs, UnderStairsEast, UnderHole,
+                UnderOpenN, UnderOpenE, UnderOpenS, UnderOpenW, UnderTop);
+        }
 
         public void Initialize(PlaceableDef def, bool staticWorld, BuildPieceType type)
         {
@@ -359,7 +378,7 @@ namespace Vanlife
                     else if (!game.Inventory.CanAfford(def.Costs)) { GhostValid = false; GhostReason = "Not enough materials: " + def.CostText(); }
                     else if (def.PieceType == BuildPieceType.Foundation)
                     {
-                        if (def.Excavation > 0f && !CanExcavate(ghostPos, out string digReason)) { GhostValid = false; GhostReason = digReason; }
+                        if (def.Excavation > 0f && !CanDigAt(ghostPos, out string digReason)) { GhostValid = false; GhostReason = digReason; }
                         else { GhostValid = true; GhostStability = 100f; }
                     }
                     else if (CanAddStructural(def, ghostPos, yaw, out float stability, out string supportReason)) { GhostValid = true; GhostStability = stability; }
@@ -573,16 +592,28 @@ namespace Vanlife
                 var bp = hit.collider.GetComponentInParent<BuildingPiece>();
                 if (def.PieceType == BuildPieceType.Foundation)
                 {
-                    if (bp != null) continue;
+                    if (bp != null)
+                    {
+                        // A basement or bunker aimed at the floor of a finished room goes one level deeper, right under that room.
+                        if (def.Excavation > 0f && !IsMoving && bp.Def.Excavation > 0f && hit.collider.gameObject.layer == Layers.Structure
+                            && hit.normal.y > 0.55f && hit.point.y <= bp.FloorTopY + 0.25f)
+                        {
+                            baseY = bp.FloorTopY + 0.002f;
+                            pos = new Vector3(bp.transform.position.x, baseY, bp.transform.position.z);
+                            yaw = 0f; return true;
+                        }
+                        continue;
+                    }
                     if (hit.collider.gameObject.layer != Layers.Ground || hit.normal.y < 0.62f) continue;
                     if (def.Excavation > 0f)
                     {
                         // Basements and bunkers: only natural ground (the terrain mesh), centred on the 4 m cell.
+                        // A room next to a finished room on the same level takes that room's base height, so floors and stairs line up.
                         if (hit.collider.gameObject.name != "GroundMesh") continue;
                         float gx = Mathf.Round(hit.point.x / 4f) * 4f, gz = Mathf.Round(hit.point.z / 4f) * 4f;
                         float g = -999f;
                         for (int sx = -1; sx <= 1; sx++) for (int sz = -1; sz <= 1; sz++) g = Mathf.Max(g, WorldBuilder.HeightAt(gx + sx * 2f, gz + sz * 2f));
-                        baseY = g + 0.02f;
+                        baseY = AlignedExcavationBase(new Vector3(gx, g + 0.02f, gz));
                         pos = new Vector3(gx, baseY, gz);
                         yaw = 0f; return true;
                     }
@@ -779,6 +810,22 @@ namespace Vanlife
         /// <summary>True for the timber stairs and the two indoor stairs (interior stairs and spiral stairs).</summary>
         public static bool IsStairs(string id) => id == "stairs" || id == "interior_stairs" || id == "spiral_stairs";
 
+        /// <summary>Base height for a room at this cell: the same as a room next door on the same level, so joined rooms line up.</summary>
+        float AlignedExcavationBase(Vector3 pos)
+        {
+            for (int i = 0; i < dynamicPieces.Count; i++)
+            {
+                var p = dynamicPieces[i];
+                if (p == null || p.Def == null || p.Def.Excavation <= 0f) continue;
+                Vector3 pp = p.transform.position;
+                float dx = Mathf.Abs(pp.x - pos.x), dz = Mathf.Abs(pp.z - pos.z);
+                bool nextTo = (dx > 3f && dx < 5f && dz < 1f) || (dz > 3f && dz < 5f && dx < 1f);
+                if (!nextTo && (dx >= 1f || dz >= 1f)) continue;
+                if (Mathf.Abs(pp.y - pos.y) < 1.6f) return pp.y;
+            }
+            return pos.y;
+        }
+
         /// <summary>Checks that a basement or bunker can be dug at this ground-level cell centre.</summary>
         public bool CanExcavate(Vector3 pos, out string reason)
         {
@@ -786,7 +833,7 @@ namespace Vanlife
             if (game == null || game.World == null) return false;
             float cx = Mathf.Round(pos.x / 4f) * 4f, cz = Mathf.Round(pos.z / 4f) * 4f, g = pos.y - 0.02f;
             if (Mathf.Abs(cx) > 98f || Mathf.Abs(cz) > 98f) { reason = "Too close to the mountain boundary"; return false; }
-            if (game.World.HasExcavationNear(new Vector3(cx, 0f, cz), 4f)) { reason = "Another basement is too close. Leave one 4 m cell between them."; return false; }
+            if (game.World.HasExcavation(new Vector3(cx, 0f, cz), pos.y - 3f)) { reason = "That cell is already dug on this level. Dig next to it, or aim at the floor of a room to add a lower level."; return false; }
             float hMin = float.MaxValue, hMax = float.MinValue;
             int mask = Layers.GroundBit | Layers.StructureBit | Layers.PlacedBit | Layers.InteractBit;
             for (int sx = -1; sx <= 1; sx++) for (int sz = -1; sz <= 1; sz++)
@@ -799,6 +846,28 @@ namespace Vanlife
                 { reason = "A basement needs open, flat ground with no road, floor, furniture or tree on the cell"; return false; }
             }
             if (hMax - hMin > 0.6f) { reason = "A basement needs a flat spot"; return false; }
+            return true;
+        }
+
+        /// <summary>
+        /// Checks that a basement or bunker can be dug at this ghost position. At ground level this is CanExcavate. On a lower
+        /// level the position sits on the floor of the room above, and the new room goes one storey (2.95 m) under it.
+        /// </summary>
+        public bool CanDigAt(Vector3 pos, out string reason)
+        {
+            reason = "";
+            if (game == null || game.World == null) return false;
+            float cx = Mathf.Round(pos.x / 4f) * 4f, cz = Mathf.Round(pos.z / 4f) * 4f;
+            BuildingPiece? column = null;
+            for (int i = 0; i < dynamicPieces.Count; i++)
+            {
+                var p = dynamicPieces[i];
+                if (p == null || p.Def == null || p.Def.Excavation <= 0f) continue;
+                if (Mathf.Abs(p.transform.position.x - cx) < 0.5f && Mathf.Abs(p.transform.position.z - cz) < 0.5f) { column = p; break; }
+            }
+            if (column == null) return CanExcavate(pos, out reason);
+            if (Mathf.Abs(pos.y - column.FloorTopY) > 1f) { reason = "A room can only be dug one level at a time: aim at the floor of a finished room"; return false; }
+            if (game.World.HasExcavation(new Vector3(cx, 0f, cz), pos.y - 3f)) { reason = "A room is already dug on this level"; return false; }
             return true;
         }
 
@@ -903,10 +972,14 @@ namespace Vanlife
                 var piece = VisualFactory.CreateStructureVisual(def, ghostPos, ghostYaw, game.DynamicStructureRoot, false);
                 piece.Stability = stability;
                 occ[piece.OccKey] = piece; dynamicPieces.Add(piece);
-                if (def.Excavation > 0f && !game.World.AddExcavation(ghostPos, 2f, ghostPos.y - def.Excavation))
+                if (def.Excavation > 0f)
                 {
-                    dynamicPieces.Remove(piece); occ.Remove(piece.OccKey); Destroy(piece.gameObject);
-                    game.Inventory.Refund(def.Costs, 1f); game.Notify("That pit could not be dug here."); return;
+                    if (!game.World.AddExcavation(ghostPos, 2f, ghostPos.y - def.Excavation))
+                    {
+                        dynamicPieces.Remove(piece); occ.Remove(piece.OccKey); Destroy(piece.gameObject);
+                        game.Inventory.Refund(def.Costs, 1f); game.Notify("That pit could not be dug here."); return;
+                    }
+                    RefreshUndergroundLayout();
                 }
                 RecomputeAllStability();
                 game.Notify(def.Excavation > 0f ? $"Placed {def.Name}. Walk down the stairs inside. Stability {Mathf.RoundToInt(stability)}%." : $"Placed {def.Name}. Stability {Mathf.RoundToInt(stability)}%.");
@@ -967,11 +1040,12 @@ namespace Vanlife
             if (piece == null || piece.StaticWorld) return false;
             dynamicPieces.Remove(piece);
             if (occ.TryGetValue(piece.OccKey, out var cur) && cur == piece) occ.Remove(piece.OccKey);
-            if (piece.Def.Excavation > 0f && game.World != null) game.World.RemoveExcavation(piece.transform.position);
+            if (piece.Def.Excavation > 0f && game.World != null) game.World.RemoveExcavation(piece.transform.position, piece.BaseY - piece.Def.Excavation);
             game.Inventory.Refund(piece.Def.Costs, refundFactor);
             string name = piece.Def.Name;
             Destroy(piece.gameObject);
             int collapsed = CollapseUnsupported();
+            RefreshUndergroundLayout();
             RecomputeAllStability();
             game.Notify(collapsed > 0 ? $"Removed {name}. {collapsed} unsupported piece(s) collapsed." : $"Removed {name}. Refunded 50%.");
             return true;
@@ -1031,9 +1105,10 @@ namespace Vanlife
             }
             dynamicPieces.Remove(piece);
             if (occ.TryGetValue(piece.OccKey, out var cur) && cur == piece) occ.Remove(piece.OccKey);
-            if (piece.Def.Excavation > 0f && game != null && game.World != null) game.World.RemoveExcavation(piece.transform.position);
+            if (piece.Def.Excavation > 0f && game != null && game.World != null) game.World.RemoveExcavation(piece.transform.position, piece.BaseY - piece.Def.Excavation);
             Destroy(piece.gameObject);
             int collapsed = CollapseUnsupported();
+            if (game != null) RefreshUndergroundLayout();
             RecomputeAllStability();
             if (game != null) game.Notify(collapsed > 0 ? $"Broke the {name} down. {collapsed} unsupported piece(s) collapsed." : $"Broke the {name} down.");
         }
@@ -1083,6 +1158,104 @@ namespace Vanlife
         }
 
         // ------------------------------------------------------------------------------------
+        // Dig layouts: connected rooms, one staircase per group, floor openings for lower levels
+        // ------------------------------------------------------------------------------------
+        /// <summary>
+        /// Works out the free dig layout of all basements and bunkers and rebuilds their models. Rooms next to each other
+        /// on a level open the shared wall. Each connected group on a level has one staircase, in the cell with the lowest x
+        /// then the lowest z. A room above another room gets a floor hole on the strip where the lower room has its stairs,
+        /// and its own stairs move to the other strip. Only the top room of a cell keeps the rim caps, roof and terrain hole.
+        /// </summary>
+        void RefreshUndergroundLayout()
+        {
+            if (game == null || game.World == null) return;
+            var rooms = new List<BuildingPiece>();
+            for (int i = 0; i < dynamicPieces.Count; i++) if (dynamicPieces[i] != null && dynamicPieces[i].Def != null && dynamicPieces[i].Def.Excavation > 0f) rooms.Add(dynamicPieces[i]);
+            for (int i = 0; i < staticPieces.Count; i++) if (staticPieces[i] != null && staticPieces[i].Def != null && staticPieces[i].Def.Excavation > 0f) rooms.Add(staticPieces[i]);
+            int n = rooms.Count;
+            if (n == 0) return;
+            const float levelStep = 2.95f;
+            var above = new BuildingPiece?[n]; var below = new BuildingPiece?[n];
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 pi = rooms[i].transform.position;
+                for (int j = 0; j < n; j++)
+                {
+                    if (i == j) continue;
+                    Vector3 pj = rooms[j].transform.position;
+                    if (Mathf.Abs(pj.x - pi.x) > 0.6f || Mathf.Abs(pj.z - pi.z) > 0.6f) continue;
+                    float dy = pj.y - pi.y;
+                    if (dy > 0f && Mathf.Abs(dy - levelStep) < 0.6f) above[i] = rooms[j];
+                    else if (dy < 0f && Mathf.Abs(dy + levelStep) < 0.6f) below[i] = rooms[j];
+                }
+                rooms[i].UnderOpenN = rooms[i].UnderOpenE = rooms[i].UnderOpenS = rooms[i].UnderOpenW = false;
+                rooms[i].UnderStairs = false; rooms[i].UnderStairsEast = false; rooms[i].UnderHole = 0; rooms[i].UnderTop = above[i] == null;
+            }
+            // Open the shared walls between rooms next to each other on the same level.
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 pi = rooms[i].transform.position;
+                for (int j = i + 1; j < n; j++)
+                {
+                    Vector3 pj = rooms[j].transform.position;
+                    if (Mathf.Abs(pj.y - pi.y) > 0.6f) continue;
+                    float dx = pj.x - pi.x, dz = pj.z - pi.z;
+                    if (Mathf.Abs(dz) < 0.6f && Mathf.Abs(Mathf.Abs(dx) - 4f) < 0.6f)
+                    {
+                        if (dx > 0f) { rooms[i].UnderOpenE = true; rooms[j].UnderOpenW = true; }
+                        else { rooms[i].UnderOpenW = true; rooms[j].UnderOpenE = true; }
+                    }
+                    else if (Mathf.Abs(dx) < 0.6f && Mathf.Abs(Mathf.Abs(dz) - 4f) < 0.6f)
+                    {
+                        if (dz > 0f) { rooms[i].UnderOpenN = true; rooms[j].UnderOpenS = true; }
+                        else { rooms[i].UnderOpenS = true; rooms[j].UnderOpenN = true; }
+                    }
+                }
+            }
+            // One staircase per connected group on a level: the cell with the lowest x, then the lowest z.
+            var group = new int[n]; for (int i = 0; i < n; i++) group[i] = -1;
+            var members = new List<int>(); var stack = new Stack<int>();
+            for (int i = 0; i < n; i++)
+            {
+                if (group[i] >= 0) continue;
+                members.Clear(); stack.Clear(); stack.Push(i); group[i] = i;
+                while (stack.Count > 0)
+                {
+                    int k = stack.Pop(); members.Add(k);
+                    Vector3 pk = rooms[k].transform.position;
+                    for (int m = 0; m < n; m++)
+                    {
+                        if (group[m] >= 0) continue;
+                        Vector3 pm = rooms[m].transform.position;
+                        if (Mathf.Abs(pm.y - pk.y) > 0.6f) continue;
+                        float dx = Mathf.Abs(pm.x - pk.x), dz = Mathf.Abs(pm.z - pk.z);
+                        bool touch = (Mathf.Abs(dz) < 0.6f && Mathf.Abs(dx - 4f) < 0.6f) || (Mathf.Abs(dx) < 0.6f && Mathf.Abs(dz - 4f) < 0.6f);
+                        if (!touch) continue;
+                        group[m] = i; stack.Push(m);
+                    }
+                }
+                int entry = members[0];
+                for (int m = 1; m < members.Count; m++)
+                {
+                    Vector3 pe = rooms[entry].transform.position, pm = rooms[members[m]].transform.position;
+                    if (pm.x < pe.x - 0.01f || (Mathf.Abs(pm.x - pe.x) <= 0.01f && pm.z < pe.z - 0.01f)) entry = members[m];
+                }
+                rooms[entry].UnderStairs = true;
+            }
+            // From the deepest level up: a floor hole where the room below has its stairs, and the room's own stairs on the other strip.
+            var order = new List<int>(); for (int i = 0; i < n; i++) order.Add(i);
+            order.Sort((a, b) => rooms[a].transform.position.y.CompareTo(rooms[b].transform.position.y));
+            for (int k = 0; k < order.Count; k++)
+            {
+                int i = order[k];
+                var lo = below[i];
+                rooms[i].UnderHole = lo != null && lo.UnderStairs ? (lo.UnderStairsEast ? 1 : -1) : 0;
+                rooms[i].UnderStairsEast = rooms[i].UnderStairs && rooms[i].UnderHole == -1;
+            }
+            for (int i = 0; i < n; i++) rooms[i].RebuildUndergroundVisual();
+        }
+
+        // ------------------------------------------------------------------------------------
         // Direct APIs (save loading and automated checks)
         // ------------------------------------------------------------------------------------
         public BuildingPiece? PlaceLoadedStructure(PlaceableDef def, Vector3 pos, float yaw)
@@ -1096,7 +1269,11 @@ namespace Vanlife
             return piece;
         }
 
-        public void FinishLoadingStructures() => RecomputeAllStability();
+        public void FinishLoadingStructures()
+        {
+            RefreshUndergroundLayout();
+            RecomputeAllStability();
+        }
 
         /// <summary>Direct placement, used by the automated self-test and save loading.</summary>
         public GameObject? PlaceDirect(string defId, Vector3 pos, float yaw, bool consumeCosts = false, int vehicleId = 0, bool requireSupport = true, float? forcedY = null)
@@ -1104,12 +1281,19 @@ namespace Vanlife
             var def = PlaceableCatalog.Get(defId); if (def == null) return null;
             if (def.IsStructural)
             {
+                if (def.Excavation > 0f)
+                {
+                    // Rooms snap to the 4 m cell, line up with the room next door, and stack on the room above when dug deeper.
+                    float gx = Mathf.Round(pos.x / 4f) * 4f, gz = Mathf.Round(pos.z / 4f) * 4f;
+                    pos = new Vector3(gx, AlignedExcavationBase(new Vector3(gx, pos.y, gz)), gz);
+                }
                 if (occ.ContainsKey(MakeKey(def.PieceType, pos))) return null;
                 if (requireSupport && def.PieceType != BuildPieceType.Foundation && !CanAddStructural(def, pos, yaw, out _, out _)) return null;
                 if (consumeCosts && !game.Inventory.Spend(def.Costs)) return null;
                 var piece = VisualFactory.CreateStructureVisual(def, pos, yaw, game.DynamicStructureRoot, false);
                 occ[piece.OccKey] = piece; dynamicPieces.Add(piece);
                 if (def.Excavation > 0f && game.World != null) game.World.AddExcavation(pos, 2f, pos.y - def.Excavation);
+                if (def.Excavation > 0f) RefreshUndergroundLayout();
                 RecomputeAllStability();
                 return piece.gameObject;
             }

@@ -2511,19 +2511,31 @@ namespace Vanlife
             }
 
             // Basements and bunkers: both dig a 4 x 4 m room 3 m under the ground, with a real hole in the terrain mesh.
-            Vector3 spotA = Vector3.zero, spotB = Vector3.zero, spotC = Vector3.zero;
-            bool haveA = false, haveB = false, haveC = false;
+            Vector3 spotA = Vector3.zero, spotB = Vector3.zero, spotC = Vector3.zero, spotP = Vector3.zero, spotQ = Vector3.zero;
+            bool haveA = false, haveB = false, haveC = false, havePQ = false;
+            var digCells = new List<Vector3>();
             for (int gx = -32; gx <= 32; gx += 4) for (int gz = -64; gz <= -44; gz += 4)
             {
                 if (gx >= -12 && gx <= 0) continue;               // keep the base camp area clear (cell centres are multiples of 4)
                 float g = WorldBuilder.HeightAt(gx, gz); if (g < WorldBuilder.WaterLevel + 1f) continue;
                 var c = new Vector3(gx, g + 0.02f, gz);
                 if (!gm.Build.CanExcavate(c, out _)) continue;
+                digCells.Add(c);
                 if (!haveA) { spotA = c; haveA = true; }
                 else if (!haveB && Mathf.Abs(gx - spotA.x) + Mathf.Abs(gz - spotA.z) >= 12f) { spotB = c; haveB = true; }
                 else if (!haveC && haveB && Mathf.Abs(gx - spotA.x) + Mathf.Abs(gz - spotA.z) >= 8f && Mathf.Abs(gx - spotB.x) + Mathf.Abs(gz - spotB.z) >= 8f) { spotC = c; haveC = true; }
             }
-            Log("CELLARS spots=" + haveA + "/" + haveB + "/" + haveC + " A=" + spotA.ToString("0.0") + " B=" + spotB.ToString("0.0") + " C=" + spotC.ToString("0.0"));
+            // A pair of free cells next to each other (4 m apart), clear of A, B and C, for the connected dig layout check.
+            for (int i = 0; i < digCells.Count && !havePQ; i++)
+            {
+                Vector3 c = digCells[i];
+                if (haveA && Mathf.Abs(c.x - spotA.x) + Mathf.Abs(c.z - spotA.z) < 12f) continue;
+                if (haveB && Mathf.Abs(c.x - spotB.x) + Mathf.Abs(c.z - spotB.z) < 12f) continue;
+                if (haveC && Mathf.Abs(c.x - spotC.x) + Mathf.Abs(c.z - spotC.z) < 12f) continue;
+                for (int j = 0; j < digCells.Count; j++)
+                    if (Mathf.Abs(digCells[j].x - (c.x + 4f)) < 0.1f && Mathf.Abs(digCells[j].z - c.z) < 0.1f) { spotP = c; spotQ = digCells[j]; havePQ = true; break; }
+            }
+            Log("CELLARS spots=" + haveA + "/" + haveB + "/" + haveC + "/" + havePQ + " A=" + spotA.ToString("0.0") + " B=" + spotB.ToString("0.0") + " C=" + spotC.ToString("0.0") + " P=" + spotP.ToString("0.0") + " Q=" + spotQ.ToString("0.0"));
             BuildingPiece? cellar = null, bunker = null;
             if (haveA)
             {
@@ -2667,6 +2679,137 @@ namespace Vanlife
                 bool refilled = gm.World.ExcavationCount == pits0 && Physics.Raycast(new Vector3(spotC.x, g + 6f, spotC.z), Vector3.down, out RaycastHit fh, 30f, Layers.GroundBit, QueryTriggerInteraction.Ignore) && fh.collider.gameObject.name == "GroundMesh";
                 Log("CELLARFILL pitsDug=" + pitsDug + " now=" + gm.World.ExcavationCount + " refilled=" + refilled);
                 Check(dugC && refilled, "removing a basement fills its pit back in with ground: dug " + pitsDug + " pits, now " + gm.World.ExcavationCount + ", ground back=" + refilled);
+            }
+
+            // Free dig layouts: a second room dug next to the basement opens the shared wall and has no stairs of its own.
+            // A room aimed at the floor of a finished room goes one level deeper: the floor above gets a stairwell hole
+            // over the lower stairs, and the upper room moves its own stairs to the other strip.
+            if (havePQ)
+            {
+                float gP = -999f, gQ = -999f;
+                for (int sx = -1; sx <= 1; sx++) for (int sz = -1; sz <= 1; sz++) { gP = Mathf.Max(gP, WorldBuilder.HeightAt(spotP.x + sx * 2f, spotP.z + sz * 2f)); gQ = Mathf.Max(gQ, WorldBuilder.HeightAt(spotQ.x + sx * 2f, spotQ.z + sz * 2f)); }
+                int pitsMulti0 = gm.World.ExcavationCount;
+                var pGo = gm.Build.PlaceDirect("basement", new Vector3(spotP.x, gP + 0.02f, spotP.z), 0f, false, 0, false);
+                yield return null;
+                var qGo = gm.Build.PlaceDirect("basement", new Vector3(spotQ.x, gQ + 0.02f, spotQ.z), 0f, false, 0, false);
+                yield return null;
+                var roomP = pGo != null ? pGo.GetComponent<BuildingPiece>() : null;
+                var roomQ = qGo != null ? qGo.GetComponent<BuildingPiece>() : null;
+                bool aligned = roomP != null && roomQ != null && Mathf.Abs(roomP.BaseY - roomQ.BaseY) < 0.05f;
+                BuildingPiece? roomP2 = null; bool p2GhostOk = false; Vector3 p2Pos = Vector3.zero; string p2Reason = "-";
+                if (roomP != null)
+                {
+                    // Aim at the floor of room P with a basement ghost: the ghost snaps to the room below, 2.95 m deeper.
+                    var digDef = PlaceableCatalog.Get("basement");
+                    bld.CancelPlacement(true);
+                    bld.BeginPlacement(digDef);
+                    Vector3 pp0 = roomP.transform.position;
+                    Stand(new Vector3(pp0.x + 0.6f, roomP.FloorTopY + 0.06f, pp0.z + 0.9f), new Vector3(pp0.x - 0.2f, roomP.FloorTopY, pp0.z + 0.3f));
+                    yield return null;
+                    CallPrivate(bld, "UpdateGhostPose");
+                    p2Pos = bld.GhostPosition; p2Reason = bld.GhostReason;
+                    p2GhostOk = bld.GhostHasSurface && bld.GhostValid && Mathf.Abs(p2Pos.x - pp0.x) < 0.01f && Mathf.Abs(p2Pos.z - pp0.z) < 0.01f && Mathf.Abs(p2Pos.y - (roomP.FloorTopY + 0.002f)) < 0.02f;
+                    if (bld.GhostValid) CallPrivate(bld, "TryPlaceGhost");
+                    yield return null;
+                    for (int i = 0; i < gm.Build.DynamicPieces.Count; i++)
+                    {
+                        var pc = gm.Build.DynamicPieces[i];
+                        if (pc != null && pc.Def.Excavation > 0f && Mathf.Abs(pc.transform.position.x - pp0.x) < 0.5f && Mathf.Abs(pc.transform.position.z - pp0.z) < 0.5f && Mathf.Abs(pc.transform.position.y - roomP.FloorTopY) < 0.5f) roomP2 = pc;
+                    }
+                    bld.CancelPlacement(true);
+                    yield return null;
+                }
+                int wallXP = 0, wallXQ = 0, stepsP = 0, stepsQ = 0, stepsP2 = 0; bool holeInP = false, westWallP = false, eastWallQ = false, eastStepsP = false;
+                if (roomP != null)
+                {
+                    Vector3 pp0 = roomP.transform.position;
+                    foreach (var bc in roomP.GetComponentsInChildren<BoxCollider>())
+                    {
+                        if (bc.name == "WallX" && bc.gameObject.layer == Layers.Structure) { wallXP++; if (bc.bounds.center.x < pp0.x - 1f) westWallP = true; }
+                        if (bc.name == "Step" && bc.gameObject.layer == Layers.Placed) stepsP++;
+                        if (bc.name == "Step" && bc.gameObject.layer == Layers.Placed && bc.bounds.center.x > pp0.x + 0.3f) eastStepsP = true;   // P's own stairs now on the east strip
+                    }
+                    bool floorOverWest = false, floorOverEast = false;
+                    foreach (var bc in roomP.GetComponentsInChildren<BoxCollider>())
+                    {
+                        if (bc.name != "Floor" || bc.gameObject.layer != Layers.Structure) continue;
+                        if (bc.bounds.Contains(new Vector3(pp0.x - 1.17f, roomP.FloorTopY - 0.05f, pp0.z + 0.4f))) floorOverWest = true;
+                        if (bc.bounds.Contains(new Vector3(pp0.x + 0.5f, roomP.FloorTopY - 0.05f, pp0.z + 0.4f))) floorOverEast = true;
+                    }
+                    holeInP = !floorOverWest && floorOverEast;
+                }
+                if (roomQ != null)
+                {
+                    Vector3 qp0 = roomQ.transform.position;
+                    foreach (var bc in roomQ.GetComponentsInChildren<BoxCollider>())
+                    {
+                        if (bc.name == "WallX" && bc.gameObject.layer == Layers.Structure) { wallXQ++; if (bc.bounds.center.x > qp0.x + 1f) eastWallQ = true; }
+                        if (bc.name == "Step" && bc.gameObject.layer == Layers.Placed) stepsQ++;
+                    }
+                }
+                if (roomP2 != null) foreach (var bc in roomP2.GetComponentsInChildren<BoxCollider>()) if (bc.name == "Step" && bc.gameObject.layer == Layers.Placed) stepsP2++;
+                Log("DIGLAYOUT placed=" + (roomP != null) + "/" + (roomQ != null) + "/" + (roomP2 != null) + " aligned=" + aligned + " pits=" + gm.World.ExcavationCount
+                    + " openPE=" + (roomP != null && roomP.UnderOpenE) + " openQW=" + (roomQ != null && roomQ.UnderOpenW) + " stairsP=" + (roomP != null && roomP.UnderStairs) + " stairsQ=" + (roomQ != null && roomQ.UnderStairs)
+                    + " wallsP=" + wallXP + " wallsQ=" + wallXQ + " westP=" + westWallP + " eastQ=" + eastWallQ + " eastStepsP=" + eastStepsP + " steps=" + stepsP + "/" + stepsQ + "/" + stepsP2
+                    + " holeP=" + (roomP != null ? roomP.UnderHole : 9) + " eastP=" + (roomP != null && roomP.UnderStairsEast) + " floorHole=" + holeInP
+                    + " ghostP2=" + p2GhostOk + " p2pos=" + p2Pos.ToString("0.00") + " reason=\"" + p2Reason + "\"");
+                Check(aligned && roomP != null && roomQ != null && roomP.UnderOpenE && roomQ.UnderOpenW && roomP.UnderStairs && !roomQ.UnderStairs
+                    && stepsP == 10 && stepsQ == 0 && wallXP == 1 && wallXQ == 1 && westWallP && eastWallQ && eastStepsP,
+                    "two rooms dug side by side open the shared wall and share one staircase: open P->E " + (roomP != null && roomP.UnderOpenE) + " Q->W " + (roomQ != null && roomQ.UnderOpenW)
+                    + ", stairs " + (roomP != null && roomP.UnderStairs) + "/" + (roomQ != null && roomQ.UnderStairs) + ", wall colliders " + wallXP + "/" + wallXQ + " (west " + westWallP + ", east " + eastWallQ + ")"
+                    + ", own stairs east " + eastStepsP + ", steps " + stepsP + "/" + stepsQ + ", aligned " + aligned);
+                Check(p2GhostOk && roomP2 != null && roomP != null && roomQ != null && Mathf.Abs(roomP2.BaseY - (roomP.FloorTopY + 0.002f)) < 0.02f
+                    && Mathf.Abs(roomP2.FloorTopY - (roomP.FloorTopY - 2.95f)) < 0.05f && roomP.UnderHole == -1 && roomP.UnderStairsEast && roomP.UnderTop && !roomP2.UnderTop
+                    && roomP.transform.Find("RimZ") != null && roomP2.transform.Find("RimZ") == null
+                    && stepsP2 == 10 && holeInP && gm.World.ExcavationCount == pitsMulti0 + 3,
+                    "a room dug under a room adds a lower level: ghost " + p2GhostOk + " base " + (roomP2 != null && roomP != null ? (roomP2.BaseY - roomP.FloorTopY).ToString("0.00") : "-")
+                    + ", floor hole in the room above " + holeInP + " (" + (roomP != null ? roomP.UnderHole : 9) + "), stairs of the room above moved east " + (roomP != null && roomP.UnderStairsEast)
+                    + ", top " + (roomP != null && roomP.UnderTop) + "/" + (roomP2 != null && roomP2.UnderTop) + ", lower steps " + stepsP2 + ", pits " + gm.World.ExcavationCount + " reason=\"" + p2Reason + "\"");
+                // The player stands on the lower floor and climbs the lower stairs up to the floor level of the room above.
+                if (roomP2 != null)
+                {
+                    Vector3 p2 = roomP2.transform.position;
+                    p.Teleport(new Vector3(p2.x - 1.17f, roomP2.FloorTopY + 0.05f, p2.z - 1.36f), 0f, 0f);
+                    yield return null;
+                    for (int i = 0; i < 46; i++) p.CC.Move(new Vector3(0f, -0.03f, 0.06f));
+                    float lowFeet = p.transform.position.y;
+                    Log("DIGWALK feet=" + p.transform.position.ToString("0.00") + " landing=" + (p2.y - 0.06f).ToString("0.00"));
+                    Check(Mathf.Abs(lowFeet - (p2.y - 0.06f)) < 0.2f, "player climbs the lower stairs from the deeper floor up to the level of the room above: feet y " + lowFeet.ToString("0.00") + " expected " + (p2.y - 0.06f).ToString("0.00"));
+                }
+                yield return new WaitForSecondsRealtime(0.5f);
+                if (roomP != null && roomQ != null)
+                {
+                    Vector3 cp = roomP.transform.position, mid = new Vector3(cp.x + 2f, cp.y, cp.z);
+                    Stand(new Vector3(mid.x - 0.8f, WorldBuilder.HeightAt(mid.x - 0.8f, mid.z + 5.2f) + 0.25f, mid.z + 5.2f), new Vector3(mid.x + 0.6f, cp.y - 2.0f, mid.z + 0.4f));
+                    yield return new WaitForSecondsRealtime(0.7f);
+                    yield return Shot("30e_dig_layout.png");
+                }
+                if (roomP2 != null)
+                {
+                    Vector3 p2 = roomP2.transform.position;
+                    p.Teleport(new Vector3(p2.x + 0.45f, roomP2.FloorTopY + 0.06f, p2.z - 1.25f), 330f, -6f);
+                    yield return new WaitForSecondsRealtime(0.7f);
+                    yield return Shot("30f_dig_lower_level.png");
+                }
+                // Take the test rooms out again, so the save check later still sees only the basement and the bunker.
+                bool hadRooms = roomP != null && roomQ != null && roomP2 != null;
+                if (roomP2 != null) gm.Build.RemovePiece(roomP2, 1f);
+                yield return null;
+                if (roomQ != null) gm.Build.RemovePiece(roomQ, 1f);
+                yield return null;
+                if (roomP != null) gm.Build.RemovePiece(roomP, 1f);
+                yield return null;
+                bool refilledPQ = true;
+                if (roomP != null && roomQ != null)
+                {
+                    foreach (var c in new[] { spotP, spotQ })
+                    {
+                        if (Physics.Raycast(new Vector3(c.x, c.y + 6f, c.z), Vector3.down, out RaycastHit rh, 30f, Layers.GroundBit, QueryTriggerInteraction.Ignore) && rh.collider.gameObject.name == "GroundMesh") { }
+                        else refilledPQ = false;
+                    }
+                }
+                Log("DIGLAYOUTCLEAN pits=" + gm.World.ExcavationCount + " expected=" + pitsMulti0 + " refilled=" + refilledPQ);
+                Check(hadRooms && gm.World.ExcavationCount == pitsMulti0 && refilledPQ, "removing the joined rooms fills their pits back in: pits " + gm.World.ExcavationCount + " expected " + pitsMulti0 + " ground back=" + refilledPQ);
             }
 
             // Wall styles: every painted, plaster, brick, log, stone and wallpaper wall builds, shows on the 4 x 3 m grid and breaks in three hits.

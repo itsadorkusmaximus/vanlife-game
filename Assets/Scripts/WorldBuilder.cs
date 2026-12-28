@@ -95,25 +95,37 @@ namespace Vanlife
             return false;
         }
 
-        /// <summary>Cuts a square hole (edge = 2 x half) in the terrain mesh for a basement or bunker.</summary>
-        public bool AddExcavation(Vector3 centre, float half, float floorY)
+        /// <summary>True when a room already exists at this cell centre on the level with this floor height.</summary>
+        public bool HasExcavation(Vector3 centre, float floorY, float within = 0.6f, float floorTol = 0.8f)
         {
-            // Pits need one free cell between them, so their retaining walls never overlap.
             for (int i = 0; i < excavations.Count; i++)
             {
                 var ex = excavations[i];
-                if (Mathf.Abs(ex.x - centre.x) < half * 2f + 0.1f && Mathf.Abs(ex.y - centre.z) < half * 2f + 0.1f) return false;
+                if (Mathf.Abs(ex.x - centre.x) < within && Mathf.Abs(ex.y - centre.z) < within && Mathf.Abs(ex.w - floorY) < floorTol) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Cuts a square hole (edge = 2 x half) in the terrain mesh for a basement or bunker.</summary>
+        public bool AddExcavation(Vector3 centre, float half, float floorY)
+        {
+            // Rooms on the same level use one cell each; a lower level can sit under a room. The hole in the
+            // terrain is cut only for the top level, so a room under another room keeps its ceiling.
+            for (int i = 0; i < excavations.Count; i++)
+            {
+                var ex = excavations[i];
+                if (Mathf.Abs(ex.x - centre.x) < 0.5f && Mathf.Abs(ex.y - centre.z) < 0.5f && Mathf.Abs(ex.w - floorY) < 0.5f) return false;
             }
             excavations.Add(new Vector4(centre.x, centre.z, half, floorY));
             RebuildTerrain();
             return true;
         }
 
-        public bool RemoveExcavation(Vector3 centre)
+        public bool RemoveExcavation(Vector3 centre, float floorY)
         {
             bool removed = false;
             for (int i = excavations.Count - 1; i >= 0; i--)
-                if (Mathf.Abs(excavations[i].x - centre.x) < 0.2f && Mathf.Abs(excavations[i].y - centre.z) < 0.2f) { excavations.RemoveAt(i); removed = true; }
+                if (Mathf.Abs(excavations[i].x - centre.x) < 0.2f && Mathf.Abs(excavations[i].y - centre.z) < 0.2f && Mathf.Abs(excavations[i].w - floorY) < 0.5f) { excavations.RemoveAt(i); removed = true; }
             if (removed) RebuildTerrain();
             return removed;
         }
@@ -164,7 +176,8 @@ namespace Vanlife
                 for (int e = 0; e < excavations.Count; e++)
                 {
                     var ex = excavations[e];
-                    if (Mathf.Abs(qcx - ex.x) < ex.z && Mathf.Abs(qcz - ex.y) < ex.z) { dug = true; break; }
+                    // Only the top-most room of a cell opens the terrain; deeper levels keep the room above as their ceiling.
+                    if (Mathf.Abs(qcx - ex.x) < ex.z && Mathf.Abs(qcz - ex.y) < ex.z && HeightAt(ex.x, ex.y) - ex.w < 4.2f) { dug = true; break; }
                 }
                 if (dug) continue;      // hole for a basement or bunker: the room below fills this spot
                 int v00 = z * (N + 1) + x, v10 = v00 + 1, v01 = v00 + N + 1, v11 = v01 + 1;
